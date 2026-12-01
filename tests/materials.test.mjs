@@ -80,3 +80,63 @@ test('clone-filled points copy material IDs and changing IDs changes the hash', 
   for (let i = 0; i < a.count; i++) assert.equal(a.mat[i], 0);
   assert.notEqual(a.hash, b.hash);
 });
+
+function weatherScene(mats, weather) {
+  const s = {
+    id: 'weather',
+    macro: function () { return 1; },
+    mats: mats,
+    light: [0, 1, 0], lightCol: '#ffffff', ambient: '#222222',
+    emit: [{
+      name: 'points', weight: 1,
+      fn: function (b) {
+        b.push(0, 1, 0, 0, 1, 0, 'UP');
+        b.push(0, 1, 0, 1, 0, 0, 'SIDE');
+        b.push(0, 1, 0, 0, -1, 0, 'DOWN');
+      }
+    }]
+  };
+  if (weather) s.weather = weather;
+  return s;
+}
+
+test('moss favors upward surfaces but never downward faces', async () => {
+  const mats = {
+    UP: { color: '#808080', r: 0.1, a: 1, moss: 1, noAO: true },
+    SIDE: { color: '#808080', r: 0.1, a: 1, moss: 1, noAO: true },
+    DOWN: { color: '#808080', r: 0.1, a: 1, moss: 1, noAO: true }
+  };
+  const withMoss = await ER.sample.build(weatherScene(mats, {
+    mossColor: '#00ff00', dustColor: '#000000', dust: 0
+  }), 'seed', 3);
+  const plain = await ER.sample.build(weatherScene(mats), 'seed', 3);
+  assert.ok(withMoss.col[1] > plain.col[1], 'up-facing point should receive moss tint');
+  assert.ok(withMoss.col[1] > withMoss.col[4], 'up-facing point should receive more moss than side');
+  assert.ok(Math.abs(withMoss.col[7] - plain.col[7]) < 1e-9, 'downward point must not receive moss');
+});
+
+test('wetness darkens without changing material ID and zero-parameter materials are unchanged', async () => {
+  function wetMats(wetness) {
+    const m = {};
+    for (const k of ['UP', 'SIDE', 'DOWN']) {
+      m[k] = { color: '#ffffff', r: 0.1, a: 1, wetness: wetness, noAO: true };
+    }
+    return m;
+  }
+  const dry = await ER.sample.build(weatherScene(wetMats(0)), 'seed', 3);
+  const wet = await ER.sample.build(weatherScene(wetMats(1)), 'seed', 3);
+  assert.equal(dry.mat[0], wet.mat[0]);
+  assert.ok(wet.col[0] < dry.col[0]);
+
+  const mats = {};
+  for (const k of ['UP', 'SIDE', 'DOWN']) {
+    mats[k] = { color: '#909090', r: 0.1, a: 1, noAO: true };
+  }
+  const withWeather = await ER.sample.build(weatherScene(mats, {
+    mossColor: '#00ff00', dustColor: '#ff0000', dust: 0.8
+  }), 'seed', 3);
+  const withoutWeather = await ER.sample.build(weatherScene(mats), 'seed', 3);
+  for (let i = 0; i < withWeather.count * 3; i++) {
+    assert.ok(Math.abs(withWeather.col[i] - withoutWeather.col[i]) < 1e-9);
+  }
+});
