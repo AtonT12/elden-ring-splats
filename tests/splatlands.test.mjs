@@ -170,6 +170,25 @@ test('island bounds are large enough for the post-Gate-A detail expansion', () =
   }
 });
 
+test('expanded islands expose outer grove, watchtower and ruins content', async () => {
+  const expected = {
+    erdtree: { emitter: 'grove', zone: 'dressing' },
+    limgrave: { emitter: 'outlands', zone: 'architecture' },
+    caelid: { emitter: 'outerRuins', zone: 'architecture' }
+  };
+  for (const id of Object.keys(expected)) {
+    const scene = ER.sdf.scenes[id];
+    const e = scene.emit.find(function (x) { return x.name === expected[id].emitter; });
+    assert.ok(e, `${id} missing ${expected[id].emitter}`);
+    assert.equal(e.zone, expected[id].zone);
+    assert.ok(e.min > 0, `${id}/${e.name} missing min`);
+    const cloud = await ER.sample.build(scene, 'aster', 6000);
+    const stat = cloud.fillStats.perEmitter.find(function (r) { return r.name === e.name; });
+    assert.ok(stat && stat.produced > 0, `${id}/${e.name} lost at 6000`);
+    assert.equal(stat.cloned, 0, `${id}/${e.name} used clone fill`);
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);
