@@ -138,6 +138,29 @@ test('Erdtree shares one count-independent skeleton and bounded macro', async ()
   assert.ok(scene.bounds.yMax >= 20, 'bounds not recalibrated for canopy');
 });
 
+test('Erdtree exposes gate/path/rubble structure before the visual gate', async () => {
+  const scene = ER.sdf.scenes.erdtree;
+  for (const name of ['gate', 'rootGate', 'path']) {
+    assert.ok(scene.anchors[name], `missing ${name} anchor`);
+    assert.equal(scene.anchors[name].length, 3);
+    scene.anchors[name].forEach(function (v) { assert.ok(Number.isFinite(v)); });
+  }
+  const city = scene.emit.find(function (e) { return e.name === 'city'; });
+  const path = scene.emit.find(function (e) { return e.name === 'path'; });
+  const rubble = scene.emit.find(function (e) { return e.name === 'rubble'; });
+  assert.ok(city && city.zone === 'architecture' && city.min > 0);
+  assert.ok(path && path.zone === 'terrain' && path.min > 0);
+  assert.ok(rubble && rubble.zone === 'dressing' && rubble.min > 0);
+
+  const cloud = await ER.sample.build(scene, 'aster', 6000);
+  assert.equal(cloud.count, 6000);
+  for (const name of ['path', 'rubble', 'motes']) {
+    const s = cloud.fillStats.perEmitter.find(function (r) { return r.name === name; });
+    assert.ok(s && s.produced > 0, `${name} lost at 6000 points`);
+    assert.ok(s.cloned === 0, `${name} used clone fill`);
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

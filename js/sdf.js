@@ -383,6 +383,23 @@
                   + 0.05 * C.noise2(c * 5.5 + 1, sn * 5.5 + 2, 17);
     };
 
+    var pathNodes = [
+      [8.10, 0.00], [6.20, 1.10], [4.30, 1.60], [3.00, 1.10]
+    ];
+    function pathDistance(x, z) {
+      var best = 1e9;
+      for (var i = 0; i < pathNodes.length - 1; i++) {
+        var ax = pathNodes[i][0], az = pathNodes[i][1];
+        var bx = pathNodes[i + 1][0], bz = pathNodes[i + 1][1];
+        var dx = bx - ax, dz = bz - az;
+        var ll = dx * dx + dz * dz;
+        var t = ll > 0 ? C.clamp(((x - ax) * dx + (z - az) * dz) / ll, 0, 1) : 0;
+        var d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
     // trunk centreline drift
     var trunkX = function (y) { return 0.34 * Math.sin(y * 0.33 + 0.6) * (y / 13); };
     var trunkZ = function (y) { return 0.22 * Math.cos(y * 0.27) * (y / 13); };
@@ -542,6 +559,11 @@
         var g = tree.canopyGroups[Math.floor(i * (tree.canopyGroups.length - 1) / 5)];
         prims.push({ type: 'ellipsoid', c: [g.x, g.y, g.z], r: [g.rx, g.ry, g.rz] });
       }
+      var towerAngles = [0.82, 2.34, 4.72];
+      for (i = 0; i < towerAngles.length; i++) {
+        var ta = towerAngles[i], tx = Math.cos(ta) * 8.1, tz = Math.sin(ta) * 8.1;
+        prims.push({ type: 'ellipsoid', c: [tx, ground(tx, tz) + 2.7, tz], r: [0.82, 3.0, 0.82] });
+      }
       scene.macroStats = { primitives: prims.length + 2, prepMs: 0 };
 
       function capDist(x, y, z, p) {
@@ -567,7 +589,9 @@
           if (pd < d) d = pd;
         }
         var ring = Math.abs(Math.hypot(x, z) - 8.1) - 0.62;
-        var dr = Math.max(ring, Math.max(0.2 - y, y - 4.2));
+        var ang = Math.atan2(z, x);
+        var gateGap = ang > -0.34 && ang < 0.18;
+        var dr = gateGap ? 1.0 : Math.max(ring, Math.max(0.2 - y, y - 4.2));
         return Math.min(d, dr);
       };
     }
@@ -595,22 +619,24 @@
       sunUv: [0.46, 0.62],
       sunDisc: 0.18,
       ambient: '#6a5d72',
-      camera: { yaw: -0.60, pitch: 0.16, dist: 44, target: [0, 8.0, 0] },
+      camera: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0] },
       bounds: { cx: 0, cz: 0, radius: 12.4, yMin: -3.7, yMax: 23.5 },
-      anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0] },
+      anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0], gate: [8.1, 1.2, 0], rootGate: [3.2, 0.8, 1.1], path: [5.8, 0.4, 1.7] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
       prepare: prepare,
       shots: {
-        hero: { yaw: -0.60, pitch: 0.16, dist: 44, target: [0, 8.0, 0], padding: 0.10, focus: 'hero' },
-        wide: { yaw: -0.60, pitch: 0.14, dist: 52, target: [0, 8.4, 0], padding: 0.08, focus: 'hero' },
-        detail: { yaw: -0.78, pitch: 0.12, dist: 22, target: [0, 9.0, 0], padding: 0.12, focus: 'hero' }
+        hero: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0], padding: 0.10, focus: 'hero' },
+        wide: { yaw: -0.60, pitch: 0.07, dist: 56, target: [0, 7.0, 0], padding: 0.08, focus: 'hero' },
+        detail: { yaw: -0.78, pitch: 0.08, dist: 24, target: [0, 7.0, 0], padding: 0.12, focus: 'hero' }
       },
       palette: ['#07060d', '#100c17', '#1b1424', '#2a1d2c', '#3b2a33', '#523c33',
                 '#6d5136', '#8b683c', '#a8813f', '#c49a4c', '#dcb262', '#f0cb80',
                 '#ffe0a4', '#fff2ce', '#6a5c78', '#9c8a6a'],
       mats: {
         GROUND: { color: '#705c40', r: 0.165, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52 },
+        PATH: { color: '#9a8566', r: 0.135, a: 0.97, vary: 1, strata: 0.22, nJit: 0.38 },
+        MOSS: { color: '#586044', r: 0.135, a: 0.72, vary: 1, nJit: 0.34 },
         CLIFF: { color: '#53403a', r: 0.165, a: 0.98, vary: 1, strata: 0.85, nJit: 0.42 },
         BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.82 },
         BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.78 },
@@ -687,59 +713,170 @@
             }
           } },
         { name: 'city', weight: 17, fn: function (b, n, rng) {
-            var towers = 14, R = 8.1;
-            var sizes = new Array(towers).fill(1);
-            sizes.push(2.4);                     // cathedral + buttresses
-            sizes.push(1.5);                     // ring wall segments
-            sizes.push(0.10);                    // tower windows
-            var q = alloc(sizes, n);
-            var winQ = alloc(new Array(towers * 4).fill(1), q[towers + 3]);
-            for (var i2 = 0; i2 < towers; i2++) {
-              var a = (i2 / towers) * TAU + 0.14;
+            var R = 8.1, towerCount = 8, parts = [], windows = [], i;
+            for (i = 0; i < towerCount; i++) {
+              var a = (i / towerCount) * TAU + 0.14 + (rng() - 0.5) * 0.10;
+              var h = 3.9 + ((i * 3) % 5) * 0.62 + rng() * 0.55;
+              var w = 1.10 + rng() * 0.34;
+              var broken = (i === 2 || i === 6);
               var x = Math.cos(a) * R, z = Math.sin(a) * R;
               var gy = ground(x, z) - 0.35;
-              var h = 4.6 + (i2 % 4) * 0.95 + rng() * 0.65;
-              var w = 1.30 + rng() * 0.26;
-              var qi = alloc([1, 0.85, 0.32], q[i2]);
-              gen.box(rng, qi[0], x, gy + h * 0.5, z, w, h, w, a, b.push, { mat: 'STONE' });
-              gen.cone(rng, qi[1], x, gy + h, z, w * 0.96, 2.2 + (i2 % 3) * 0.45,
-                b.push, { mat: i2 % 2 ? 'STONE_DK' : 'STONE' });
-              // buttress plinth at tower base
-              gen.box(rng, qi[2], x + Math.cos(a) * (w * 0.34), gy + 0.9, z + Math.sin(a) * (w * 0.34),
-                w * 0.56, 1.8, w * 0.56, a, b.push, { mat: 'STONE_DK' });
-              for (var wi = 0; wi < 4; wi++) {
-                for (var wc = 0; wc < winQ[i2 * 4 + wi]; wc++) {
-                  b.push(x + Math.cos(a) * (w * 0.51), gy + 1.4 + wi * 0.85,
-                    z + Math.sin(a) * (w * 0.51), Math.cos(a), 0.12, Math.sin(a), 'WINDOW');
+              parts.push({ kind: 'tower', a: a, x: x, z: z, gy: gy, w: w, h: h, broken: broken,
+                weight: w * h * 1.9 });
+              for (var tw = 0; tw < (broken ? 1 : 3); tw++) {
+                windows.push({ x: x + Math.cos(a) * w * 0.52, y: gy + 1.6 + tw * 1.05,
+                  z: z + Math.sin(a) * w * 0.52, nx: Math.cos(a), nz: Math.sin(a) });
+              }
+            }
+            for (i = 0; i < towerCount - 1; i++) {
+              var a0 = (i / towerCount) * TAU + 0.14;
+              var a1 = ((i + 1) / towerCount) * TAU + 0.14;
+              var mx = (Math.cos(a0) + Math.cos(a1)) * 0.5 * R;
+              var mz = (Math.sin(a0) + Math.sin(a1)) * 0.5 * R;
+              var chord = 2 * R * Math.sin((a1 - a0) * 0.5);
+              var openings = [];
+              if (i === 2 || i === 5) {
+                openings.push({ u: 0, v: 1.35, w: 0.82, h: 1.15, arch: true });
+              }
+              parts.push({
+                kind: 'wall', x: mx, z: mz, gy: ground(mx, mz) + 0.05,
+                width: chord + 0.22, height: 3.25, thickness: 0.64,
+                yaw: -(a0 + a1) * 0.5 + Math.PI * 0.5,
+                openings: openings, weight: chord * 3.1
+              });
+            }
+            var gateA = -0.08;
+            var cx2 = Math.cos(2.1) * 6.9, cz2 = Math.sin(2.1) * 6.9;
+            var gy2 = ground(cx2, cz2) - 0.3;
+            parts.push({ kind: 'cathedral', x: cx2, z: cz2, gy: gy2, a: 2.1, weight: 17.5 });
+            for (i = 0; i < 3; i++) {
+              var ba = gateA - 0.55;
+              var br = 8.6 + i * 1.25;
+              parts.push({
+                kind: 'bridge', x: Math.cos(ba) * br, z: Math.sin(ba) * br,
+                y: ground(Math.cos(ba) * 8.2, Math.sin(ba) * 8.2) + 2.2 + i * 0.22,
+                yaw: -ba + Math.PI * 0.5, weight: 2.4 - i * 0.25
+              });
+            }
+            parts.push({ kind: 'windows', weight: windows.length * 0.018 });
+            var weights = [];
+            for (i = 0; i < parts.length; i++) weights.push(parts[i].weight);
+            var q = alloc(weights, n);
+
+            for (i = 0; i < parts.length; i++) {
+              var p = parts[i], pq = q[i];
+              if (!pq) continue;
+              if (p.kind === 'tower') {
+                var tq = alloc([1, p.broken ? 0.16 : 0.72, 0.18], pq);
+                gen.box(rng, tq[0], p.x, p.gy + p.h * 0.5, p.z, p.w, p.h, p.w, p.a,
+                  b.push, { mat: i % 3 ? 'STONE' : 'STONE_DK' });
+                if (p.broken) {
+                  gen.box(rng, tq[1], p.x + (rng() - 0.5) * p.w * 0.2, p.gy + p.h + 0.28,
+                    p.z, p.w * 0.72, 0.56, p.w * 0.64, p.a + 0.24, b.push, { mat: 'STONE_DK' });
+                } else {
+                  gen.cone(rng, tq[1], p.x, p.gy + p.h, p.z, p.w * 0.96, 2.35 + (i % 3) * 0.38,
+                    b.push, { mat: i % 2 ? 'STONE_DK' : 'STONE' });
+                }
+                gen.box(rng, tq[2], p.x + Math.cos(p.a) * p.w * 0.34, p.gy + 0.9,
+                  p.z + Math.sin(p.a) * p.w * 0.34, p.w * 0.56, 1.8, p.w * 0.56, p.a,
+                  b.push, { mat: 'STONE_DK' });
+              } else if (p.kind === 'wall') {
+                G.ruinedWall(rng, pq, [p.x, p.gy, p.z], p.width, p.height, p.thickness, p.yaw,
+                  b.push, { mat: 'STONE_DK', damage: 0.34, openings: p.openings });
+              } else if (p.kind === 'cathedral') {
+                var cq = alloc([2.2, 0.55, 0.28], pq);
+                gen.box(rng, cq[0], p.x, p.gy + 3.4, p.z, 3.6, 6.8, 2.7, p.a,
+                  b.push, { mat: 'STONE' });
+                gen.cone(rng, cq[1], p.x, p.gy + 6.7, p.z, 2.15, 3.2, b.push, { mat: 'STONE_DK' });
+                gen.capsule(rng, cq[2], p.x, p.gy + 9.9, p.z, p.x, p.gy + 12.4, p.z,
+                  0.18, 0.04, b.push, { mat: 'GOLD' });
+              } else if (p.kind === 'bridge') {
+                gen.box(rng, pq, p.x, p.y, p.z, 2.3, 0.34, 1.05, p.yaw,
+                  b.push, { mat: 'STONE_DK' });
+              } else if (p.kind === 'windows') {
+                var wq = alloc(new Array(windows.length).fill(1), pq);
+                for (var wi = 0; wi < windows.length; wi++) {
+                  var win = windows[wi];
+                  for (var wc = 0; wc < wq[wi]; wc++) {
+                    b.push(win.x + (rng() - 0.5) * 0.30, win.y + (rng() - 0.5) * 0.48,
+                      win.z + (rng() - 0.5) * 0.30, win.nx, 0.12, win.nz, 'WINDOW');
+                  }
                 }
               }
             }
-            // ring wall between towers, with gate gaps
-            var wallParts = [];
-            for (var s = 0; s < towers; s++) {
-              if (s % 4 === 3) continue;
-              var a0 = (s / towers) * TAU + 0.14, a1 = ((s + 1) / towers) * TAU + 0.14;
-              wallParts.push({
-                mx: (Math.cos(a0) + Math.cos(a1)) * 0.5 * R,
-                mz: (Math.sin(a0) + Math.sin(a1)) * 0.5 * R,
-                chord: 2 * R * Math.sin((a1 - a0) * 0.5),
-                yaw: -(a0 + a1) * 0.5 + Math.PI * 0.5
-              });
+          } },
+        { name: 'path', weight: 4, fn: function (b, n, rng) {
+            var lens = [], i;
+            for (i = 0; i < pathNodes.length - 1; i++) {
+              lens.push(Math.hypot(pathNodes[i + 1][0] - pathNodes[i][0],
+                pathNodes[i + 1][1] - pathNodes[i][1]));
             }
-            var wallQ = alloc(new Array(wallParts.length).fill(1), q[towers + 1]);
-            for (var ws = 0; ws < wallParts.length; ws++) {
-              var wp = wallParts[ws];
-              gen.box(rng, wallQ[ws], wp.mx, ground(wp.mx, wp.mz) + 1.35, wp.mz,
-                wp.chord * 1.02, 3.0, 0.62, wp.yaw, b.push, { mat: 'STONE_DK' });
+            var q = alloc(lens, n);
+            for (i = 0; i < lens.length; i++) {
+              var ax = pathNodes[i][0], az = pathNodes[i][1];
+              var bx = pathNodes[i + 1][0], bz = pathNodes[i + 1][1];
+              var dx = bx - ax, dz = bz - az;
+              var invLen = 1 / (Math.hypot(dx, dz) || 1);
+              var px = -dz * invLen, pz = dx * invLen;
+              for (var j = 0; j < q[i]; j++) {
+                var t = rng();
+                var lateral = (rng() - 0.5) * (0.95 + rng() * 0.30);
+                var x = ax + dx * t + px * lateral;
+                var z = az + dz * t + pz * lateral;
+                b.push(x, ground(x, z) + 0.035, z,
+                  px * 0.08, 1, pz * 0.08, 'PATH', 0.9, 1);
+              }
             }
-            // cathedral
-            var ca2 = 2.1, cx2 = Math.cos(ca2) * 6.9, cz2 = Math.sin(ca2) * 6.9;
-            var gy2 = ground(cx2, cz2) - 0.3;
-            var qq = alloc([2.2, 0.8, 0.6], q[towers]);
-            gen.box(rng, qq[0], cx2, gy2 + 3.3, cz2, 3.5, 6.6, 2.5, ca2, b.push, { mat: 'STONE' });
-            gen.cone(rng, qq[1], cx2, gy2 + 6.6, cz2, 2.2, 3.1, b.push, { mat: 'STONE_DK' });
-            gen.capsule(rng, qq[2], cx2, gy2 + 9.7, cz2, cx2, gy2 + 12.2, cz2, 0.18, 0.04,
-              b.push, { mat: 'GOLD' });
+          } },
+        { name: 'rubble', weight: 4, fn: function (b, n, rng) {
+            var stones = [], moss = [];
+            var rules = {
+              hfn: ground,
+              slopeMin: 0,
+              slopeMax: 0.68,
+              density: 0.85,
+              exclude: function (x, z) {
+                var r = Math.hypot(x, z);
+                return pathDistance(x, z) < 1.35 || r < 4.4 || r > 9.8;
+              }
+            };
+            G.scatter(rng, 48, { cx: 0, cz: 0, radius: 10 }, rules, function (x, z, y) {
+              stones.push([x, y, z]);
+              return true;
+            });
+            var mossRules = {
+              hfn: ground,
+              slopeMin: 0,
+              slopeMax: 0.56,
+              density: 0.8,
+              exclude: function (x, z) {
+                var r = Math.hypot(x, z);
+                return pathDistance(x, z) < 1.5 || r < 3.7 || r > 9.3;
+              }
+            };
+            G.scatter(rng, 14, { cx: 0, cz: 0, radius: 9.3 }, mossRules, function (x, z, y) {
+              moss.push([x, y, z]);
+              return true;
+            });
+            var sizes = [], i;
+            for (i = 0; i < stones.length; i++) sizes.push(1);
+            for (i = 0; i < moss.length; i++) sizes.push(0.45);
+            var q = alloc(sizes, n);
+            for (i = 0; i < stones.length; i++) {
+              if (!q[i]) continue;
+              var s = stones[i];
+              G.erodedEllipsoid(rng, q[i], [s[0], s[1] + 0.12, s[2]],
+                [0.16 + rng() * 0.24, 0.10 + rng() * 0.15, 0.16 + rng() * 0.24],
+                b.push, { mat: i % 3 === 0 ? 'STONE' : 'STONE_DK', warp: 0.8, seed: 31 + i });
+            }
+            var off = stones.length;
+            for (i = 0; i < moss.length; i++) {
+              var mq = q[off + i];
+              if (!mq) continue;
+              var m = moss[i];
+              gen.disc(rng, mq, m[0], m[1] + 0.05, m[2], 0.26 + rng() * 0.46,
+                b.push, { mat: 'MOSS' });
+            }
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (ER.flags && ER.flags.far === false) return;
@@ -1294,18 +1431,20 @@
     heroTree: 'hero', ribs: 'hero', deadTrees: 'hero',
     city: 'architecture', castle: 'architecture', ruin: 'architecture',
     monoliths: 'architecture', arch: 'architecture',
-    stones: 'dressing', pines: 'dressing', banners: 'dressing', rot: 'dressing',
+    path: 'terrain',
+    stones: 'dressing', pines: 'dressing', banners: 'dressing', rot: 'dressing', rubble: 'dressing',
     far: 'background', rain: 'atmosphere', motes: 'atmosphere', ash: 'atmosphere'
   };
   var heroMin = {
     roots: 120, trunk: 120, boughs: 120, canopy: 120,
     heroTree: 120, ribs: 120, deadTrees: 120
   };
+  var smallMin = { city: 80, path: 30, rubble: 40 };
   [erdTree, limgrave, caelid].forEach(function (scene) {
     scene.emit.forEach(function (e) {
       e.zone = zoneByEmitter[e.name] || 'dressing';
       e.importance = 1;
-      e.min = heroMin[e.name] || (e.name === 'rain' || e.name === 'ash' ? 40 : 0);
+      e.min = heroMin[e.name] || smallMin[e.name] || (e.name === 'rain' || e.name === 'ash' ? 40 : 0);
     });
   });
 

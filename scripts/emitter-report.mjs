@@ -6,7 +6,7 @@ import { loadEngine } from '../tests/_engine.mjs';
 
 const ER = loadEngine();
 const counts = [6000, 75000];
-const outDir = path.resolve('artifacts/splatlands/baseline-a');
+const outDir = path.resolve(process.argv[2] || 'artifacts/splatlands/baseline-a');
 const report = { generatedAt: new Date().toISOString(), counts, realms: {} };
 
 for (const id of ['erdtree', 'limgrave', 'caelid']) {
