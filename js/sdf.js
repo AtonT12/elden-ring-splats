@@ -1041,58 +1041,135 @@
                   + 0.025 * C.noise2(c * 6.2 + 5, sn * 6.2 + 1, 42);
     };
     var castleGy = ground(5.6, -4.2);
-    var towerOff = [[-1.9, -1.7], [1.9, -1.7], [-1.9, 1.7], [1.9, 1.7]];
-    var towerPos = towerOff.map(function (o) {
-      return [
-        5.6 + o[0] * Math.cos(-0.55) + o[1] * Math.sin(-0.55),
-        -4.2 - o[0] * Math.sin(-0.55) + o[1] * Math.cos(-0.55)
-      ];
-    });
+    var castleYaw = -0.55;
+    var castleCa = Math.cos(castleYaw), castleSa = Math.sin(castleYaw);
+    var poolCenters = [[-2.0, 5.6, 2.2], [2.6, 7.2, 1.4], [-6.4, -1.2, 1.1]];
+    var pathA = [5.6, -4.2], pathB = [1.6, 3.2], pathC = [-1.4, 7.4];
+
+    function castlePoint(lx, lz) {
+      return [5.6 + lx * castleCa + lz * castleSa,
+              -4.2 - lx * castleSa + lz * castleCa];
+    }
+
+    function wallPoint(ox, oz, yaw, u, v, depth) {
+      var ca = Math.cos(yaw), sa = Math.sin(yaw);
+      return [ox + u * ca + depth * sa, v, oz - u * sa + depth * ca];
+    }
+
+    function prepare(B) {
+      var rng = B.structRng('limgrave-forest');
+      var forest = [];
+      G.scatter(rng, 30, { cx: 0, cz: 0, radius: 13.4 }, {
+        hfn: ground,
+        slopeMax: 0.62,
+        density: 0.72,
+        exclude: function (x, z) {
+          if (Math.hypot(x - 5.6, z + 4.2) < 4.8) return true;
+          if (Math.hypot(x - 3.6, z - 3.4) < 2.2) return true;
+          if (Math.hypot(x, z) < 2.0) return true;
+          var i;
+          for (i = 0; i < poolCenters.length; i++) {
+            if (Math.hypot(x - poolCenters[i][0], z - poolCenters[i][1]) <
+                poolCenters[i][2] + 0.9) return true;
+          }
+          for (i = 0; i <= 9; i++) {
+            var t = i / 9, u = 1 - t;
+            var px = u * u * pathA[0] + 2 * u * t * pathB[0] + t * t * pathC[0];
+            var pz = u * u * pathA[1] + 2 * u * t * pathB[1] + t * t * pathC[1];
+            if (Math.hypot(x - px, z - pz) < 1.4) return true;
+          }
+          return false;
+        }
+      }, function (x, z, y) {
+        var h = 2.8 + rng() * 2.2;
+        var lean = (rng() - 0.5) * 0.5;
+        var trunk = G.branchTree(rng, {
+          root: [x, y - 0.12, z], dir: [lean * 0.2, 1, lean * 0.14],
+          len: h * 0.62, rad: 0.14 + rng() * 0.05, depth: 0, maxSegments: 8
+        });
+        var boughs = G.branchTree(rng, {
+          root: [x + lean * 0.28, y + h * 0.50, z + lean * 0.18],
+          dir: [lean * 0.4, 1, lean * 0.20],
+          len: h * 0.26, rad: 0.09 + rng() * 0.03,
+          depth: 2, kids: 3, tilt: 0.46, lenDecay: 0.58, radDecay: 0.52,
+          upBias: 0.32, droop: 0.01, maxSegments: 40
+        });
+        forest.push({
+          x: x, z: z, y: y, h: h, lean: lean,
+          trunk: trunk.segs, boughs: boughs.segs, tips: boughs.tips
+        });
+        return true;
+      });
+      return { shared: { forest: forest } };
+    }
+
     return {
       id: 'limgrave', label: 'LIMGRAVE', sub: 'STORMVEIL MARCH',
       epigraph: 'rain keeps the castle\u2019s name alive.',
-      sky: { top: '#070d12', horizon: '#33484a', bottom: '#091013' },
-      fog: { color: '#4c5f62', scatterColor: '#829a97', density: 0.0085, start: 15,
-             height: { base: -1.4, density: 0.0055, falloff: 0.25, strength: 0.46 } },
-      exposure: 1.06,
+      sky: { top: '#060b10', horizon: '#2f4447', bottom: '#080f12' },
+      fog: { color: '#43585c', scatterColor: '#7f9998', density: 0.0078, start: 15,
+             height: { base: -1.4, density: 0.0052, falloff: 0.25, strength: 0.42 } },
+      exposure: 1.10,
+      grade: {
+        whiteBalance: [0.97, 1.00, 1.05],
+        shadowTint: [0.82, 0.94, 1.10],
+        highlightTint: [1.05, 1.02, 0.96]
+      },
       light: (function () { var v = [0.36, 0.62, -0.70], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
       lightCol: '#dce6da',
       sunUv: [0.62, 0.58],
       sunDisc: 0.0,
-      moon: { pos: [0.28, 0.73], size: 0.064, color: '#d5e2d8', i: 0.68 },
-      ambient: '#415250',
-      weather: { mossColor: '#394d3f', dustColor: '#7b8781', dust: 0.10 },
+      moon: { pos: [0.28, 0.73], size: 0.07, color: '#dbe6dd', i: 0.82 },
+      ambient: '#3d4e4e',
+      weather: { mossColor: '#374b3e', dustColor: '#75837d', dust: 0.08 },
       wetness: function (x, y, z) {
         var a = Math.hypot(x + 2.0, z - 5.6), b = Math.hypot(x - 2.6, z - 7.2), c = Math.hypot(x + 6.4, z + 1.2);
-        return (a < 3.0 || b < 2.2 || c < 1.9) ? 0.85 : 0.12;
+        if (a < 3.0 || b < 2.2 || c < 1.9) return 0.9;
+        for (var i = 0; i <= 6; i++) {
+          var t = i / 6, u = 1 - t;
+          var px = u * u * pathA[0] + 2 * u * t * pathB[0] + t * t * pathC[0];
+          var pz = u * u * pathA[1] + 2 * u * t * pathB[1] + t * t * pathC[1];
+          if (Math.hypot(x - px, z - pz) < 1.5) return 0.55;
+        }
+        return 0.14;
       },
       camera: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0] },
       bounds: { cx: 0, cz: 0, radius: 15.0, yMin: -4.3, yMax: 21.5 },
       coastRadius: function (th) { return 15.0 * edge(th); },
-      anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0], gate: [1.1, 2.2, 4.2] },
+      anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0],
+                 castle: [5.6, castleGy + 4.6, -4.2],
+                 gate: [8.2, castleGy + 0.9, -2.6] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      prepare: prepare,
+      macroStats: { primitives: 7, prepMs: 0 },
       shots: {
-        hero: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0], padding: 0.10, focus: 'hero' },
-        wide: { yaw: 1.02, pitch: 0.15, dist: 38, target: [1.1, 5.2, 0], padding: 0.08, focus: 'hero' }
+        hero: { yaw: 1.02, pitch: 0.17, dist: 40, target: [1.1, 4.4, 0], padding: 0.10, focus: 'hero', fit: false },
+        wide: { yaw: 1.02, pitch: 0.15, dist: 48, target: [1.1, 5.0, 0], padding: 0.08, focus: 'hero', fit: false },
+        detail: { yaw: 1.02, pitch: 0.10, dist: 21, target: [5.6, castleGy + 3.6, -4.2],
+                  padding: 0.12, focus: 'castle', fit: false }
       },
-      palette: ['#080d0f', '#0e1618', '#162224', '#20302f', '#2c3d3a', '#3c4f49',
-                '#4f6259', '#647568', '#7b8a79', '#93a08c', '#aab5a0', '#c3cbb6',
-                '#dbe1d2', '#eef1e6', '#40525a', '#6f8b8c'],
+      palette: ['#05090c', '#0a1216', '#101c20', '#17282b', '#203437', '#2b4444',
+                '#385150', '#4a615a', '#5f7468', '#7b8a78', '#97a08a', '#b3b8a0',
+                '#d2d4bd', '#eef0dc', '#2f3f4e', '#c98a4a'],
       mats: {
-        GROUND: { color: '#5f6f4b', r: 0.160, a: 0.98, vary: 1, nJit: 0.52, moss: 0.22, wear: 0.15 },
-        CLIFF: { color: '#3f4d48', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.36, wetness: 0.18, erosion: 0.20 },
-        STONE: { color: '#b4b3a2', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, wetness: 0.18, wear: 0.35, moss: 0.18 },
-        STONE_DK: { color: '#565d56', r: 0.142, a: 0.98, strata: 0.65, nJit: 0.24, wetness: 0.20, wear: 0.25, erosion: 0.25 },
-        ROOF: { color: '#374245', r: 0.125, a: 0.97 },
-        TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8 },
-        PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.22 },
-        WATER: { color: '#6b8c91', r: 0.115, a: 0.52, wetness: 1.0 },
-        RAIN: { color: '#bdd3da', r: 0.025, a: 0.32 },
-        CLOTH: { color: '#822f37', r: 0.072, a: 0.93 },
-        WINDOW: { color: '#ffd693', r: 0.052, a: 0.62, glow: 2.3 },
-        MOON: { color: '#e8efe4', r: 1.9, a: 0.055, glow: 1.2 },
+        GROUND: { color: '#5f6f4b', r: 0.160, a: 0.98, vary: 1, nJit: 0.52, moss: 0.22, wear: 0.15, roughness: 0.94, wetness: 0.42 },
+        CLIFF: { color: '#3f4d48', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.36, erosion: 0.30, roughness: 0.88, wetness: 0.35 },
+        STONE: { color: '#b4b3a2', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, wear: 0.35, moss: 0.18, roughness: 0.86, wetness: 0.25 },
+        STONE_DK: { color: '#565d56', r: 0.142, a: 0.98, strata: 0.65, nJit: 0.24, wear: 0.25, erosion: 0.25, roughness: 0.90, wetness: 0.30 },
+        WET_STONE: { color: '#7e8b86', r: 0.136, a: 0.98, strata: 0.35, nJit: 0.18, wear: 0.28, moss: 0.24, roughness: 0.42, wetness: 0.85 },
+        ROOF: { color: '#2f3b3e', r: 0.125, a: 0.97, roughness: 0.38, wetness: 0.80 },
+        TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45 },
+        PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.22, roughness: 0.90, wetness: 0.45 },
+        PINE_HI: { color: '#3c5643', r: 0.108, a: 0.90, nJit: 0.18, roughness: 0.82, wetness: 0.55 },
+        WATER: { color: '#6b8c91', r: 0.115, a: 0.55, wetness: 1.0, roughness: 0.16 },
+        RAIN: { color: '#bdd3da', r: 0.025, a: 0.32, roughness: 0.10, wetness: 1.0 },
+        CLOTH: { color: '#822f37', r: 0.072, a: 0.93, roughness: 0.90, wetness: 0.55 },
+        WINDOW: { color: '#ffd693', r: 0.052, a: 0.62, glow: 2.1, roughness: 0.35 },
+        MOON: { color: '#e8efe4', r: 1.9, a: 0.055, glow: 1.35, roughness: 0.40 },
         MIST: { color: '#8ea29f', r: 2.5, a: 0.032, noAO: true },
+        MUD: { color: '#4a4438', r: 0.142, a: 0.98, vary: 1, nJit: 0.26, wetness: 0.72, roughness: 0.58 },
+        WET_GRASS: { color: '#3f5a44', r: 0.055, a: 0.90, nJit: 0.14, wetness: 0.60, roughness: 0.80 },
         FAR: { color: '#3f5558', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#2a3c40', r: 1.28, a: 0.36, noAO: true }
       },
@@ -1107,50 +1184,105 @@
           } },
         { name: 'castle', weight: 21, fn: function (b, n, rng) {
             var bx = 5.6, bz = -4.2, gy = ground(bx, bz) - 0.4, yaw = -0.55;
-            var q = alloc([2.6, 1.0, 0.55, 1.4, 0.5, 1.1, 0.65, 0.09], n);
-            // keep + lower stepped bastion
-            gen.box(rng, Math.round(q[0] * 0.78), bx, gy + 3.1, bz, 3.4, 6.2, 3.0, yaw, b.push, { mat: 'STONE' });
-            gen.box(rng, q[0] - Math.round(q[0] * 0.78), bx, gy + 1.4, bz, 4.2, 2.8, 3.8, yaw, b.push, { mat: 'STONE_DK' });
-            // crenellations along the keep roof
-            gen.box(rng, q[1], bx, gy + 6.3, bz, 3.9, 0.36, 3.5, yaw, b.push, { mat: 'STONE_DK' });
-            // four towers
-            var off = [[-1.9, -1.7], [1.9, -1.7], [-1.9, 1.7], [1.9, 1.7]];
-            for (var i = 0; i < 4; i++) {
-              var ox = off[i][0], oz = off[i][1];
-              var wx = bx + ox * Math.cos(yaw) + oz * Math.sin(yaw);
-              var wz = bz - ox * Math.sin(yaw) + oz * Math.cos(yaw);
-              var hh = 6.5 + (i % 2) * 1.2;
-              gen.cylinder(rng, Math.round(q[2] / 4), wx, gy, wz, 0.74, 0.66, hh, b.push, { mat: 'STONE' });
-              gen.cone(rng, Math.round(q[3] / 4), wx, gy + hh, wz, 0.80, 1.85, b.push, { mat: 'ROOF' });
+            var keepBase = gy + 0.18;
+            var ky = yaw + Math.PI * 0.5;
+            var q = alloc([3.2, 0.5, 0.28, 0.42, 0.95, 1.2, 0.35, 0.7, 0.45, 0.3], n);
+            var wins = [
+              { u: -1.15, v: 2.35, w: 0.55, h: 0.95 },
+              { u: 1.15, v: 2.35, w: 0.55, h: 0.95 },
+              { u: -1.15, v: 3.85, w: 0.55, h: 1.05 },
+              { u: 1.15, v: 3.85, w: 0.55, h: 1.05 },
+              { u: -1.15, v: 5.35, w: 0.50, h: 0.85 },
+              { u: 1.15, v: 5.35, w: 0.50, h: 0.85 }
+            ];
+            // One thick wall volume keeps every window a real hole, not a decal.
+            G.ruinedWall(rng, q[0], [bx, keepBase, bz], 4.6, 6.2, 3.4, ky, b.push, {
+              mat: 'STONE', damage: 0.34,
+              openings: wins.map(function (win) {
+                return { u: win.u, v: win.v, w: win.w, h: win.h, arch: true };
+              }).concat([{ u: 0, v: 1.0, w: 1.0, h: 2.0, arch: true }])
+            });
+            var mt = castlePoint(1.95, 1.55);
+            var st = castlePoint(-2.15, -1.75);
+            var gh = castlePoint(2.55, 0);
+            // asymmetric main tower and a broken, lower second tower
+            gen.cylinder(rng, q[1], mt[0], keepBase, mt[1], 0.82, 0.70, 9.2, b.push, { mat: 'STONE' });
+            gen.cone(rng, q[2], mt[0], keepBase + 9.2, mt[1], 0.95, 2.3, b.push, { mat: 'ROOF' });
+            gen.cylinder(rng, q[3], st[0], keepBase, st[1], 0.72, 0.62, 6.2, b.push, { mat: 'STONE_DK' });
+            // gatehouse with an arched passage and two small upper lights
+            G.ruinedWall(rng, q[4], [gh[0], keepBase, gh[1]], 2.8, 3.8, 1.15, ky, b.push, {
+              mat: 'STONE', damage: 0.16,
+              openings: [
+                { u: 0, v: 1.15, w: 1.15, h: 2.3, arch: true },
+                { u: -0.86, v: 2.95, w: 0.30, h: 0.50, arch: true },
+                { u: 0.86, v: 2.95, w: 0.30, h: 0.50, arch: true }
+              ]
+            });
+            // curtain walls flank the gatehouse and break along the crag
+            var wq = alloc([0.55, 0.45], q[5]);
+            var wl = castlePoint(1.85, -3.0), wr = castlePoint(1.85, 3.0);
+            G.ruinedWall(rng, wq[0], [wl[0], keepBase, wl[1]], 3.4, 3.4, 0.40, ky, b.push, {
+              mat: 'STONE_DK', damage: 0.55,
+              openings: [{ u: 0.55, v: 1.45, w: 0.40, h: 0.9, arch: true }]
+            });
+            G.ruinedWall(rng, wq[1], [wr[0], keepBase, wr[1]], 3.0, 4.0, 0.40, ky, b.push, {
+              mat: 'STONE_DK', damage: 0.68,
+              openings: [{ u: -0.35, v: 1.7, w: 0.40, h: 1.0, arch: true }]
+            });
+            // buttresses lean into the keep and break the box silhouette
+            var bq = alloc([1, 1, 1, 1], q[6]);
+            for (var bi = 0; bi < 4; bi++) {
+              if (!bq[bi]) continue;
+              var blz = -1.35 + bi * 0.9;
+              var top = castlePoint(1.75, blz), foot = castlePoint(2.85, blz);
+              gen.capsule(rng, bq[bi], foot[0], keepBase - 0.1, foot[1], top[0], keepBase + 4.5, top[1],
+                0.24, 0.10, b.push, { mat: 'STONE_DK' });
             }
-            // curtain wall running down the crag
-            for (var s = 0; s < 5; s++) {
-              var t = s / 5;
-              var x0 = bx - 4.2 + Math.cos(yaw) * (t * 3.2) - 2.4 * t;
-              var z0 = bz + 2.6 + Math.sin(yaw) * (t * 2.0) + 2.0 * t;
-              var x1 = x0 - 2.1, z1 = z0 + 1.5;
-              var my = (ground(x0, z0) + ground(x1, z1)) * 0.5;
-              gen.box(rng, Math.round(q[4] / 5), (x0 + x1) * 0.5, my + 1.25, (z0 + z1) * 0.5,
-                2.7, 2.65, 0.40, Math.atan2(z1 - z0, x1 - x0) * -1 + Math.PI * 0.5, b.push, { mat: 'STONE_DK' });
+            // stepped crenellations around the keep roof
+            var merlons = 16, mq = alloc(new Array(merlons).fill(1), q[7]);
+            for (var mi = 0; mi < merlons; mi++) {
+              if (!mq[mi]) continue;
+              var side = mi % 4, step = Math.floor(mi / 4);
+              var mlx, mlz;
+              if (side === 0) { mlx = 1.52; mlz = -1.8 + step * 1.2; }
+              else if (side === 1) { mlx = -1.52; mlz = -1.8 + step * 1.2; }
+              else if (side === 2) { mlx = -1.2 + step * 0.8; mlz = 2.12; }
+              else { mlx = -1.2 + step * 0.8; mlz = -2.12; }
+              var mp = castlePoint(mlx, mlz);
+              gen.box(rng, mq[mi], mp[0], keepBase + 6.2, mp[1],
+                0.36, 0.52, 0.30, ky, b.push, { mat: 'STONE' });
             }
-            // windows lit from within, sharing the emitter budget
-            var wq = alloc(new Array(144).fill(1), q[7]);
-            for (var wi = 0; wi < 9; wi++) {
-              var wwx = bx - 1.3 + (wi % 3) * 1.3;
-              var wy = gy + 1.6 + Math.floor(wi / 3) * 1.7;
-              for (var wj = 0; wj < 16; wj++) {
-                for (var wk = 0; wk < wq[wi * 16 + wj]; wk++) {
-                  b.push(wwx + (rng() - 0.5) * 0.22, wy + (rng() - 0.5) * 0.36,
-                    bz + 1.53 + (rng() - 0.5) * 0.05, 0, 0.2, 1, 'WINDOW');
-                }
+            // window glow sits inside the openings, never on the stone face
+            var gwq = alloc([1, 1, 1, 1, 1, 1, 0.5, 0.5], q[8]);
+            var winN = [Math.sin(ky), 0, Math.cos(ky)];
+            var wi, wj;
+            for (wi = 0; wi < wins.length; wi++) {
+              var win = wins[wi];
+              for (wj = 0; wj < gwq[wi]; wj++) {
+                var lu = win.u + (rng() - 0.5) * win.w * 0.70;
+                var lv = win.v + (rng() - 0.5) * win.h * 0.70;
+                var wp = wallPoint(bx, bz, ky, lu, 0, 1.64 - rng() * 0.05);
+                b.push(wp[0], keepBase + lv, wp[2], winN[0], 0, winN[2],
+                  'WINDOW', 0.90, 0.85, 0, rng() * TAU);
               }
             }
-            gen.arc(rng, Math.round(q[6] * 0.55), bx, gy + 1.35, bz + 1.58, 0.82, 0.16,
-              0.10, Math.PI - 0.10, b.push, { mat: 'STONE' });
-            gen.box(rng, Math.round(q[6] * 0.2), bx - 0.96, gy + 0.9, bz + 1.55, 0.24, 1.8, 0.22, 0, b.push, { mat: 'STONE_DK' });
-            gen.box(rng, Math.round(q[6] * 0.2), bx + 0.96, gy + 0.9, bz + 1.55, 0.24, 1.8, 0.22, 0, b.push, { mat: 'STONE_DK' });
-            gen.cloth(rng, Math.round(q[5] * 0.5), bx - 1.1, gy + 5.9, bz + 1.55, 0.8, 2.4, yaw, b.push, { mat: 'CLOTH' });
-            gen.cloth(rng, Math.round(q[5] * 0.5), bx + 1.1, gy + 5.9, bz + 1.55, 0.8, 2.4, yaw, b.push, { mat: 'CLOTH' });
+            for (wi = 0; wi < 2; wi++) {
+              for (wj = 0; wj < gwq[6 + wi]; wj++) {
+                var gu = (wi ? -0.86 : 0.86) + (rng() - 0.5) * 0.18;
+                var gv = 2.95 + (rng() - 0.5) * 0.30;
+                var gp = wallPoint(gh[0], gh[1], ky, gu, 0, 0.53);
+                b.push(gp[0], keepBase + gv, gp[2], winN[0], 0, winN[2],
+                  'WINDOW', 0.80, 0.70, 0, rng() * TAU);
+              }
+            }
+            // two rain-heavy banners on the keep front
+            var clothQ = alloc([1, 1], q[9]);
+            for (wi = 0; wi < 2; wi++) {
+              if (!clothQ[wi]) continue;
+              var bp = wallPoint(bx, bz, ky, wi ? 0.9 : -0.9, 0, 1.78);
+              gen.cloth(rng, clothQ[wi], bp[0], keepBase + 5.75, bp[2], 0.75, 2.0, ky,
+                b.push, { mat: 'CLOTH' });
+            }
           } },
         { name: 'outlands', weight: 5, fn: function (b, n, rng) {
             var ruins = [], i;
@@ -1179,22 +1311,41 @@
             }
           } },
         { name: 'pines', weight: 14, fn: function (b, n, rng) {
-            var k = 30, q = alloc(new Array(k).fill(1), n);
-            for (var i = 0; i < k; i++) {
-              var x = 0, z = 0, guard = 0;
-              do {
-                var a = rng() * TAU, coast = 15.0 * edge(a) - 0.75;
-                var r = 2.5 + Math.sqrt(rng()) * Math.max(1.0, coast - 2.5);
-                x = Math.cos(a) * r; z = Math.sin(a) * r;
-              } while (guard++ < 12 &&
-                       (Math.hypot(x - 5.6, z + 4.2) < 3.8 || Math.hypot(x, z) < 1.6));
-              var gy = ground(x, z) - 0.1;
-              var hh = 2.6 + rng() * 2.4, sw = 0.55 + rng() * 0.3;
-              var qi = alloc([0.3, 1, 0.8, 0.6], q[i]);
-              gen.capsule(rng, qi[0], x, gy, z, x, gy + hh * 0.45, z, 0.14, 0.09, b.push, { mat: 'TRUNK' });
-              gen.cone(rng, qi[1], x, gy + hh * 0.2, z, sw * 1.5, hh * 0.55, b.push, { mat: 'PINE' });
-              gen.cone(rng, qi[2], x, gy + hh * 0.5, z, sw * 1.15, hh * 0.45, b.push, { mat: 'PINE' });
-              gen.cone(rng, qi[3], x, gy + hh * 0.74, z, sw * 0.8, hh * 0.38, b.push, { mat: 'PINE' });
+            var forest = b.shared.forest || [];
+            if (!forest.length) return;
+            var weights = [], i, j;
+            for (i = 0; i < forest.length; i++) {
+              weights.push(forest[i].h * (1 + forest[i].tips.length / 6));
+            }
+            var fq = alloc(weights, n);
+            for (i = 0; i < forest.length; i++) {
+              var t = forest[i], treeQ = fq[i];
+              if (!treeQ) continue;
+              var sub = alloc([0.12, 0.22, 0.26, 0.40], treeQ);
+              G.spendSegs(rng, sub[0], t.trunk, b.push, { mat: 'TRUNK' });
+              G.spendSegs(rng, sub[1], t.boughs, b.push, { mat: 'TRUNK' });
+              var tips = t.tips, tipWeights = [], tipCount = Math.floor(tips.length / 4);
+              for (j = 0; j < tipCount; j++) {
+                tipWeights.push(0.7 + tips[j * 4 + 3] * 1.6);
+              }
+              var tq = alloc(tipWeights, sub[2]);
+              for (j = 0; j < tipCount; j++) {
+                if (!tq[j]) continue;
+                var ti = j * 4, r = 0.28 + rng() * 0.14;
+                gen.ellipsoid(rng, tq[j], tips[ti], tips[ti + 1], tips[ti + 2],
+                  r, r * 1.5, r, b.push,
+                  { mat: j % 5 === 0 ? 'PINE_HI' : 'PINE', inflate: 0.92, jit: 0.35 });
+              }
+              // layered needle skirts along the trunk give the pine its cone
+              var crownQ = alloc([1, 1, 1, 0.8], sub[3]);
+              var tx = t.x + t.lean * 0.30, tz = t.z + t.lean * 0.20;
+              for (j = 0; j < 4; j++) {
+                if (!crownQ[j]) continue;
+                var cy = t.y + t.h * (0.38 + j * 0.14);
+                gen.cone(rng, crownQ[j], tx, cy, tz,
+                  t.h * (0.24 - j * 0.040), t.h * (0.24 - j * 0.020),
+                  b.push, { mat: j === 3 ? 'PINE_HI' : 'PINE' });
+              }
             }
           } },
         { name: 'stones', weight: 9, fn: function (b, n, rng) {
@@ -1225,7 +1376,101 @@
         { name: 'water', weight: 3, fn: function (b, n, rng) {
             gen.disc(rng, Math.round(n * 0.5), -2.0, ground(-2, 5.6) + 0.06, 5.6, 2.2, b.push, { mat: 'WATER' });
             gen.disc(rng, Math.round(n * 0.3), 2.6, ground(2.6, 7.2) + 0.06, 7.2, 1.4, b.push, { mat: 'WATER' });
-            gen.disc(rng, Math.round(n * 0.2), -6.4, ground(-6.4, -1.2) + 0.05, -1.2, 1.1, b.push, { mat: 'WATER' });
+            gen.disc(rng, n - Math.round(n * 0.5) - Math.round(n * 0.3), -6.4, ground(-6.4, -1.2) + 0.05, -1.2, 1.1, b.push, { mat: 'WATER' });
+          } },
+        { name: 'wetland', weight: 3, fn: function (b, n, rng) {
+            var q = alloc([0.45, 0.35, 0.20], n), i, j;
+            // mud rims around each pool plus the churned path up to the gate
+            var patches = [];
+            for (i = 0; i < poolCenters.length; i++) {
+              var pc = poolCenters[i];
+              for (j = 0; j < 9; j++) {
+                var a = rng() * TAU, rr = pc[2] * (1.02 + rng() * 0.35);
+                patches.push([pc[0] + Math.cos(a) * rr, pc[1] + Math.sin(a) * rr,
+                  0.28 + rng() * 0.45]);
+              }
+            }
+            for (j = 0; j <= 10; j++) {
+              var t = j / 10, u = 1 - t;
+              var px = u * u * pathA[0] + 2 * u * t * pathB[0] + t * t * pathC[0];
+              var pz = u * u * pathA[1] + 2 * u * t * pathB[1] + t * t * pathC[1];
+              patches.push([px + (rng() - 0.5) * 0.5, pz + (rng() - 0.5) * 0.5,
+                0.45 + rng() * 0.5]);
+            }
+            var pq = alloc(patches.map(function (p) { return p[2]; }), q[0]);
+            for (i = 0; i < patches.length; i++) {
+              if (!pq[i]) continue;
+              var p = patches[i];
+              gen.ellipsoid(rng, pq[i], p[0], ground(p[0], p[1]) + 0.04, p[1],
+                p[2], 0.035, p[2] * 0.75, b.push, { mat: 'MUD', inflate: 0.98, jit: 0.15 });
+            }
+            // wet grass blades crowd the shoreline
+            var blades = 56, gq = alloc(new Array(blades).fill(1), q[1]);
+            for (i = 0; i < blades; i++) {
+              if (!gq[i]) continue;
+              var pool = poolCenters[i % poolCenters.length];
+              var ang = rng() * TAU, rad = pool[2] * (0.95 + rng() * 0.5);
+              var gx = pool[0] + Math.cos(ang) * rad, gz = pool[1] + Math.sin(ang) * rad;
+              var gy0 = ground(gx, gz), gh = 0.22 + rng() * 0.35;
+              var lean = 0.08 + rng() * 0.12;
+              gen.capsule(rng, gq[i], gx, gy0, gz,
+                gx + Math.cos(ang) * lean, gy0 + gh, gz + Math.sin(ang) * lean,
+                0.035, 0.012, b.push, { mat: 'WET_GRASS' });
+            }
+            // rain-polished pebbles and washed gravel
+            var pebbles = 44, sq = alloc(new Array(pebbles).fill(1), q[2]);
+            for (i = 0; i < pebbles; i++) {
+              if (!sq[i]) continue;
+              var pc2 = poolCenters[i % poolCenters.length];
+              var aa = rng() * TAU, rr2 = pc2[2] * (1.0 + rng() * 0.45);
+              var sx = pc2[0] + Math.cos(aa) * rr2, sz = pc2[1] + Math.sin(aa) * rr2;
+              var sr = 0.10 + rng() * 0.18;
+              gen.ellipsoid(rng, sq[i], sx, ground(sx, sz) + sr * 0.3, sz,
+                sr * 1.3, sr * 0.65, sr, b.push,
+                { mat: 'WET_STONE', inflate: 0.94, jit: 0.30 });
+            }
+          } },
+        { name: 'washed', weight: 2, fn: function (b, n, rng) {
+            var q = alloc([0.72, 0.28], n), i;
+            var rocks = [];
+            G.scatter(rng, 42, { cx: 0, cz: 0, radius: 13.4 }, {
+              hfn: ground, slopeMin: 0.12, slopeMax: 0.75, density: 0.50,
+              exclude: function (x, z) {
+                if (Math.hypot(x - 5.6, z + 4.2) < 4.4) return true;
+                if (Math.hypot(x - 3.6, z - 3.4) < 2.2) return true;
+                for (var pi = 0; pi < poolCenters.length; pi++) {
+                  if (Math.hypot(x - poolCenters[pi][0], z - poolCenters[pi][1]) <
+                      poolCenters[pi][2] + 0.5) return true;
+                }
+                return false;
+              }
+            }, function (x, z, y) {
+              rocks.push({ x: x, z: z, y: y, w: 0.35 + rng() * 0.75 });
+              return true;
+            });
+            var rq = alloc(rocks.map(function (r) { return r.w; }), q[0]);
+            for (i = 0; i < rocks.length; i++) {
+              if (!rq[i]) continue;
+              var r = rocks[i];
+              gen.ellipsoid(rng, rq[i], r.x, r.y + 0.03, r.z,
+                r.w * 0.8, 0.055 + r.w * 0.03, r.w * 0.30, b.push,
+                { mat: i % 3 ? 'STONE_DK' : 'WET_STONE', inflate: 0.96, jit: 0.30 });
+            }
+            var grains = [];
+            G.scatter(rng, 50, { cx: 0, cz: 0, radius: 13.2 }, {
+              hfn: ground, slopeMin: 0.20, slopeMax: 0.80, density: 0.35
+            }, function (x, z, y) {
+              grains.push([x, z, y]);
+              return true;
+            });
+            var gq = alloc(new Array(grains.length).fill(1), q[1]);
+            for (i = 0; i < grains.length; i++) {
+              if (!gq[i]) continue;
+              var gp = grains[i], gr = 0.08 + rng() * 0.12;
+              gen.ellipsoid(rng, gq[i], gp[0], gp[2] + rng() * 0.05, gp[1],
+                gr * 1.5, 0.035, gr, b.push,
+                { mat: 'WET_STONE', inflate: 0.96, jit: 0.35 });
+            }
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (ER.flags && ER.flags.far === false) return;
@@ -1234,33 +1479,58 @@
             gen.farRidge(rng, q[1], 86, -18, 38, 24, 377, b.push, { mat: 'FAR_DEEP' });
           } },
         { name: 'rain', weight: 7, fn: function (b, n, rng) {
-            var q = alloc([0.85, 0.15], n), i;
+            var q = alloc([0.66, 0.24, 0.10], n), i;
+            var nx = 0.216, ny = 0.973, nz = 0.058;
+            // near curtain: fully opaque, slanted along the shared wind vector
             for (i = 0; i < q[0]; i++) {
-              var a = rng() * TAU, r = Math.sqrt(rng()) * 13;
-              var y = rng() * 15;
-              b.push(Math.cos(a) * r, y, Math.sin(a) * r, 0, 1, 0, 'RAIN', 1, 1, 2, rng() * TAU);
+              var a = rng() * TAU, r = Math.sqrt(rng()) * 8.2, y = rng() * 15;
+              b.push(Math.cos(a) * r + y * 0.16, y, Math.sin(a) * r,
+                nx, ny, nz, 'RAIN', 1, 1, 2, rng() * TAU);
             }
+            // far curtain: thinner and much fainter so it does not sheet the frame
             for (i = 0; i < q[1]; i++) {
+              var fa = rng() * TAU, fr = 8.6 + Math.sqrt(rng()) * 4.6, fy = rng() * 17;
+              b.push(Math.cos(fa) * fr + fy * 0.16, fy, Math.sin(fa) * fr,
+                nx, ny, nz, 'RAIN', 0.80, 0.50, 2, rng() * TAU);
+            }
+            for (i = 0; i < q[2]; i++) {
               var ma = rng() * TAU, mr = 2.5 + rng() * 9.0;
               var mx = Math.cos(ma) * mr, mz = Math.sin(ma) * mr;
-              b.push(mx, ground(mx, mz) + 0.7 + rng() * 2.2, mz, 0, 1, 0, 'MIST', 1, 1, 5, rng() * TAU);
+              b.push(mx, ground(mx, mz) + 0.7 + rng() * 2.2, mz,
+                0, 1, 0, 'MIST', 1, 1, 5, rng() * TAU);
             }
           } }
       ],
       macro: function (x, y, z) {
         var d = y - ground(x, z);
-        var gy0 = castleGy;
-        // castle block
-        var bx = Math.abs(x - 5.6) - 2.4, by = Math.abs(y - (gy0 + 3.1)) - 3.2, bz = Math.abs(z + 4.2) - 2.2;
-        var db = Math.hypot(Math.max(bx, 0), Math.max(by, 0), Math.max(bz, 0)) + Math.min(Math.max(bx, Math.max(by, bz)), 0);
-        if (db < d) d = db;
-        // four corner towers, approximated as vertical capsules
-        var my = gy0 + 3.6;
-        for (var mi = 0; mi < 4; mi++) {
-          var tp = towerPos[mi];
-          var dd = Math.hypot(x - tp[0], Math.max(0, Math.abs(y - my) - 3.0), z - tp[1]) - 0.8;
-          if (dd < d) d = dd;
+        var base = castleGy - 0.22;
+        var dx = x - 5.6, dz = z + 4.2;
+        var lx = dx * castleCa - dz * castleSa;
+        var lz = dx * castleSa + dz * castleCa;
+
+        function boxD(cx, cy, cz, hx, hy, hz) {
+          var ax = Math.abs(lx - cx) - hx;
+          var ay = Math.abs(y - cy) - hy;
+          var az = Math.abs(lz - cz) - hz;
+          return Math.hypot(Math.max(ax, 0), Math.max(ay, 0), Math.max(az, 0)) +
+            Math.min(Math.max(ax, Math.max(ay, az)), 0);
         }
+        function capD(cx, cy, cz, hh, r) {
+          return Math.hypot(lx - cx, Math.max(0, Math.abs(y - cy) - hh), lz - cz) - r;
+        }
+
+        var db = boxD(0, base + 3.1, 0, 1.7, 3.1, 2.3);
+        if (db < d) d = db;
+        db = capD(1.95, base + 5.7, 1.55, 4.6, 0.86);
+        if (db < d) d = db;
+        db = capD(-2.15, base + 3.1, -1.75, 3.1, 0.74);
+        if (db < d) d = db;
+        db = boxD(2.55, base + 1.9, 0, 0.58, 1.9, 1.4);
+        if (db < d) d = db;
+        db = boxD(1.85, base + 1.7, -3.0, 0.20, 1.7, 1.7);
+        if (db < d) d = db;
+        db = boxD(1.85, base + 2.0, 3.0, 0.20, 2.0, 1.5);
+        if (db < d) d = db;
         return d;
       }
     };
@@ -1559,16 +1829,17 @@
     city: 'architecture', castle: 'architecture', ruin: 'architecture',
     monoliths: 'architecture', arch: 'architecture',
     outlands: 'architecture', outerRuins: 'architecture',
-    path: 'terrain',
+    path: 'terrain', water: 'terrain',
     stones: 'dressing', pines: 'dressing', banners: 'dressing', rot: 'dressing', rubble: 'dressing',
-    grove: 'dressing',
+    grove: 'dressing', wetland: 'terrain', washed: 'dressing',
     far: 'background', rain: 'atmosphere', motes: 'atmosphere', ash: 'atmosphere'
   };
   var heroMin = {
     roots: 120, trunk: 120, boughs: 120, canopy: 120,
     heroTree: 120, ribs: 120, deadTrees: 120
   };
-  var smallMin = { city: 80, path: 30, rubble: 40, grove: 60, outlands: 60, outerRuins: 60 };
+  var smallMin = { city: 80, path: 30, rubble: 40, grove: 60, outlands: 60, outerRuins: 60,
+    castle: 160, pines: 160, water: 70, wetland: 70, washed: 50 };
   [erdTree, limgrave, caelid].forEach(function (scene) {
     scene.emit.forEach(function (e) {
       e.zone = zoneByEmitter[e.name] || 'dressing';

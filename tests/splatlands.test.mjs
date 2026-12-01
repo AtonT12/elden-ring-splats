@@ -248,6 +248,60 @@ test('Erdtree material hierarchy, grade and palette are complete', () => {
   }
 });
 
+test('Limgrave exposes a wet storm castle contract with stable forest structure', async () => {
+  const scene = ER.sdf.scenes.limgrave;
+  const byName = {};
+  scene.emit.forEach(function (e) { byName[e.name] = e; });
+
+  const zones = {
+    castle: 'architecture', pines: 'dressing', water: 'terrain',
+    rain: 'atmosphere', wetland: 'terrain', washed: 'dressing'
+  };
+  for (const name of Object.keys(zones)) {
+    const e = byName[name];
+    assert.ok(e, `limgrave missing ${name}`);
+    assert.equal(e.zone, zones[name], `limgrave/${name} zone`);
+    assert.ok(e.min > 0, `limgrave/${name} missing min`);
+  }
+
+  assert.ok(scene.anchors.castle, 'limgrave missing castle anchor');
+  assert.equal(scene.anchors.castle.length, 3);
+  assert.ok(scene.shots.detail, 'limgrave missing detail shot');
+  assert.equal(scene.shots.detail.focus, 'castle');
+  assert.equal(scene.shots.detail.fit, false);
+  assert.ok(scene.shots.detail.dist < scene.shots.hero.dist * 0.8,
+    'limgrave detail shot must be a close preset');
+  assert.ok(scene.macroStats && scene.macroStats.primitives <= 24,
+    'limgrave macro primitive budget exceeded');
+  assert.ok(scene.macro(5.6, scene.anchors.castle[1], -4.2) < 0,
+    'castle keep interior must be solid in macro');
+  assert.ok(scene.macro(24, 6, 24) > 0, 'limgrave far field must be empty');
+
+  const cloud = await ER.sample.build(scene, 'aster', 6000);
+  for (const name of Object.keys(zones)) {
+    const stat = cloud.fillStats.perEmitter.find(function (r) { return r.name === name; });
+    assert.ok(stat && stat.produced > 0, `limgrave/${name} lost at 6000`);
+    assert.equal(stat.cloned, 0, `limgrave/${name} used clone fill`);
+  }
+
+  const dense = await ER.sample.build(scene, 'aster', 12000);
+  assert.ok(Array.isArray(cloud.shared.forest) && cloud.shared.forest.length >= 20,
+    'limgrave missing shared forest');
+  assert.deepEqual(
+    cloud.shared.forest.map(function (t) { return [t.x, t.z, t.h]; }),
+    dense.shared.forest.map(function (t) { return [t.x, t.z, t.h]; }),
+    'forest layout must not depend on splat count'
+  );
+
+  assert.equal(scene.palette.length, 16);
+  assert.equal(new Set(scene.palette).size, 16);
+  for (const c of scene.palette) assert.match(c, /^#[0-9a-fA-F]{6}$/);
+  for (const key of ['shadowTint', 'highlightTint', 'whiteBalance']) {
+    assert.ok(Array.isArray(scene.grade[key]) && scene.grade[key].length === 3, 'missing grade.' + key);
+    scene.grade[key].forEach(function (v) { assert.ok(Number.isFinite(v) && v > 0 && v < 2); });
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

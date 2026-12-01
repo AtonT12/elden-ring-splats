@@ -100,6 +100,28 @@ function weatherScene(mats, weather) {
   return s;
 }
 
+test('Limgrave wet stone, roof and water use distinct legal render params', () => {
+  const scene = ER.sdf.scenes.limgrave;
+  const set = ER.materials.normalize(scene.mats);
+  const dry = set.byKey.STONE, wet = set.byKey.WET_STONE;
+  const roof = set.byKey.ROOF, water = set.byKey.WATER;
+  assert.ok(dry && wet && roof && water, 'missing wet-weather materials');
+  assert.ok(wet.roughness < dry.roughness, 'wet stone must be glossier than dry stone');
+  assert.ok(water.roughness < wet.roughness, 'water must be glossier than wet stone');
+  assert.equal(water.wetness, 1);
+  assert.ok(wet.wetness >= 0.7 && wet.wetness <= 1, 'wet stone wetness out of range');
+  assert.ok(roof.wetness >= 0.6, 'roof must read as rain-soaked');
+  assert.equal(dry.metalness, 0);
+  assert.equal(water.emissive, 0);
+
+  for (let x = -15; x <= 15; x += 5) {
+    for (let z = -15; z <= 15; z += 5) {
+      const w = scene.wetness(x, 0, z);
+      assert.ok(Number.isFinite(w) && w >= 0 && w <= 1, 'wetness must be normalized');
+    }
+  }
+});
+
 test('moss favors upward surfaces but never downward faces', async () => {
   const mats = {
     UP: { color: '#808080', r: 0.1, a: 1, moss: 1, noAO: true },
