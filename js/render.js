@@ -241,6 +241,8 @@
     'uniform float uDither;',
     'uniform float uPixelArt;',
     'uniform float uVignette;',
+    'uniform float uAA;',
+    'uniform float uGrain;',
     'uniform vec3 uPal[16];',
     'out vec4 outColor;',
     '',
@@ -341,6 +343,25 @@
     '  c = aces(c);',
     '  c = pow(max(c, 0.0), vec3(1.0 / 2.2));',
     '',
+    '  if (uPixelArt < 0.5 && uAA > 0.5) {',
+    '    vec3 n0 = texture(uScene, vUv + vec2(tx.x, 0.0)).rgb;',
+    '    vec3 n1 = texture(uScene, vUv - vec2(tx.x, 0.0)).rgb;',
+    '    vec3 n2 = texture(uScene, vUv + vec2(0.0, tx.y)).rgb;',
+    '    vec3 n3 = texture(uScene, vUv - vec2(0.0, tx.y)).rgb;',
+    '    float lc = dot(c, vec3(0.299, 0.587, 0.114));',
+    '    float l0 = dot(n0, vec3(0.299, 0.587, 0.114));',
+    '    float l1 = dot(n1, vec3(0.299, 0.587, 0.114));',
+    '    float l2 = dot(n2, vec3(0.299, 0.587, 0.114));',
+    '    float l3 = dot(n3, vec3(0.299, 0.587, 0.114));',
+    '    float edge = max(max(abs(l0 - lc), abs(l1 - lc)), max(abs(l2 - lc), abs(l3 - lc)));',
+    '    c = mix(c, (n0 + n1 + n2 + n3 + c) * 0.2, clamp(edge * 2.3, 0.0, 0.22));',
+    '  }',
+    '',
+    '  if (uPixelArt < 0.5 && uGrain > 0.0) {',
+    '    float g = hash21(gl_FragCoord.xy + vec2(7.31, 3.17)) - 0.5;',
+    '    c += g * uGrain * 0.035;',
+    '  }',
+    '',
     '  if (uPixelArt > 0.5) {',
     '    float b = bayer8(gl_FragCoord.xy) - 0.5;',
     '    vec3 d = c + b * uDither * 0.075;',
@@ -400,7 +421,8 @@
     });
     if (!gl) throw new Error('WebGL2 unavailable');
 
-    var floatTarget = gl.getExtension('EXT_color_buffer_float');
+    var forceLDR = /[?&]hdr=0(?:&|$)/.test(location.search);
+    var floatTarget = gl.getExtension('EXT_color_buffer_float') && !forceLDR;
 
     var R = {
       gl: gl, canvas: canvas,
@@ -409,22 +431,24 @@
       sortMs: 0, drawMs: 0,
       quality: 2, maxPx: 30, splatScale: 1,
       exposure: 1.25, bloom: 0.08,
-      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1 },
+      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1 },
       renderer: (function () {
         var dbg = gl.getExtension('WEBGL_debug_renderer_info');
         return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'webgl2';
       })(),
-      contextLost: false
+      contextLost: false, forceLDR: forceLDR
     };
     R.isSoftware = /swiftshader|llvmpipe|software|microsoft basic/i.test(R.renderer);
 
     canvas.addEventListener('webglcontextlost', function (e) {
       e.preventDefault();
       R.contextLost = true;
+      R.glCounts = { textures: 0, framebuffers: 0, buffers: 0 };
       ER.bus.emit('contextlost', true);
     });
     canvas.addEventListener('webglcontextrestored', function () {
       R.contextLost = false;
+      R.createResources();
       ER.bus.emit('contextrestored', true);
     });
 
@@ -440,7 +464,7 @@
     R.uPost = uniforms(gl, R.progPost, [
       'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
       'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
-      'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uPal'
+      'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal'
     ]);
 
     /* corner quad */
@@ -493,6 +517,35 @@
     R.fboTex = gl.createTexture();
     R.floatTarget = !!floatTarget;
 
+    R.allocPostTargets = function (w, h) {
+      if (!R.postTargets) {
+        R.postTargets = [];
+        for (var t = 0; t < 4; t++) {
+          R.postTargets.push({ tex: gl.createTexture(), fbo: gl.createFramebuffer(), w: 1, h: 1 });
+        }
+      }
+      var scales = [0.5, 0.5, 0.25, 0.25];
+      for (var i = 0; i < R.postTargets.length; i++) {
+        var target = R.postTargets[i];
+        target.w = Math.max(1, Math.round(w * scales[i]));
+        target.h = Math.max(1, Math.round(h * scales[i]));
+        gl.bindTexture(gl.TEXTURE_2D, target.tex);
+        if (R.floatTarget) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, target.w, target.h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        } else {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, target.w, target.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        }
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.tex, 0);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      R.glCounts = { textures: 4 + R.postTargets.length, framebuffers: 1 + R.postTargets.length, buffers: 2 };
+    };
+
     R.allocTarget = function (w, h) {
       R.w = w; R.h = h;
       gl.bindTexture(gl.TEXTURE_2D, R.fboTex);
@@ -508,6 +561,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.fboTex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      R.allocPostTargets(w, h);
     };
 
     R.resize = function (w, h) {
@@ -725,7 +779,9 @@
       gl2.uniform1i(R.uPost.uViewMode, R.opts.viewMode || 0);
       gl2.uniform1f(R.uPost.uDither, R.opts.dither);
       gl2.uniform1f(R.uPost.uPixelArt, R.opts.pixelArt);
-      gl2.uniform1f(R.uPost.uVignette, R.opts.pixelArt > 0.5 ? 0.18 : 0.11);
+      gl2.uniform1f(R.uPost.uAA, R.opts.aa);
+      gl2.uniform1f(R.uPost.uGrain, R.opts.grain);
+      gl2.uniform1f(R.uPost.uVignette, R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0);
       gl2.uniform3fv(R.uPost.uPal, R.palette);
 
       gl2.drawArrays(gl2.TRIANGLE_STRIP, 0, 4);
@@ -747,6 +803,67 @@
         ' scale:' + R.splatScale + ' fade:' + R.opts.fade +
         ' view:' + (R.opts.viewMode || 0) +
         ' hdr:' + (R.floatTarget ? 'rgba16f' : 'rgba8');
+    };
+
+    /* Recreate every GPU-owned resource after context restoration. */
+    R.createResources = function () {
+      var ext = gl.getExtension('EXT_color_buffer_float');
+      R.floatTarget = !!ext && !R.forceLDR;
+      R.progSplat = program(gl, VS_SPLAT, FS_SPLAT);
+      R.progPost = program(gl, VS_POST, FS_POST);
+      R.uSplat = uniforms(gl, R.progSplat, [
+        'uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime',
+        'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir',
+        'uFogDensity', 'uFogStart', 'uRim', 'uRimCol', 'uFocus', 'uDof',
+        'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient',
+        'uSunCol', 'uMatA[0]'
+      ]);
+      R.uPost = uniforms(gl, R.progPost, [
+        'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
+        'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
+        'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal'
+      ]);
+
+      R.cornerBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, R.cornerBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      R.cornerLoc = gl.getAttribLocation(R.progSplat, 'aCorner');
+      R.vaoSplat = gl.createVertexArray();
+      gl.bindVertexArray(R.vaoSplat);
+      gl.bindBuffer(gl.ARRAY_BUFFER, R.cornerBuf);
+      gl.enableVertexAttribArray(R.cornerLoc);
+      gl.vertexAttribPointer(R.cornerLoc, 2, gl.FLOAT, false, 0, 0);
+
+      R.quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      R.postLoc = gl.getAttribLocation(R.progPost, 'aPos');
+      R.vaoPost = gl.createVertexArray();
+      gl.bindVertexArray(R.vaoPost);
+      gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
+      gl.enableVertexAttribArray(R.postLoc);
+      gl.vertexAttribPointer(R.postLoc, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+
+      R.dataTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, R.dataTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      R.orderTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, R.orderTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      R.fbo = gl.createFramebuffer();
+      R.fboTex = gl.createTexture();
+      R.postTargets = null;
+      R.allocPostTargets(R.w, R.h);
+      R.contextLost = false;
     };
 
     var QUALITY = [

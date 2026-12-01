@@ -36,6 +36,9 @@
     fog2: qp.get('fog2') !== '0',
     dof: qp.get('dof') !== '0',
     bloom: qp.get('bloom') !== '0',
+    aa: qp.get('aa') !== '0',
+    grain: qp.get('grain') !== '0',
+    vignette: qp.get('vignette') !== '0',
     grade: qp.get('grade') !== '0',
     far: qp.get('far') !== '0',
     terrain: qp.get('terrain') !== '0',
@@ -140,6 +143,9 @@
     if (!Q.dof) R.opts.dof = 0;
     if (!Q.bloom) R.opts.bloom = 0;
     if (!Q.orient) R.opts.orient = 0;
+    if (!Q.aa) R.opts.aa = 0;
+    if (!Q.grain) R.opts.grain = 0;
+    if (!Q.vignette) R.opts.vignette = 0;
     if (Q.freeze) R.opts.animate = 0;
 
     var scene = ER.sdf.scenes[app.realm];
@@ -677,6 +683,16 @@
       }
       ok('cloud material ids valid', matsValid);
       ok('splat programs linked', !!R.progSplat && !!R.progPost);
+      var targetsOk = !!R.postTargets && R.postTargets.length === 4;
+      if (targetsOk) {
+        for (var ti = 0; ti < R.postTargets.length; ti++) {
+          R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.postTargets[ti].fbo);
+          if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
+        }
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null);
+      }
+      ok('post targets complete', targetsOk);
+      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 8 && R.glCounts.framebuffers === 5 && R.glCounts.buffers === 2);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
