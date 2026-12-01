@@ -8,7 +8,7 @@
     "start": "node server.js",
     "build": "node --check server.js",
     "test": "node --test tests/*.test.mjs",
-    "lint": "node --check server.js && node --check js/core.js && node --check js/geometry.js && node --check js/sdf.js && node --check js/sample.js && node --check js/camera.js && node --check js/render.js && node --check js/ui.js && node --check js/main.js"
+    "lint": "node --check server.js && node --check js/core.js && node --check js/geometry.js && node --check js/materials.js && node --check js/sdf.js && node --check js/sample.js && node --check js/camera.js && node --check js/render.js && node --check js/ui.js && node --check js/main.js"
   },
   "dependencies": {
     "express": "^4.21.2"

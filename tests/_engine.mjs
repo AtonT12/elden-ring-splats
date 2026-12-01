@@ -17,6 +17,7 @@ export function loadEngine(extraFiles = []) {
   const files = [
     'js/core.js',
     'js/geometry.js',
+    'js/materials.js',
     'js/sdf.js',
     'js/sample.js',
     'js/camera.js',

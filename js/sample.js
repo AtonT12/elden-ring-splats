@@ -21,6 +21,7 @@
       pha: new Float32Array(cap),
       ao: new Float32Array(cap),
       ori: new Float32Array(cap),
+      mat: new Uint16Array(cap),
       rng: Math.random,
       scene: null, macro: null, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
       shadow: false, aoAmt: 1,
@@ -33,6 +34,7 @@
       B.pos = d(B.pos, 3); B.nor = d(B.nor, 3); B.col = d(B.col, 3);
       B.rad = d(B.rad, 1); B.alp = d(B.alp, 1); B.ani = d(B.ani, 1); B.pha = d(B.pha, 1);
       B.ao = d(B.ao, 1); B.ori = d(B.ori, 1);
+      var nm = new Uint16Array(nc); nm.set(B.mat); B.mat = nm;
       B.cap = nc;
     }
 
@@ -49,6 +51,7 @@
           throw new Error('unknown material: ' + matKey);
         }
         m = B._matCache[matKey] = {
+          id: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].id : 0,
           c: C.hexLin ? C.hexLin(src.color) : C.hexToRgb(src.color), r: src.r, a: src.a,
           glow: src.glow || 0, noAO: !!src.noAO, vary: src.vary || 0,
           strata: src.strata || 0, bark: src.bark || 0, nJit: src.nJit || 0
@@ -143,6 +146,7 @@
       B.pha[i] = phase === undefined ? B.rng() * C.TAU : phase;
       B.ao[i] = ao * sh;
       B.ori[i] = anim ? 0 : (m.noAO ? 0.55 : 0.92);
+      B.mat[i] = m.id;
       return i;
     };
 
@@ -170,6 +174,7 @@
       B.pha[dst] = B.pha[src];
       B.ao[dst] = B.ao[src];
       B.ori[dst] = B.ori[src];
+      B.mat[dst] = B.mat[src];
       made++;
     }
     if (B.fillStats) B.fillStats.cloned += made;
@@ -235,6 +240,7 @@
       h ^= quant(B.col[i * 3 + 1], 10000); h = Math.imul(h, 0x01000193);
       h ^= quant(B.col[i * 3 + 2], 10000); h = Math.imul(h, 0x01000193);
       h ^= quant(B.alp[i], 10000); h = Math.imul(h, 0x01000193);
+      if (B.mat) { h ^= B.mat[i] | 0; h = Math.imul(h, 0x01000193); }
     }
     return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
   }
@@ -250,6 +256,7 @@
     B.macro = scene.macro;
     B.L = scene.light;
     B.mats = scene.mats;
+    B.matTable = ER.materials.normalize(scene.mats);
     B.lc = C.hexLin(scene.lightCol || '#ffffff');
     B.ac = C.hexLin(scene.ambient || '#333333');
     B.aoAmt = scene.aoAmt === undefined ? 1 : scene.aoAmt;

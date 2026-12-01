@@ -515,6 +515,7 @@
       R.fogHeight = (ER.flags && ER.flags.fog2 === false)
         ? { base: fh.base, density: 0, falloff: fh.falloff, strength: 0 }
         : fh;
+      R.materials = ER.materials.normalize(scene.mats);
     };
 
     /* upload a cloud into the data texture */
@@ -539,7 +540,7 @@
         buf[b + 12] = cloud.pha[i];
         buf[b + 13] = cloud.ao ? cloud.ao[i] : 1;
         buf[b + 14] = cloud.ori ? cloud.ori[i] : 0.7;
-        buf[b + 15] = 0;
+        buf[b + 15] = cloud.mat ? cloud.mat[i] : 0;
       }
       gl.bindTexture(gl.TEXTURE_2D, R.dataTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TEX_W, h, 0, gl.RGBA, gl.FLOAT, buf);
