@@ -190,41 +190,51 @@
       var mat = o.mat || 'GROUND';
       var edge = o.edge || null;
       var cover = edge ? 0.84 : 1;
-      var cell = Math.sqrt(Math.PI * R * R * cover * cover / n) * 1.03;
+      var cell = Math.sqrt(Math.PI * R * R * cover * cover / Math.max(1, n)) * 1.03;
       var side = Math.ceil((2 * R) / cell) + 1;
       var made = 0, i, j, e = 0.06;
       var nx, ny, nz, l, gx, gz;
-      outer:
+      var candidates = [];
+
+      // Collect the complete valid grid before spending the quota. Breaking
+      // row-major order would cut a straight missing edge across the island
+      // whenever the quota is smaller than the raw candidate count.
       for (j = 0; j < side; j++) {
         for (i = 0; i < side; i++) {
           var x = -R + (i + rng()) * cell;
           var z = -R + (j + rng()) * cell;
           var lim = edge ? R * edge(Math.atan2(z, x)) : R;
           if (x * x + z * z > lim * lim) continue;
-          gx = (hfn(x + e, z) - hfn(x - e, z)) / (2 * e);
-          gz = (hfn(x, z + e) - hfn(x, z - e)) / (2 * e);
-          nx = -gx; ny = 1; nz = -gz;
-          l = 1 / Math.hypot(nx, ny, nz);
-          var py = hfn(x, z);
-          push(x, py, z, nx * l, ny * l, nz * l,
-            o.matFn ? o.matFn(x, py, z, nx * l, ny * l, nz * l) : mat);
-          if (++made >= n) break outer;
+          candidates.push(x, z);
         }
       }
-      // the grid can fall a few cells short at the disc rim — top it up
-      var guard = 0;
-      while (made < n && guard++ < n * 4) {
-        var a = rng() * TAU, rr = Math.sqrt(rng());
-        var lim2 = edge ? R * edge(a) : R;
-        x = Math.cos(a) * rr * lim2; z = Math.sin(a) * rr * lim2;
+
+      function emitAt(x, z) {
         gx = (hfn(x + e, z) - hfn(x - e, z)) / (2 * e);
         gz = (hfn(x, z + e) - hfn(x, z - e)) / (2 * e);
         nx = -gx; ny = 1; nz = -gz;
         l = 1 / Math.hypot(nx, ny, nz);
-        var py2 = hfn(x, z);
-        push(x, py2, z, nx * l, ny * l, nz * l,
-          o.matFn ? o.matFn(x, py2, z, nx * l, ny * l, nz * l) : mat);
+        var py = hfn(x, z);
+        push(x, py, z, nx * l, ny * l, nz * l,
+          o.matFn ? o.matFn(x, py, z, nx * l, ny * l, nz * l) : mat);
         made++;
+      }
+
+      var candCount = candidates.length / 2;
+      if (candCount >= n) {
+        for (i = 0; i < n; i++) {
+          var pick = Math.min(candCount - 1, Math.floor(i * candCount / n));
+          emitAt(candidates[pick * 2], candidates[pick * 2 + 1]);
+        }
+      } else {
+        for (i = 0; i < candCount; i++) emitAt(candidates[i * 2], candidates[i * 2 + 1]);
+        // the grid can fall a few cells short at the disc rim — top it up
+        var guard = 0;
+        while (made < n && guard++ < n * 4) {
+          var a = rng() * TAU, rr = Math.sqrt(rng());
+          var lim2 = edge ? R * edge(a) : R;
+          emitAt(Math.cos(a) * rr * lim2, Math.sin(a) * rr * lim2);
+        }
       }
       return made;
     },
@@ -380,8 +390,8 @@
 
     var edge = function (th) {
       var c = Math.cos(th), sn = Math.sin(th);
-      return 0.84 + 0.11 * C.noise2(c * 2.2 + 4, sn * 2.2 + 7, 61)
-                  + 0.05 * C.noise2(c * 5.5 + 1, sn * 5.5 + 2, 17);
+      return 0.94 + 0.035 * C.noise2(c * 2.2 + 4, sn * 2.2 + 7, 61)
+                  + 0.025 * C.noise2(c * 5.5 + 1, sn * 5.5 + 2, 17);
     };
 
     var pathNodes = [
@@ -530,7 +540,9 @@
       var groveSegs = [], groveCanopy = [];
       for (i = 0; i < 14; i++) {
         var ga = (i / 14) * TAU + (gr() - 0.5) * 0.24;
-        var grr = 9.6 + Math.sqrt(gr()) * 4.8;
+        var groveLimit = 16.0 * edge(ga) - 1.0;
+        var grr = 8.8 + Math.sqrt(gr()) * Math.max(1.0, groveLimit - 8.8);
+        grr = Math.min(grr, groveLimit);
         var gx = Math.cos(ga) * grr, gz = Math.sin(ga) * grr;
         var gy = ground(gx, gz);
         var gt = G.branchTree(gr, {
@@ -648,6 +660,7 @@
       ambient: '#6a5d72',
       camera: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0] },
       bounds: { cx: 0, cz: 0, radius: 16.0, yMin: -3.7, yMax: 23.5 },
+      coastRadius: function (th) { return 16.0 * edge(th); },
       anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0], gate: [8.1, 1.2, 0], rootGate: [3.2, 0.8, 1.1], path: [5.8, 0.4, 1.7] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -875,8 +888,8 @@
               slopeMax: 0.68,
               density: 0.85,
               exclude: function (x, z) {
-                var r = Math.hypot(x, z);
-                return pathDistance(x, z) < 1.35 || r < 4.4 || r > 14.3;
+                var r = Math.hypot(x, z), a = Math.atan2(z, x);
+                return pathDistance(x, z) < 1.35 || r < 4.4 || r > 16 * edge(a) - 0.45;
               }
             };
             G.scatter(rng, 64, { cx: 0, cz: 0, radius: 14.3 }, rules, function (x, z, y) {
@@ -889,8 +902,8 @@
               slopeMax: 0.56,
               density: 0.8,
               exclude: function (x, z) {
-                var r = Math.hypot(x, z);
-                return pathDistance(x, z) < 1.5 || r < 3.7 || r > 13.8;
+                var r = Math.hypot(x, z), a = Math.atan2(z, x);
+                return pathDistance(x, z) < 1.5 || r < 3.7 || r > 16 * edge(a) - 0.45;
               }
             };
             G.scatter(rng, 18, { cx: 0, cz: 0, radius: 13.8 }, mossRules, function (x, z, y) {
@@ -1013,8 +1026,8 @@
     };
     var edge = function (th) {
       var c = Math.cos(th), sn = Math.sin(th);
-      return 0.78 + 0.15 * C.noise2(c * 2.6 + 3, sn * 2.6 + 9, 88)
-                  + 0.08 * C.noise2(c * 6.2 + 5, sn * 6.2 + 1, 42);
+      return 0.94 + 0.035 * C.noise2(c * 2.6 + 3, sn * 2.6 + 9, 88)
+                  + 0.025 * C.noise2(c * 6.2 + 5, sn * 6.2 + 1, 42);
     };
     var castleGy = ground(5.6, -4.2);
     var towerOff = [[-1.9, -1.7], [1.9, -1.7], [-1.9, 1.7], [1.9, 1.7]];
@@ -1039,6 +1052,7 @@
       ambient: '#415250',
       camera: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0] },
       bounds: { cx: 0, cz: 0, radius: 15.0, yMin: -4.3, yMax: 21.5 },
+      coastRadius: function (th) { return 15.0 * edge(th); },
       anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0], gate: [1.1, 2.2, 4.2] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -1126,7 +1140,9 @@
             var ruins = [], i;
             for (i = 0; i < 5; i++) {
               var a = (i / 5) * TAU + 0.32 + (rng() - 0.5) * 0.20;
-              var r = 10.4 + rng() * 2.8;
+              var coast = 15.0 * edge(a) - 0.9;
+              var r = 9.8 + Math.sqrt(rng()) * Math.max(1.0, coast - 9.8);
+              r = Math.min(r, coast);
               var x = Math.cos(a) * r, z = Math.sin(a) * r;
               ruins.push({
                 x: x, z: z, y: ground(x, z) - 0.1,
@@ -1151,7 +1167,8 @@
             for (var i = 0; i < k; i++) {
               var x = 0, z = 0, guard = 0;
               do {
-                var a = rng() * TAU, r = 2.5 + Math.sqrt(rng()) * 11.5;
+                var a = rng() * TAU, coast = 15.0 * edge(a) - 0.75;
+                var r = 2.5 + Math.sqrt(rng()) * Math.max(1.0, coast - 2.5);
                 x = Math.cos(a) * r; z = Math.sin(a) * r;
               } while (guard++ < 12 &&
                        (Math.hypot(x - 5.6, z + 4.2) < 3.8 || Math.hypot(x, z) < 1.6));
@@ -1167,7 +1184,8 @@
         { name: 'stones', weight: 9, fn: function (b, n, rng) {
             var k = 28, q = alloc(new Array(k).fill(1), n);
             for (var i = 0; i < k; i++) {
-              var a = rng() * TAU, r = 3 + Math.sqrt(rng()) * 11.2;
+              var a = rng() * TAU, coast = 15.0 * edge(a) - 0.75;
+              var r = 3 + Math.sqrt(rng()) * Math.max(1.0, coast - 3);
               var x = Math.cos(a) * r, z = Math.sin(a) * r;
               var gy = ground(x, z);
               if (i % 2 === 0) {
@@ -1300,8 +1318,8 @@
 
     var edge = function (th) {
       var c = Math.cos(th), sn = Math.sin(th);
-      return 0.82 + 0.14 * C.noise2(c * 3.1 + 2, sn * 3.1 + 6, 55)
-                  + 0.06 * C.noise2(c * 7.4 + 8, sn * 7.4 + 3, 24);
+      return 0.94 + 0.035 * C.noise2(c * 3.1 + 2, sn * 3.1 + 6, 55)
+                  + 0.025 * C.noise2(c * 7.4 + 8, sn * 7.4 + 3, 24);
     };
     var heroTreeGy = ground(-3.4, 2.2);
     var ruinGy = ground(4.8, -3.6);
@@ -1321,6 +1339,7 @@
       ambient: '#6a564c',
       camera: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0] },
       bounds: { cx: 0, cz: 0, radius: 14.5, yMin: -3.9, yMax: 19.5 },
+      coastRadius: function (th) { return 14.5 * edge(th); },
       anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0], ruin: [4.8, 2.4, -3.6] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -1387,7 +1406,8 @@
         { name: 'deadTrees', weight: 10, fn: function (b, n, rng) {
             var k = 10, segs = [];
             for (var i = 0; i < k; i++) {
-              var a = rng() * TAU, r = 4.6 + Math.sqrt(rng()) * 8.4;
+              var a = rng() * TAU, coast = 14.5 * edge(a) - 2.8;
+              var r = 4.6 + Math.sqrt(rng()) * Math.max(1.0, coast - 4.6);
               var x = Math.cos(a) * r, z = Math.sin(a) * r;
               var h = 2.8 + rng() * 2.6;
               var dx = (rng() - 0.5) * 0.3, dz = (rng() - 0.5) * 0.3;
@@ -1401,7 +1421,8 @@
             for (gi = 0; gi < 60; gi++) sizes.push(0.0001);
             var q = alloc(sizes, n);
             for (var i = 0; i < k; i++) {
-              var a = rng() * TAU, r = 2.8 + Math.sqrt(rng()) * 10.2;
+              var a = rng() * TAU, coast = 14.5 * edge(a) - 0.75;
+              var r = 2.8 + Math.sqrt(rng()) * Math.max(1.0, coast - 2.8);
               var x = Math.cos(a) * r, z = Math.sin(a) * r, gy = ground(x, z);
               var hh = 2.2 + rng() * 2.5;
               gen.box(rng, q[i], x, gy + hh * 0.42, z, 0.62 + rng() * 0.3, hh, 0.34, rng() * TAU,
@@ -1436,7 +1457,9 @@
             var parts = [], i;
             for (i = 0; i < 5; i++) {
               var a = (i / 5) * TAU + 0.47 + (rng() - 0.5) * 0.28;
-              var r = 9.4 + rng() * 3.8;
+              var coast = 14.5 * edge(a) - 0.9;
+              var r = 8.8 + Math.sqrt(rng()) * Math.max(1.0, coast - 8.8);
+              r = Math.min(r, coast);
               var x = Math.cos(a) * r, z = Math.sin(a) * r;
               parts.push({
                 x: x, z: z, y: ground(x, z) - 0.15,

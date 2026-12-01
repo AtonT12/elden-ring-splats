@@ -189,6 +189,40 @@ test('expanded islands expose outer grove, watchtower and ruins content', async 
   }
 });
 
+test('every coast stays close to the authored island radius', () => {
+  for (const id of ['erdtree', 'limgrave', 'caelid']) {
+    const scene = ER.sdf.scenes[id];
+    assert.equal(typeof scene.coastRadius, 'function', `${id} missing coastRadius`);
+    let min = Infinity;
+    for (let i = 0; i < 360; i++) {
+      const r = scene.coastRadius(i * Math.PI / 180);
+      assert.ok(Number.isFinite(r));
+      min = Math.min(min, r);
+    }
+    assert.ok(min >= scene.bounds.radius * 0.90,
+      `${id} coast cuts to ${min.toFixed(2)} of ${scene.bounds.radius}`);
+  }
+});
+
+test('heightfield keeps full angular coast coverage when quota is below raw grid count', () => {
+  const pts = [];
+  ER.sdf.gen.heightfield(
+    ER.geometry.localRng('test', 'seed', 'coverage'), 800, 10,
+    function () { return 0; },
+    function (x, y, z) { pts.push([x, z]); },
+    { edge: function () { return 0.98; } }
+  );
+  assert.equal(pts.length, 800);
+  const bins = 36, maxR = new Array(bins).fill(0);
+  for (const p of pts) {
+    const a = (Math.atan2(p[1], p[0]) + Math.PI * 2) % (Math.PI * 2);
+    const k = Math.min(bins - 1, Math.floor(a / (Math.PI * 2) * bins));
+    maxR[k] = Math.max(maxR[k], Math.hypot(p[0], p[1]));
+  }
+  assert.ok(Math.min.apply(null, maxR) >= 10 * 0.98 * 0.85,
+    'heightfield quota truncated one side of the island');
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);
