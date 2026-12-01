@@ -302,6 +302,67 @@ test('Limgrave exposes a wet storm castle contract with stable forest structure'
   }
 });
 
+test('Caelid exposes a burned ruin and clustered scarlet contract', async () => {
+  const scene = ER.sdf.scenes.caelid;
+  const byName = {};
+  scene.emit.forEach(function (e) { byName[e.name] = e; });
+
+  const zones = {
+    heroTree: 'hero', ribs: 'hero', deadTrees: 'hero',
+    monoliths: 'architecture', ruin: 'architecture',
+    rot: 'dressing', ash: 'atmosphere'
+  };
+  for (const name of Object.keys(zones)) {
+    const e = byName[name];
+    assert.ok(e, `caelid missing ${name}`);
+    assert.equal(e.zone, zones[name], `caelid/${name} zone`);
+    assert.ok(e.min > 0, `caelid/${name} missing min`);
+  }
+
+  assert.ok(scene.anchors.tree, 'caelid missing tree anchor');
+  assert.equal(scene.anchors.tree.length, 3);
+  assert.ok(scene.shots.detail, 'caelid missing detail shot');
+  assert.equal(scene.shots.detail.focus, 'tree');
+  assert.equal(scene.shots.detail.fit, false);
+  assert.ok(scene.shots.detail.dist < scene.shots.hero.dist * 0.8,
+    'caelid detail shot must be a close preset');
+  assert.ok(scene.macroStats && scene.macroStats.primitives <= 24,
+    'caelid macro primitive budget exceeded');
+  assert.ok(scene.macro(scene.anchors.tree[0], scene.anchors.tree[1] - 1.2,
+    scene.anchors.tree[2]) < 0, 'hero tree trunk must be solid in macro');
+  assert.ok(scene.macro(24, 6, 24) > 0, 'caelid far field must be empty');
+
+  const cloud = await ER.sample.build(scene, 'aster', 6000);
+  const quotas = ER.sample.quotas(scene.emit, 6000);
+  for (const name of ['rot', 'ruin', 'deadTrees', 'ash']) {
+    const idx = scene.emit.findIndex(function (e) { return e.name === name; });
+    const stat = cloud.fillStats.perEmitter.find(function (r) { return r.name === name; });
+    assert.ok(stat && stat.produced > 0, `caelid/${name} lost at 6000`);
+    assert.equal(stat.cloned, 0, `caelid/${name} used clone fill`);
+    assert.ok(Math.abs(stat.produced - quotas[idx]) / quotas[idx] <= 0.03,
+      `caelid/${name} budget drift`);
+  }
+
+  const dense = await ER.sample.build(scene, 'aster', 12000);
+  assert.ok(Array.isArray(cloud.shared.deadForest) && cloud.shared.deadForest.length >= 10,
+    'caelid missing shared dead forest');
+  assert.deepEqual(
+    cloud.shared.deadForest.map(function (t) { return [t.x, t.z, t.h]; }),
+    dense.shared.deadForest.map(function (t) { return [t.x, t.z, t.h]; }),
+    'dead forest layout must not depend on splat count'
+  );
+  assert.deepEqual(cloud.shared.heroTree.segs, dense.shared.heroTree.segs,
+    'hero tree skeleton must not depend on splat count');
+
+  assert.equal(scene.palette.length, 16);
+  assert.equal(new Set(scene.palette).size, 16);
+  for (const c of scene.palette) assert.match(c, /^#[0-9a-fA-F]{6}$/);
+  for (const key of ['shadowTint', 'highlightTint', 'whiteBalance']) {
+    assert.ok(Array.isArray(scene.grade[key]) && scene.grade[key].length === 3, 'missing grade.' + key);
+    scene.grade[key].forEach(function (v) { assert.ok(Number.isFinite(v) && v > 0 && v < 2); });
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

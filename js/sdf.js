@@ -1563,9 +1563,10 @@
       var ash = C.noise2(x * 0.21 - 2.6, z * 0.21 + 7.1, 127);
       if (slope > 0.50) return 'RUST';
       if (slope > 0.31) return 'CLIFF';
-      if (grain > 0.82) return 'BONE';
-      if (grain > 0.61) return 'PALE';
+      if (grain > 0.92) return 'BONE';
+      if (grain > 0.72) return 'PALE';
       if (ash > 0.64) return 'SOIL';
+      if (grain < 0.07) return 'CHAR';
       if (grain < 0.20) return 'RUST';
       return 'CRUST';
     };
@@ -1576,32 +1577,6 @@
       return 'CLIFF';
     };
 
-    function collectDead(rng, x0, y0, z0, h, rad, depth, dirx, diry, dirz, segs) {
-      var x1 = x0 + dirx * h, y1 = y0 + diry * h, z1 = z0 + dirz * h;
-      segs.push(x0, y0, z0, x1, y1, z1, rad, rad * 0.66, h * (rad + rad * 0.66));
-      if (depth <= 0) return;
-      var kids = depth === 3 ? 2 : 2 + (rng() < 0.45 ? 1 : 0);
-      for (var i = 0; i < kids; i++) {
-        var a = rng() * TAU, tilt = 0.5 + rng() * 0.55;
-        var nx = dirx + Math.cos(a) * tilt, ny = diry * 0.9 + 0.18, nz = dirz + Math.sin(a) * tilt;
-        var l = 1 / Math.hypot(nx, ny, nz);
-        collectDead(rng, x1, y1, z1, h * (0.62 + rng() * 0.14), rad * 0.66,
-          depth - 1, nx * l, ny * l, nz * l, segs);
-      }
-    }
-
-    function emitSegs(b, rng, segs, n) {
-      var cnt = segs.length / 9, sizes = [], k;
-      for (k = 0; k < cnt; k++) sizes.push(segs[k * 9 + 8]);
-      var q = alloc(sizes, n);
-      for (k = 0; k < cnt; k++) {
-        var o = k * 9;
-        gen.capsule(rng, q[k], segs[o], segs[o + 1], segs[o + 2],
-          segs[o + 3], segs[o + 4], segs[o + 5], segs[o + 6], segs[o + 7],
-          b.push, { mat: 'ROT_BARK' });
-      }
-    }
-
     var edge = function (th) {
       var c = Math.cos(th), sn = Math.sin(th);
       return 0.94 + 0.035 * C.noise2(c * 3.1 + 2, sn * 3.1 + 6, 55)
@@ -1610,48 +1585,142 @@
     var heroTreeGy = ground(-3.4, 2.2);
     var ruinGy = ground(4.8, -3.6);
     var monoX = Math.cos(1.2) * 6.8, monoZ = Math.sin(1.2) * 6.8;
-    var monoGy = ground(monoX, 3.2);
+    var monoGy = ground(monoX, monoZ);
+    var poolX = 1.2, poolZ = 0.4;
+
+    function prepare(B) {
+      var rng = B.structRng('caelid-deadwood');
+      var i;
+      var hero = G.branchTree(rng, {
+        root: [-3.4, heroTreeGy, 2.2], dir: [0.12, 0.99, -0.05],
+        len: 3.4, rad: 0.62, depth: 3, kids: 2, tilt: 0.56,
+        lenDecay: 0.66, radDecay: 0.60, upBias: 0.10, maxSegments: 80
+      });
+      var rootSegs = [];
+      for (i = 0; i < 6; i++) {
+        var a = (i / 6) * TAU + 0.3;
+        var root = G.branchTree(rng, {
+          root: [-3.4, heroTreeGy + 0.75, 2.2],
+          dir: [Math.cos(a), -0.42, Math.sin(a)],
+          len: 1.5 + rng() * 1.0, rad: 0.30, depth: 0,
+          maxSegments: 2
+        });
+        rootSegs = rootSegs.concat(root.segs);
+      }
+
+      var dead = [];
+      G.scatter(rng, 14, { cx: 0, cz: 0, radius: 13.2 }, {
+        hfn: ground,
+        slopeMin: 0.02,
+        slopeMax: 0.90,
+        density: 0.85,
+        exclude: function (x, z) {
+          if (Math.hypot(x + 3.4, z - 2.2) < 3.0) return true;
+          if (Math.hypot(x - poolX, z - poolZ) < 4.4) return true;
+          if (Math.hypot(x - 4.8, z + 3.6) < 3.4) return true;
+          if (Math.hypot(x - 1.2, z - 5.2) < 2.2) return true;
+          if (Math.hypot(x - monoX, z - monoZ) < 1.4) return true;
+          return false;
+        }
+      }, function (x, z, y) {
+        var h = 2.6 + rng() * 2.6;
+        var lx = (rng() - 0.5) * 0.35, lz = (rng() - 0.5) * 0.35;
+        var l = 1 / Math.hypot(lx, 1, lz);
+        var tree = G.branchTree(rng, {
+          root: [x, y - 0.15, z], dir: [lx * l, l, lz * l],
+          len: h * 0.52, rad: 0.26 + rng() * 0.12, depth: 2, kids: 2, tilt: 0.72,
+          lenDecay: 0.62, radDecay: 0.58, upBias: 0.08, maxSegments: 40
+        });
+        dead.push({ x: x, z: z, y: y, h: h, segs: tree.segs });
+        return true;
+      });
+
+      var rotSeeds = [];
+      for (i = 0; i < 12; i++) {
+        var a2 = rng() * TAU, r2 = 2.2 + rng() * 1.5;
+        rotSeeds.push({ x: poolX + Math.cos(a2) * r2, z: poolZ + Math.sin(a2) * r2,
+          s: 0.8 + rng() * 0.6, host: 0 });
+      }
+      for (i = 0; i < 4; i++) {
+        var a3 = rng() * TAU, r3 = 1.1 + rng() * 1.0;
+        rotSeeds.push({ x: -3.4 + Math.cos(a3) * r3, z: 2.2 + Math.sin(a3) * r3,
+          s: 0.9 + rng() * 0.7, host: 1 });
+      }
+      for (i = 0; i < 3; i++) {
+        var a4 = rng() * TAU, r4 = 1.8 + rng() * 1.2;
+        rotSeeds.push({ x: 4.8 + Math.cos(a4) * r4, z: -3.6 + Math.sin(a4) * r4,
+          s: 0.7 + rng() * 0.5, host: 2 });
+      }
+      for (i = 0; i < dead.length; i += 2) {
+        rotSeeds.push({ x: dead[i].x + (rng() - 0.5) * 1.6,
+          z: dead[i].z + (rng() - 0.5) * 1.6,
+          s: 0.55 + rng() * 0.55, host: 3 });
+      }
+
+      return { shared: { heroTree: { segs: hero.segs.concat(rootSegs) },
+        deadForest: dead, rotSeeds: rotSeeds } };
+    }
+
     return {
       id: 'caelid', label: 'CAELID', sub: 'THE SCARLET WASTE',
       epigraph: 'nothing here was burned. it was infected.',
-      sky: { top: '#140508', horizon: '#552923', bottom: '#160809' },
-      fog: { color: '#523732', scatterColor: '#c2573c', density: 0.0072, start: 16,
-             height: { base: -1.6, density: 0.0042, falloff: 0.25, strength: 0.38 } },
-      exposure: 1.06,
+      sky: { top: '#0d0405', horizon: '#3a1c19', bottom: '#0e0506' },
+      fog: { color: '#3a211d', scatterColor: '#5c2a1f', density: 0.0038, start: 17,
+             height: { base: -1.6, density: 0.0030, falloff: 0.25, strength: 0.20 } },
+      exposure: 0.94,
+      grade: {
+        whiteBalance: [1.04, 0.98, 0.94],
+        shadowTint: [0.94, 0.82, 0.90],
+        highlightTint: [1.09, 0.97, 0.84]
+      },
       light: (function () { var v = [0.52, 0.66, 0.54], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
-      lightCol: '#ffcca8',
-      sunUv: [0.62, 0.52],
-      sunDisc: 0.24,
-      ambient: '#6a564c',
-      weather: { mossColor: '#402d2d', dustColor: '#a07b59', dust: 0.28 },
+      lightCol: '#ffd9bd',
+      sunUv: [0.80, 0.60],
+      sunDisc: 0.05,
+      ambient: '#4e4340',
+      weather: { mossColor: '#3a2a28', dustColor: '#6f5a4a', dust: 0.06 },
+      wetness: function (x, y, z) {
+        var d = Math.hypot(x - poolX, z - poolZ);
+        if (d < 3.4) return 0.95;
+        if (d < 4.6) return 0.55;
+        return 0.08;
+      },
       camera: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0] },
       bounds: { cx: 0, cz: 0, radius: 14.5, yMin: -3.9, yMax: 19.5 },
       coastRadius: function (th) { return 14.5 * edge(th); },
-      anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0], ruin: [4.8, 2.4, -3.6] },
+      anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0],
+                 ruin: [4.8, 2.4, -3.6],
+                 tree: [-3.4, heroTreeGy + 4.2, 2.2] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      prepare: prepare,
+      macroStats: { primitives: 8, prepMs: 0 },
       shots: {
-        hero: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0], padding: 0.10, focus: 'hero' },
-        wide: { yaw: 0.92, pitch: 0.18, dist: 36, target: [0.4, 4.8, 0], padding: 0.08, focus: 'hero' }
+        hero: { yaw: 0.92, pitch: 0.20, dist: 38, target: [0.4, 3.8, 0], padding: 0.10, focus: 'hero', fit: false },
+        wide: { yaw: 0.92, pitch: 0.18, dist: 46, target: [0.4, 4.4, 0], padding: 0.08, focus: 'hero', fit: false },
+        detail: { yaw: -0.90, pitch: 0.10, dist: 20, target: [-3.4, heroTreeGy + 3.6, 2.2],
+                  padding: 0.12, focus: 'tree', fit: false }
       },
-      palette: ['#100407', '#1c0709', '#2a0c0c', '#3a1210', '#4d1a14', '#63241a',
-                '#7c3120', '#984227', '#b3552f', '#c96b3a', '#d9863f', '#8a6a4a',
-                '#a88a63', '#c7ab84', '#5b1a1c', '#7a2a22'],
+      palette: ['#0b0506', '#150708', '#210a0b', '#2f0f0e', '#42150f', '#571d12',
+                '#6d2817', '#86361d', '#a44724', '#bf5a2c', '#d97a3a', '#e8a15a',
+                '#cbb493', '#efe0c4', '#5a1a14', '#8e2a1c'],
       mats: {
-        CRUST: { color: '#4c3830', r: 0.160, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52, erosion: 0.35, wear: 0.20 },
-        CLIFF: { color: '#452b25', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.34, erosion: 0.30 },
-        ROT_BARK: { color: '#2d231f', r: 0.105, a: 0.96, bark: 0.85, nJit: 0.68, erosion: 0.50, moss: 0.05 },
-        ASH: { color: '#8d8070', r: 0.092, a: 0.52 },
-        BONE: { color: '#bab096', r: 0.098, a: 0.95, nJit: 0.18, wear: 0.35 },
-        SCARLET: { color: '#c84229', r: 0.125, a: 0.76, glow: 0.82 },
-        EMBER: { color: '#e67d3d', r: 0.048, a: 0.66, glow: 1.45 },
-        RUST: { color: '#78503b', r: 0.128, a: 0.96, strata: 0.6, nJit: 0.22, erosion: 0.45, wear: 0.20 },
-        STONE: { color: '#8f826e', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, erosion: 0.30, wear: 0.30 },
-        GLOW: { color: '#ffb070', r: 0.05, a: 0.65, glow: 1.65 },
-        SOIL: { color: '#5f473d', r: 0.148, a: 0.97, vary: 1, nJit: 0.42 },
-        PALE: { color: '#9c8a70', r: 0.148, a: 0.97, vary: 1, nJit: 0.24 },
-        ROT: { color: '#7a251d', r: 0.135, a: 0.70 },
-        HAZE: { color: '#84241c', r: 2.3, a: 0.032, noAO: true },
+        CRUST: { color: '#3a2a24', r: 0.160, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52, erosion: 0.35, wear: 0.20, roughness: 0.94, wetness: 0.12 },
+        CLIFF: { color: '#3a241f', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.34, erosion: 0.30, roughness: 0.90, wetness: 0.14 },
+        ROT_BARK: { color: '#2d231f', r: 0.105, a: 0.96, bark: 0.85, nJit: 0.68, erosion: 0.50, moss: 0.05, roughness: 0.90, wetness: 0.25 },
+        ASH: { color: '#6d6258', r: 0.078, a: 0.45, roughness: 0.90, wetness: 0.0 },
+        BONE: { color: '#8f8069', r: 0.098, a: 0.95, nJit: 0.18, wear: 0.35, roughness: 0.82, wetness: 0.15 },
+        SCARLET: { color: '#c84229', r: 0.125, a: 0.76, glow: 0.90, roughness: 0.68, wetness: 0.35 },
+        SCARLET_HI: { color: '#e06a3d', r: 0.090, a: 0.82, glow: 1.15, roughness: 0.58, wetness: 0.30 },
+        EMBER: { color: '#e67d3d', r: 0.048, a: 0.66, glow: 1.50, roughness: 0.30, wetness: 0.0 },
+        RUST: { color: '#684434', r: 0.128, a: 0.96, strata: 0.6, nJit: 0.22, erosion: 0.45, wear: 0.20, roughness: 0.88, wetness: 0.18 },
+        STONE: { color: '#7b6f5e', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, erosion: 0.30, wear: 0.30, roughness: 0.86, wetness: 0.12 },
+        GLOW: { color: '#ffb070', r: 0.05, a: 0.65, glow: 1.60, roughness: 0.35 },
+        SOIL: { color: '#4a372f', r: 0.148, a: 0.97, vary: 1, nJit: 0.42, roughness: 0.96, wetness: 0.10 },
+        PALE: { color: '#6e604e', r: 0.148, a: 0.97, vary: 1, nJit: 0.24, roughness: 0.92, wetness: 0.08 },
+        ROT: { color: '#7a251d', r: 0.135, a: 0.70, roughness: 0.42, wetness: 0.92 },
+        CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.38, roughness: 0.97, wetness: 0.04 },
+        HAZE: { color: '#6e2a20', r: 2.0, a: 0.022, noAO: true },
         FAR: { color: '#5c2a24', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#3f1a18', r: 1.28, a: 0.36, noAO: true }
       },
@@ -1665,17 +1734,11 @@
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
         { name: 'heroTree', weight: 14, fn: function (b, n, rng) {
-            var x = -3.4, z = 2.2, gy = ground(x, z);
-            var segs = [];
-            collectDead(rng, x, gy, z, 6.4, 0.62, 3, 0.12, 0.99, -0.05, segs);
-            for (var i = 0; i < 5; i++) {
-              var a = (i / 5) * TAU + 0.4;
-              var x1 = x + Math.cos(a) * 1.9, z1 = z + Math.sin(a) * 1.9;
-              segs.push(x, gy + 0.9, z, x1, ground(x1, z1) - 0.2, z1, 0.34, 0.1, 1.4);
-            }
-            emitSegs(b, rng, segs, n);
+            var tree = b.shared.heroTree;
+            if (!tree || !tree.segs.length) return;
+            G.spendSegs(rng, n, tree.segs, b.push, { mat: 'ROT_BARK' });
           } },
-        { name: 'ribs', weight: 5, fn: function (b, n, rng) {
+        { name: 'ribs', weight: 4, fn: function (b, n, rng) {
             var cx = 1.2, cz = 5.2, gy = ground(cx, cz);
             var ribs = 7, sizes = new Array(ribs).fill(1);
             sizes.push(0.6);
@@ -1683,61 +1746,78 @@
             for (var i = 0; i < ribs; i++) {
               var z = cz + (i - ribs * 0.5) * 0.84;
               var lean = 0.35 + rng() * 0.35;
-              var top = gy + 2.45 + 0.62 * Math.sin(i * 1.5);
-              gen.capsule(rng, Math.round(q[i] * 0.34), cx, gy - 0.15, z, cx + 2.0, top, z, 0.24, 0.14, b.push, { mat: 'BONE' });
-              gen.capsule(rng, Math.round(q[i] * 0.34), cx + 4.0, gy - 0.15, z, cx + 2.0, top, z, 0.24, 0.14, b.push, { mat: 'BONE' });
-              gen.capsule(rng, q[i] - Math.round(q[i] * 0.68), cx + 2.0, top, z, cx + 2.0 + lean * 0.3, top + 0.52, z, 0.13, 0.05, b.push, { mat: 'BONE' });
+              var top = gy + 1.7 + 0.42 * Math.sin(i * 1.5);
+              var mat = i % 3 === 0 ? 'BONE' : 'PALE';
+              gen.capsule(rng, Math.round(q[i] * 0.34), cx, gy - 0.15, z, cx + 1.4, top, z, 0.18, 0.10, b.push, { mat: mat });
+              gen.capsule(rng, Math.round(q[i] * 0.34), cx + 2.8, gy - 0.15, z, cx + 1.4, top, z, 0.18, 0.10, b.push, { mat: mat });
+              gen.capsule(rng, q[i] - Math.round(q[i] * 0.68), cx + 1.4, top, z, cx + 1.4 + lean * 0.3, top + 0.38, z, 0.09, 0.04, b.push, { mat: mat });
             }
-            gen.capsule(rng, q[ribs], cx - 0.4, gy + 0.7, cz - 2.8, cx - 0.1, gy + 0.35, cz + 3.2, 0.24, 0.08, b.push, { mat: 'BONE' });
+            gen.capsule(rng, q[ribs], cx - 0.4, gy + 0.7, cz - 2.8, cx - 0.1, gy + 0.35, cz + 3.2, 0.20, 0.07, b.push, { mat: 'PALE' });
           } },
         { name: 'deadTrees', weight: 10, fn: function (b, n, rng) {
-            var k = 10, segs = [];
-            for (var i = 0; i < k; i++) {
-              var a = rng() * TAU, coast = 14.5 * edge(a) - 2.8;
-              var r = 4.6 + Math.sqrt(rng()) * Math.max(1.0, coast - 4.6);
-              var x = Math.cos(a) * r, z = Math.sin(a) * r;
-              var h = 2.8 + rng() * 2.6;
-              var dx = (rng() - 0.5) * 0.3, dz = (rng() - 0.5) * 0.3;
-              var l = 1 / Math.hypot(dx, 0.96, dz);
-              collectDead(rng, x, ground(x, z), z, h, 0.3, 2, dx * l, 0.96 * l, dz * l, segs);
+            var forest = b.shared.deadForest || [];
+            if (!forest.length) return;
+            var weights = [], i;
+            for (i = 0; i < forest.length; i++) weights.push(forest[i].h);
+            var fq = alloc(weights, n);
+            for (i = 0; i < forest.length; i++) {
+              if (!fq[i]) continue;
+              G.spendSegs(rng, fq[i], forest[i].segs, b.push, { mat: 'ROT_BARK' });
             }
-            emitSegs(b, rng, segs, n);
           } },
         { name: 'monoliths', weight: 9, fn: function (b, n, rng) {
-            var k = 10, sizes = new Array(k).fill(1), gi;
-            for (gi = 0; gi < 60; gi++) sizes.push(0.0001);
-            var q = alloc(sizes, n);
-            for (var i = 0; i < k; i++) {
+            var k = 10, fq = alloc(new Array(k).fill(1), n), i;
+            for (i = 0; i < k; i++) {
               var a = rng() * TAU, coast = 14.5 * edge(a) - 0.75;
               var r = 2.8 + Math.sqrt(rng()) * Math.max(1.0, coast - 2.8);
               var x = Math.cos(a) * r, z = Math.sin(a) * r, gy = ground(x, z);
               var hh = 2.2 + rng() * 2.5;
-              gen.box(rng, q[i], x, gy + hh * 0.42, z, 0.62 + rng() * 0.3, hh, 0.34, rng() * TAU,
-                b.push, { mat: i % 2 ? 'STONE' : 'RUST' });
-              for (var s = 0; s < 6; s++) {
-                var gq = q[k + i * 6 + s];
-                for (var g = 0; g < gq; g++) {
-                  b.push(x + (rng() - 0.5) * 0.4, gy + 0.4 + rng() * (hh - 0.8), z + 0.19,
-                    (rng() - 0.5) * 0.3, 0.2, 1, 'GLOW');
-                }
+              var leanX = (rng() - 0.5) * 0.9, leanZ = (rng() - 0.5) * 0.9;
+              var q = alloc([0.78, 0.14, 0.08], fq[i]);
+              if (q[0]) {
+                gen.capsule(rng, q[0], x, gy - 0.4, z,
+                  x + leanX, gy + hh, z + leanZ,
+                  0.42 + rng() * 0.16, 0.14 + rng() * 0.10,
+                  b.push, { mat: i % 3 === 0 ? 'RUST' : 'STONE' });
+              }
+              if (q[1]) {
+                gen.ellipsoid(rng, q[1], x - leanX * 0.5, gy + 0.35, z - leanZ * 0.5,
+                  0.45 + rng() * 0.2, 0.18, 0.30 + rng() * 0.15,
+                  b.push, { mat: 'STONE', inflate: 0.95 });
+              }
+              for (var g = 0; g < q[2]; g++) {
+                b.push(x + (rng() - 0.5) * 0.5, gy + 0.5 + rng() * (hh - 0.9),
+                  z + (rng() - 0.5) * 0.4, (rng() - 0.5) * 0.3, 0.2, 1, 'GLOW');
               }
             }
           } },
         { name: 'ruin', weight: 8, fn: function (b, n, rng) {
             var x = 4.8, z = -3.6, gy = ground(x, z), yaw = 0.42;
-            var q = alloc([2.2, 1.2, 0.9, 0.52], n);
-            gen.box(rng, q[0], x, gy + 2.4, z, 4.6, 4.8, 0.5, yaw, b.push, { mat: 'STONE' });
-            gen.box(rng, q[1], x + Math.cos(yaw) * 0.1, gy + 1.1, z + 0.35, 1.5, 2.2, 0.28, yaw,
-              b.push, { mat: 'CRUST' });
-            gen.arc(rng, q[2], x - 1.9, gy, z + 1.4, 1.1, 0.2, 0.2, Math.PI - 0.2, b.push, { mat: 'BONE' });
-            var chunks = 40, rq = alloc(new Array(chunks).fill(1), q[3]);
+            var q = alloc([0.46, 0.30, 0.24], n);
+            if (q[0]) {
+              G.ruinedWall(rng, q[0], [x, gy - 0.12, z], 4.8, 4.6, 0.50, yaw, b.push, {
+                mat: 'STONE', damage: 0.58,
+                openings: [
+                  { u: -1.20, v: 1.25, w: 1.10, h: 2.5, arch: true },
+                  { u: 1.25, v: 1.05, w: 0.90, h: 2.1, arch: true }
+                ]
+              });
+            }
+            if (q[1]) {
+              G.ruinedWall(rng, q[1], [x - 2.0, gy - 0.12, z + 2.0], 3.2, 2.9, 0.45,
+                yaw + 1.05, b.push, {
+                  mat: 'RUST', damage: 0.82,
+                  openings: [{ u: 0, v: 1.0, w: 0.8, h: 1.6, arch: true }]
+                });
+            }
+            var chunks = 30, cq = alloc(new Array(chunks).fill(1), q[2]);
             for (var i = 0; i < chunks; i++) {
-              if (!rq[i]) continue;
+              if (!cq[i]) continue;
               var a = rng() * TAU, r = rng() * 2.6;
               var px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-              gen.ellipsoid(rng, rq[i], px, ground(px, pz) + 0.1, pz,
+              gen.ellipsoid(rng, cq[i], px, ground(px, pz) + 0.1, pz,
                 0.16 + rng() * 0.2, 0.1 + rng() * 0.12, 0.16 + rng() * 0.2,
-                b.push, { mat: 'BONE', inflate: 0.95 });
+                b.push, { mat: i % 6 === 0 ? 'BONE' : (i % 2 ? 'RUST' : 'STONE'), inflate: 0.95 });
             }
           } },
         { name: 'outerRuins', weight: 5, fn: function (b, n, rng) {
@@ -1767,20 +1847,51 @@
             }
           } },
         { name: 'rot', weight: 6, fn: function (b, n, rng) {
-            var q = alloc([0.45, 0.35, 0.20], n);
-            gen.disc(rng, q[0], 1.2, ground(1.2, 0.4) + 0.1, 0.4, 3.4, b.push, { mat: 'ROT' });
-            var cones = 28, cq = alloc(new Array(cones).fill(1), q[1]);
-            for (var i = 0; i < cones; i++) {
-              if (!cq[i]) continue;
-              var a = rng() * TAU, r = 0.4 + Math.sqrt(rng()) * 3.2;
-              var x = 1.2 + Math.cos(a) * r, z = 0.4 + Math.sin(a) * r;
-              var hh = 0.25 + rng() * 0.78;
-              gen.cone(rng, cq[i], x, ground(x, z), z, 0.12 + rng() * 0.1, hh, b.push, { mat: 'SCARLET' });
+            var seeds = b.shared.rotSeeds || [];
+            var q = alloc([0.28, 0.54, 0.18], n), i, k;
+            if (q[0]) {
+              gen.disc(rng, q[0], poolX, ground(poolX, poolZ) + 0.08, poolZ, 3.4,
+                b.push, { mat: 'ROT' });
             }
-            for (var j = 0; j < q[2]; j++) {
-              var aa = rng() * TAU, rr = Math.sqrt(rng()) * 5;
-              b.push(1.2 + Math.cos(aa) * rr, ground(1.2, 0.4) + rng() * 0.65, 0.4 + Math.sin(aa) * rr,
-                0, 1, 0, 'EMBER', 1, 1, 3, rng() * TAU);
+            var weights = [];
+            for (i = 0; i < seeds.length; i++) weights.push(seeds[i].s);
+            var cq = alloc(weights, q[1]);
+            for (i = 0; i < seeds.length; i++) {
+              var qc = cq[i];
+              if (!qc) continue;
+              var s = seeds[i], gy = ground(s.x, s.z);
+              var sub = alloc([0.58, 0.30, 0.12], qc);
+              // coral stalks, each with its own lean and height
+              var sq = alloc([1, 1, 1, 1], sub[0]);
+              for (k = 0; k < 4; k++) {
+                if (!sq[k]) continue;
+                var a = rng() * TAU, hh = (0.28 + rng() * 0.75) * s.s;
+                gen.capsule(rng, sq[k], s.x, gy, s.z,
+                  s.x + Math.cos(a) * hh * 0.25, gy + hh, s.z + Math.sin(a) * hh * 0.25,
+                  0.06 + rng() * 0.03, 0.02, b.push,
+                  { mat: k % 3 ? 'SCARLET' : 'SCARLET_HI' });
+              }
+              // fungal caps clustered around the stalk tips
+              var capq = alloc([1, 1, 1], sub[1]);
+              for (k = 0; k < 3; k++) {
+                if (!capq[k]) continue;
+                var ca = rng() * TAU, cr = (0.08 + rng() * 0.22) * s.s;
+                gen.ellipsoid(rng, capq[k], s.x + Math.cos(ca) * cr,
+                  gy + 0.30 + rng() * 0.55, s.z + Math.sin(ca) * cr,
+                  (0.10 + rng() * 0.12) * s.s, (0.05 + rng() * 0.06) * s.s,
+                  (0.10 + rng() * 0.12) * s.s, b.push,
+                  { mat: 'SCARLET_HI', inflate: 0.90 });
+              }
+              for (k = 0; k < sub[2]; k++) {
+                b.push(s.x + (rng() - 0.5) * 1.1 * s.s, gy + rng() * 0.35,
+                  s.z + (rng() - 0.5) * 1.1 * s.s, 0, 1, 0, 'EMBER',
+                  0.8, 0.8, 3, rng() * TAU);
+              }
+            }
+            for (i = 0; i < q[2]; i++) {
+              var aa = rng() * TAU, rr = Math.sqrt(rng()) * 4.6;
+              b.push(poolX + Math.cos(aa) * rr, ground(poolX, poolZ) + rng() * 0.7,
+                poolZ + Math.sin(aa) * rr, 0, 1, 0, 'EMBER', 1, 1, 3, rng() * TAU);
             }
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
@@ -1789,34 +1900,64 @@
             gen.farRidge(rng, q[0], 54, -14, 25, 18, 219, b.push, { mat: 'FAR' });
             gen.farRidge(rng, q[1], 84, -18, 38, 24, 431, b.push, { mat: 'FAR_DEEP' });
           } },
-        { name: 'ash', weight: 8, fn: function (b, n, rng) {
-          var q = alloc([0.82, 0.18], n), i;
-          for (i = 0; i < q[0]; i++) {
-            var a = rng() * TAU, r = Math.sqrt(rng()) * 12;
-            b.push(Math.cos(a) * r, ground(Math.cos(a) * r, Math.sin(a) * r) + rng() * 9,
-              Math.sin(a) * r, 0, 1, 0, 'ASH', 0.8 + rng() * 0.6, 1, 3, rng() * TAU);
-          }
-          for (i = 0; i < q[1]; i++) {
-            var ha = rng() * TAU, hr = 1.5 + rng() * 8.5;
-            var hx = Math.cos(ha) * hr, hz = Math.sin(ha) * hr;
-            b.push(hx, ground(hx, hz) + 0.4 + rng() * 1.8, hz, 0, 1, 0, 'HAZE', 1, 1, 5, rng() * TAU);
-          }
-        } }
+        { name: 'ash', weight: 5, fn: function (b, n, rng) {
+            var q = alloc([0.72, 0.20, 0.08], n), i;
+            for (i = 0; i < q[0]; i++) {
+              var a = rng() * TAU, r = Math.sqrt(rng()) * 12.4;
+              b.push(Math.cos(a) * r, ground(Math.cos(a) * r, Math.sin(a) * r) + rng() * 7,
+                Math.sin(a) * r, 0, 1, 0, 'ASH', 0.42 + rng() * 0.38,
+                0.40 + rng() * 0.30, 3, rng() * TAU);
+            }
+            for (i = 0; i < q[1]; i++) {
+              var ha = rng() * TAU, hr = 1.5 + rng() * 8.5;
+              var hx = Math.cos(ha) * hr, hz = Math.sin(ha) * hr;
+              b.push(hx, ground(hx, hz) + 0.4 + rng() * 2.2, hz,
+                0, 1, 0, 'HAZE', 1, 0.70 + rng() * 0.20, 5, rng() * TAU);
+            }
+            for (i = 0; i < q[2]; i++) {
+              var ex = i % 2 ? poolX : 4.8, ez = i % 2 ? poolZ : -3.6;
+              var ea = rng() * TAU, er = Math.sqrt(rng()) * 3.0;
+              b.push(ex + Math.cos(ea) * er, ground(ex, ez) + 0.1 + rng() * 2.4,
+                ez + Math.sin(ea) * er, 0, 1, 0, 'EMBER',
+                0.8, 0.8 + rng() * 0.2, 3, rng() * TAU);
+            }
+          } }
       ],
       macro: function (x, y, z) {
         var d = y - ground(x, z);
-        var dt = Math.hypot(x + 3.4, (y - heroTreeGy - 3.2) * 0.42, z - 2.2) - 1.1;
+        var dt = Math.hypot(x + 3.4,
+          Math.max(0, Math.abs(y - (heroTreeGy + 3.4)) - 3.4), z - 2.2) - 1.05;
         if (dt < d) d = dt;
-        // ruin wall and a representative monolith: enough to anchor contact
-        // shadow without evaluating every random piece in the field.
-        var rx = Math.abs(x - 4.8) - 2.4, ry = Math.abs(y - (ruinGy + 2.4)) - 2.5;
-        var rz = Math.abs(z + 3.6) - 0.36;
-        var dr = Math.hypot(Math.max(rx, 0), Math.max(ry, 0), Math.max(rz, 0))
-               + Math.min(Math.max(rx, Math.max(ry, rz)), 0);
+        // one dominant bough gives the hero tree a second shadow lobe
+        var b1x = -3.4, b1y = heroTreeGy + 3.2, b1z = 2.2;
+        var vx = 2.6, vy = 3.4, vz = -1.4;
+        var t = C.clamp(((x - b1x) * vx + (y - b1y) * vy + (z - b1z) * vz) /
+          (vx * vx + vy * vy + vz * vz), 0, 1);
+        var db = Math.hypot(x - (b1x + vx * t), y - (b1y + vy * t),
+          z - (b1z + vz * t)) - 0.62;
+        if (db < d) d = db;
+
+        function boxAt(cx, cz, yaw, hx, hz, cy, hy) {
+          var ca = Math.cos(yaw), sa = Math.sin(yaw);
+          var dx = x - cx, dz = z - cz;
+          var lx = dx * ca - dz * sa, lz = dx * sa + dz * ca;
+          var ax = Math.abs(lx) - hx, ay = Math.abs(y - cy) - hy, az = Math.abs(lz) - hz;
+          return Math.hypot(Math.max(ax, 0), Math.max(ay, 0), Math.max(az, 0)) +
+            Math.min(Math.max(ax, Math.max(ay, az)), 0);
+        }
+        var dr = boxAt(4.8, -3.6, 0.42, 2.4, 0.30, ruinGy + 2.2, 2.3);
         if (dr < d) d = dr;
-        var dm = Math.hypot(x - monoX, Math.max(0, Math.abs(y - monoGy - 2.0) - 2.0),
-                           z - monoZ) - 0.55;
+        dr = boxAt(2.8, -1.6, 1.47, 1.6, 0.25, ruinGy + 1.35, 1.45);
+        if (dr < d) d = dr;
+        var dm = Math.hypot(x - monoX, Math.max(0, Math.abs(y - monoGy - 2.0) - 2.3),
+          z - monoZ) - 0.60;
         if (dm < d) d = dm;
+        var ax = Math.abs(x - 3.2) - 2.0;
+        var ay = Math.abs(y - (ground(3.2, 5.2) + 1.7)) - 1.7;
+        var az = Math.abs(z - 5.2) - 1.1;
+        var rib = Math.hypot(Math.max(ax, 0), Math.max(ay, 0), Math.max(az, 0)) +
+          Math.min(Math.max(ax, Math.max(ay, az)), 0);
+        if (rib < d) d = rib;
         return d;
       }
     };
@@ -1839,7 +1980,8 @@
     heroTree: 120, ribs: 120, deadTrees: 120
   };
   var smallMin = { city: 80, path: 30, rubble: 40, grove: 60, outlands: 60, outerRuins: 60,
-    castle: 160, pines: 160, water: 70, wetland: 70, washed: 50 };
+    castle: 160, pines: 160, water: 70, wetland: 70, washed: 50,
+    ruin: 120, monoliths: 90, rot: 90 };
   [erdTree, limgrave, caelid].forEach(function (scene) {
     scene.emit.forEach(function (e) {
       e.zone = zoneByEmitter[e.name] || 'dressing';

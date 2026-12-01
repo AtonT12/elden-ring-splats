@@ -122,6 +122,29 @@ test('Limgrave wet stone, roof and water use distinct legal render params', () =
   }
 });
 
+test('Caelid separates dry crust from wet rot, bone and charred ground', () => {
+  const scene = ER.sdf.scenes.caelid;
+  const set = ER.materials.normalize(scene.mats);
+  const dry = set.byKey.CRUST, soil = set.byKey.SOIL, pool = set.byKey.ROT;
+  const bone = set.byKey.BONE, scarlet = set.byKey.SCARLET, char = set.byKey.CHAR;
+  assert.ok(dry && soil && pool && bone && scarlet && char, 'missing caelid materials');
+  assert.ok(pool.roughness < dry.roughness, 'rot pool must be glossier than dry crust');
+  assert.ok(pool.wetness >= 0.8, 'rot pool must read as wet');
+  assert.ok(dry.wetness <= 0.2 && soil.wetness <= 0.2, 'dry ground must stay dry');
+  assert.ok(bone.wetness <= 0.3, 'bone must stay matte');
+  assert.ok(scarlet.emissive > 0, 'scarlet growth must carry a faint glow');
+  assert.ok(char.roughness >= 0.9 && char.wetness <= 0.1, 'char must be dry and matte');
+
+  for (let x = -14; x <= 14; x += 7) {
+    for (let z = -14; z <= 14; z += 7) {
+      const w = scene.wetness(x, 0, z);
+      assert.ok(Number.isFinite(w) && w >= 0 && w <= 1, 'caelid wetness must be normalized');
+    }
+  }
+  assert.ok(scene.wetness(1.2, 0, 0.4) > scene.wetness(10, 0, 10),
+    'rot basin must be wetter than the outer waste');
+});
+
 test('moss favors upward surfaces but never downward faces', async () => {
   const mats = {
     UP: { color: '#808080', r: 0.1, a: 1, moss: 1, noAO: true },
