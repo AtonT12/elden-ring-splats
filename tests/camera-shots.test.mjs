@@ -44,8 +44,12 @@ test('fitPreset contains the full cylinder at extreme aspects and varying yaw', 
       const base = scene.shots[shotName];
       if (base.fit === false) {
         const fixed = ER.camera.resolveShot(scene, shotName, 1.6);
+        const portrait = ER.camera.resolveShot(scene, shotName, 0.46);
         assert.ok(Number.isFinite(fixed.dist), 'fixed shot must have finite distance');
         assert.ok(fixed.maxDist >= 62);
+        assert.ok(portrait.dist > fixed.dist * 1.25,
+          `${id}.${shotName} must widen for a portrait stage`);
+        assert.ok(portrait.maxDist >= portrait.dist * 1.25);
         continue;
       }
       for (const aspect of [0.46, 1, 1.78, 2.67]) {

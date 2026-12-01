@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-export function loadEngine(extraFiles = []) {
-  const sandbox = {
+export function loadEngine(extraFiles = [], globals = {}) {
+  const sandbox = Object.assign({
     setTimeout,
     clearTimeout,
     performance,
     console,
     ER: {}
-  };
+  }, globals);
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);

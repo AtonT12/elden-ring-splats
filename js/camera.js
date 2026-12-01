@@ -60,11 +60,17 @@
   function resolveShot(scene, name, aspect) {
     var base = scene.shots && scene.shots[name] ? scene.shots[name]
       : (scene.shots && scene.shots.hero) || scene.camera;
+    var a = aspect && aspect > 0 ? aspect : 1.6;
     var fitted;
     if (base.fit === false) {
       fitted = Object.assign({}, base);
+      // Fixed cinematic framing is authored for landscape. A portrait stage
+      // keeps the same subject but needs more distance to avoid crop.
+      if (a < 1.6) {
+        fitted.dist *= C.clamp(Math.pow(1.6 / Math.max(0.35, a), 0.38), 1, 1.9);
+      }
     } else {
-      fitted = fitPreset(base, scene.bounds, aspect, base.padding);
+      fitted = fitPreset(base, scene.bounds, a, base.padding);
     }
     fitted.maxDist = Math.max(MAX_D, fitted.dist * 1.25);
     return fitted;
