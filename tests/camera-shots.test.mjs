@@ -42,6 +42,12 @@ test('fitPreset contains the full cylinder at extreme aspects and varying yaw', 
     const scene = ER.sdf.scenes[id];
     for (const shotName of Object.keys(scene.shots)) {
       const base = scene.shots[shotName];
+      if (base.fit === false) {
+        const fixed = ER.camera.resolveShot(scene, shotName, 1.6);
+        assert.ok(Number.isFinite(fixed.dist) && fixed.dist < scene.shots.hero.dist,
+          'non-fitted detail shot must remain a close preset');
+        continue;
+      }
       for (const aspect of [0.46, 1, 1.78, 2.67]) {
         const narrow = ER.camera.fitPreset(base, scene.bounds, 0.46, base.padding);
         const wide = ER.camera.fitPreset(base, scene.bounds, 2.67, base.padding);

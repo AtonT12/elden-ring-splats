@@ -223,6 +223,31 @@ test('heightfield keeps full angular coast coverage when quota is below raw grid
     'heightfield quota truncated one side of the island');
 });
 
+test('Erdtree material hierarchy, grade and palette are complete', () => {
+  const scene = ER.sdf.scenes.erdtree;
+  const set = ER.materials.normalize(scene.mats);
+  const bark = set.byKey.BARK, stone = set.byKey.STONE, gold = set.byKey.GOLD;
+  const canopy = set.byKey.CANOPY, cloth = set.byKey.CLOTH;
+  assert.ok(bark && stone && gold && canopy && cloth);
+  assert.equal(bark.roughness, 0.90);
+  assert.equal(stone.roughness, 0.82);
+  assert.equal(gold.roughness, 0.38);
+  assert.equal(gold.metalness, 0.35);
+  assert.equal(canopy.roughness, 0.65);
+  assert.equal(cloth.roughness, 0.88);
+  const combos = [bark, stone, gold, canopy, cloth].map(function (m) {
+    return [m.roughness, m.metalness, m.wetness, m.emissive].join('|');
+  });
+  assert.equal(new Set(combos).size, combos.length);
+  assert.equal(scene.palette.length, 16);
+  assert.equal(new Set(scene.palette).size, 16);
+  for (const c of scene.palette) assert.match(c, /^#[0-9a-fA-F]{6}$/);
+  for (const key of ['shadowTint', 'highlightTint', 'whiteBalance']) {
+    assert.ok(Array.isArray(scene.grade[key]) && scene.grade[key].length === 3, 'missing grade.' + key);
+    scene.grade[key].forEach(function (v) { assert.ok(Number.isFinite(v) && v > 0 && v < 2); });
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

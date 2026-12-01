@@ -60,7 +60,12 @@
   function resolveShot(scene, name, aspect) {
     var base = scene.shots && scene.shots[name] ? scene.shots[name]
       : (scene.shots && scene.shots.hero) || scene.camera;
-    var fitted = fitPreset(base, scene.bounds, aspect, base.padding);
+    var fitted;
+    if (base.fit === false) {
+      fitted = Object.assign({}, base);
+    } else {
+      fitted = fitPreset(base, scene.bounds, aspect, base.padding);
+    }
     fitted.maxDist = Math.max(MAX_D, fitted.dist * 1.25);
     return fitted;
   }

@@ -243,6 +243,9 @@
     'uniform float uVignette;',
     'uniform float uAA;',
     'uniform float uGrain;',
+    'uniform vec3 uGradeWB;',
+    'uniform vec3 uGradeSh;',
+    'uniform vec3 uGradeHi;',
     'uniform vec3 uPal[16];',
     'out vec4 outColor;',
     '',
@@ -342,6 +345,10 @@
     '  c += glow;',
     '  c = aces(c);',
     '  c = pow(max(c, 0.0), vec3(1.0 / 2.2));',
+    '',
+    '  float gradeLum = dot(c, vec3(0.299, 0.587, 0.114));',
+    '  c *= uGradeWB;',
+    '  c *= mix(uGradeSh, uGradeHi, smoothstep(0.12, 0.85, gradeLum));',
     '',
     '  if (uPixelArt < 0.5 && uAA > 0.5) {',
     '    vec3 n0 = texture(uScene, vUv + vec2(tx.x, 0.0)).rgb;',
@@ -464,7 +471,8 @@
     R.uPost = uniforms(gl, R.progPost, [
       'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
       'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
-      'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal'
+      'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal',
+      'uGradeWB', 'uGradeSh', 'uGradeHi'
     ]);
 
     /* corner quad */
@@ -580,6 +588,10 @@
       R.fog = C.hexLin(scene.fog.color);
       R.fogScatter = C.hexLin(scene.fog.scatterColor || scene.fog.color);
       R.exposure = scene.exposure === undefined ? 1.25 : scene.exposure;
+      var grade = scene.grade || {};
+      R.gradeWB = grade.whiteBalance || [1, 1, 1];
+      R.gradeSh = grade.shadowTint || [1, 1, 1];
+      R.gradeHi = grade.highlightTint || [1, 1, 1];
       // Palette values are display-space sRGB: quantisation happens after
       // tone mapping and gamma, never in the linear scene buffer.
       R.palette = new Float32Array(48);
@@ -781,6 +793,9 @@
       gl2.uniform1f(R.uPost.uPixelArt, R.opts.pixelArt);
       gl2.uniform1f(R.uPost.uAA, R.opts.aa);
       gl2.uniform1f(R.uPost.uGrain, R.opts.grain);
+      gl2.uniform3fv(R.uPost.uGradeWB, R.gradeWB);
+      gl2.uniform3fv(R.uPost.uGradeSh, R.gradeSh);
+      gl2.uniform3fv(R.uPost.uGradeHi, R.gradeHi);
       gl2.uniform1f(R.uPost.uVignette, R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0);
       gl2.uniform3fv(R.uPost.uPal, R.palette);
 
@@ -821,7 +836,8 @@
       R.uPost = uniforms(gl, R.progPost, [
         'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
         'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
-        'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal'
+        'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal',
+      'uGradeWB', 'uGradeSh', 'uGradeHi'
       ]);
 
       R.cornerBuf = gl.createBuffer();

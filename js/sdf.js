@@ -653,6 +653,11 @@
       fog: { color: '#564252', scatterColor: '#d9a45c', density: 0.0085, start: 15,
              height: { base: -0.6, density: 0.006, falloff: 0.22, strength: 0.52 } },
       exposure: 1.14,
+      grade: {
+        whiteBalance: [1.02, 1.00, 0.98],
+        shadowTint: [0.88, 0.94, 1.10],
+        highlightTint: [1.07, 0.99, 0.88]
+      },
       light: (function () { var v = [-0.42, 0.78, 0.46], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
       lightCol: '#ffe4aa',
       sunUv: [0.46, 0.62],
@@ -669,26 +674,26 @@
       shots: {
         hero: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0], padding: 0.10, focus: 'hero' },
         wide: { yaw: -0.60, pitch: 0.07, dist: 56, target: [0, 7.0, 0], padding: 0.08, focus: 'hero' },
-        detail: { yaw: -0.78, pitch: 0.08, dist: 24, target: [0, 7.0, 0], padding: 0.12, focus: 'hero' }
+        detail: { yaw: -0.78, pitch: 0.08, dist: 24, target: [0, 7.0, 0], padding: 0.12, focus: 'hero', fit: false }
       },
-      palette: ['#07060d', '#100c17', '#1b1424', '#2a1d2c', '#3b2a33', '#523c33',
-                '#6d5136', '#8b683c', '#a8813f', '#c49a4c', '#dcb262', '#f0cb80',
-                '#ffe0a4', '#fff2ce', '#6a5c78', '#9c8a6a'],
+      palette: ['#07060d', '#11101a', '#1b1824', '#2a2330', '#41303b', '#5a3a38',
+                '#6b4a3c', '#82694a', '#9e875e', '#c1a66e', '#dcc283', '#f2dda3',
+                '#fff1c7', '#7a8490', '#4d5868', '#a9664c'],
       mats: {
         GROUND: { color: '#705c40', r: 0.165, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52, moss: 0.18, wear: 0.25 },
         PATH: { color: '#9a8566', r: 0.135, a: 0.97, vary: 1, strata: 0.22, nJit: 0.38 },
         MOSS: { color: '#586044', r: 0.135, a: 0.72, vary: 1, nJit: 0.34 },
         CLIFF: { color: '#53403a', r: 0.165, a: 0.98, vary: 1, strata: 0.85, nJit: 0.42, erosion: 0.30 },
-        BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.82, erosion: 0.35, moss: 0.06 },
-        BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.78 },
+        BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.82, erosion: 0.35, moss: 0.06, roughness: 0.90 },
+        BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.78, roughness: 0.93 },
         STONE: { color: '#cfc2a6', r: 0.148, a: 0.98, vary: 1, strata: 0.5, nJit: 0.28, wear: 0.45, erosion: 0.25, moss: 0.08 },
         STONE_DK: { color: '#948369', r: 0.150, a: 0.98, strata: 0.65, nJit: 0.30, wear: 0.30, erosion: 0.40 },
-        GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35 },
-        CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16 },
-        LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12 },
+        GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35, roughness: 0.38, metalness: 0.35 },
+        CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16, roughness: 0.65 },
+        LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12, roughness: 0.55 },
         MOTE: { color: '#fff2c8', r: 0.040, a: 0.36, glow: 1.50 },
         MIST: { color: '#cba67c', r: 2.3, a: 0.028, noAO: true },
-        CLOTH: { color: '#8f322f', r: 0.075, a: 0.94 },
+        CLOTH: { color: '#8f322f', r: 0.075, a: 0.94, roughness: 0.88 },
         BANNER: { color: '#7e2b2a', r: 0.075, a: 0.94 },
         WINDOW: { color: '#ffdc9c', r: 0.052, a: 0.62, glow: 1.65 },
         FAR: { color: '#5c4756', r: 0.92, a: 0.48, noAO: true },
@@ -746,10 +751,15 @@
               var g = groups[i];
               var q = cq[i];
               if (!q) continue;
-              var shell = Math.round(q * 0.48);
-              gen.ellipsoid(rng, shell, g.x, g.y, g.z, g.rx, g.ry, g.rz,
-                b.push, { mat: 'CANOPY', inflate: 1, jit: 0.28 });
-              gen.volume(rng, q - shell, g.x, g.y, g.z, g.rx * 0.86, g.ry * 0.84, g.rz * 0.86,
+              var sub = alloc([0.30, 0.50, 0.20], q);
+              gen.ellipsoid(rng, sub[0], g.x, g.y, g.z, g.rx, g.ry, g.rz,
+                b.push, { mat: 'CANOPY', inflate: 0.78, jit: 0.14 });
+              gen.volume(rng, sub[1], g.x, g.y, g.z, g.rx * 0.80, g.ry * 0.78, g.rz * 0.80,
+                b.push, { mat: 'LEAF' });
+              var ox = Math.cos(g.phase) * g.rx * 0.38;
+              var oz = Math.sin(g.phase) * g.rz * 0.38;
+              gen.volume(rng, sub[2], g.x + ox, g.y + g.ry * 0.16, g.z + oz,
+                g.rx * 0.48, g.ry * 0.52, g.rz * 0.48,
                 b.push, { mat: 'LEAF' });
             }
           } },
