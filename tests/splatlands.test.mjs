@@ -112,6 +112,32 @@ test('all realms expose finite cinematic bounds, anchors and shots', () => {
   }
 });
 
+test('Erdtree shares one count-independent skeleton and bounded macro', async () => {
+  const scene = ER.sdf.scenes.erdtree;
+  for (const name of ['roots', 'trunk', 'boughs', 'canopy']) {
+    const e = scene.emit.find(function (x) { return x.name === name; });
+    assert.ok(e, `missing ${name}`);
+    assert.equal(e.zone, 'hero');
+    assert.ok(e.min > 0, `${name} missing budget floor`);
+  }
+
+  const a = await ER.sample.build(scene, 'aster', 6000);
+  const b = await ER.sample.build(scene, 'aster', 12000);
+  const c = await ER.sample.build(scene, 'vesper', 6000);
+  assert.ok(a.shared && a.shared.tree && a.shared.tree.tips, 'missing shared tree');
+  assert.deepEqual(a.shared.tree.tips, b.shared.tree.tips);
+  assert.notDeepEqual(a.shared.tree.tips, c.shared.tree.tips);
+  assert.notEqual(a.hash, c.hash);
+
+  const tips = a.shared.tree.tips;
+  for (const v of tips) assert.ok(Number.isFinite(v));
+  assert.ok(scene.macroStats && scene.macroStats.primitives <= 24, 'macro primitives exceed budget');
+  assert.ok(Number.isFinite(scene.macro(0, 3, 0)));
+  assert.ok(scene.macro(0, 3, 0) < 0, 'trunk interior must be negative');
+  assert.ok(scene.macro(20, 10, 20) > 0, 'far field must be positive');
+  assert.ok(scene.bounds.yMax >= 20, 'bounds not recalibrated for canopy');
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

@@ -387,22 +387,201 @@
     var trunkX = function (y) { return 0.34 * Math.sin(y * 0.33 + 0.6) * (y / 13); };
     var trunkZ = function (y) { return 0.22 * Math.cos(y * 0.27) * (y / 13); };
 
-    /* collect branch segments first, then spend the budget by area.
-       two-phase keeps the point count exact no matter how deep it recurses */
-    function collect(rng, x0, y0, z0, dx, dy, dz, len, rad, depth, segs, tips) {
-      var x1 = x0 + dx * len, y1 = y0 + dy * len, z1 = z0 + dz * len;
-      segs.push(x0, y0, z0, x1, y1, z1, rad, rad * 0.62, len * (rad + rad * 0.62));
-      if (depth <= 0) { tips.push(x1, y1, z1, rad); return; }
-      var kids = 3;
-      for (var i = 0; i < kids; i++) {
-        var a = rng() * TAU, tilt = 0.55 + rng() * 0.55;
-        var ca = Math.cos(a), sa = Math.sin(a);
-        var ndx = dx + ca * tilt, ndy = dy * (0.55 + rng() * 0.55) + 0.06, ndz = dz + sa * tilt;
-        var l = 1 / Math.hypot(ndx, ndy, ndz);
-        collect(rng, x1, y1, z1, ndx * l, ndy * l, ndz * l,
-          len * (0.62 + rng() * 0.12), rad * 0.62, depth - 1, segs, tips);
+    var G = ER.geometry;
+
+    function buildSharedTree(B) {
+      var tr = B.structRng('tree-trunk-v3');
+      var twistPhase = tr() * TAU;
+      var trunk = { points: [], radii: [], segs: [] };
+      var steps = 10, y0 = 0.4, y1 = 13.0, i;
+      for (i = 0; i <= steps; i++) {
+        var t = i / steps;
+        var y = C.lerp(y0, y1, t);
+        var rad = C.lerp(4.35, 1.18, Math.pow(t, 0.60));
+        var x = trunkX(y) + 0.34 * Math.sin(y * 0.23 + twistPhase) * t;
+        var z = trunkZ(y) + 0.24 * Math.cos(y * 0.19 + twistPhase * 0.7) * t;
+        trunk.points.push(x, y, z);
+        trunk.radii.push(rad);
+        if (i > 0) {
+          var p = (i - 1) * 3;
+          var dx = x - trunk.points[p], dy = y - trunk.points[p + 1], dz = z - trunk.points[p + 2];
+          var r0 = trunk.radii[i - 1];
+          trunk.segs.push(trunk.points[p], trunk.points[p + 1], trunk.points[p + 2], x, y, z,
+            r0, rad, Math.hypot(dx, dy, dz) * (r0 + rad) * Math.PI);
+        }
       }
+      trunk.at = function (yy) {
+        var u = C.clamp((yy - y0) / (y1 - y0), 0, 1);
+        var f = u * steps, k = Math.min(steps - 1, Math.floor(f)), a = f - k;
+        return {
+          x: C.lerp(trunk.points[k * 3], trunk.points[(k + 1) * 3], a),
+          y: yy,
+          z: C.lerp(trunk.points[k * 3 + 2], trunk.points[(k + 1) * 3 + 2], a),
+          r: C.lerp(trunk.radii[k], trunk.radii[k + 1], a)
+        };
+      };
+
+      var rr = B.structRng('tree-roots-v3');
+      var rootSegs = [], rootMacro = [];
+      for (i = 0; i < 11; i++) {
+        var a = (i / 11) * TAU + (rr() - 0.5) * 0.22;
+        var len = 4.0 + rr() * 2.6;
+        var ca = Math.cos(a), sa = Math.sin(a);
+        var base = trunk.at(2.25);
+        var x0 = base.x + ca * base.r * 0.72;
+        var z0 = base.z + sa * base.r * 0.72;
+        var mx = ca * len * 0.58, mz = sa * len * 0.58;
+        var ex = ca * len, ez = sa * len;
+        var ym = Math.max(ground(mx, mz) + 0.68, 1.0);
+        var ey = ground(ex, ez) - 0.18;
+        var radii = [base.r * 0.30, 0.62, 0.22];
+        var px = [x0, mx, ex], py = [base.y - 0.25, ym, ey], pz = [z0, mz, ez];
+        for (var s = 0; s < 2; s++) {
+          var ddx = px[s + 1] - px[s], ddy = py[s + 1] - py[s], ddz = pz[s + 1] - pz[s];
+          rootSegs.push(px[s], py[s], pz[s], px[s + 1], py[s + 1], pz[s + 1],
+            radii[s], radii[s + 1],
+            Math.hypot(ddx, ddy, ddz) * (radii[s] + radii[s + 1]) * Math.PI);
+        }
+        if (i < 4) {
+          rootMacro.push(rootSegs[rootSegs.length - 18], rootSegs[rootSegs.length - 17],
+            rootSegs[rootSegs.length - 16], rootSegs[rootSegs.length - 15],
+            rootSegs[rootSegs.length - 14], rootSegs[rootSegs.length - 13],
+            rootSegs[rootSegs.length - 12], rootSegs[rootSegs.length - 11]);
+        }
+      }
+
+      var boughSegs = [], tips = [], boughMacro = [];
+      var levels = [
+        { y: 12.55, n: 4, len: 4.0, rad: 0.52, up: 1.55 },
+        { y: 10.45, n: 6, len: 4.7, rad: 0.60, up: 0.82 },
+        { y: 8.55, n: 5, len: 4.2, rad: 0.68, up: 0.34 }
+      ];
+      for (var li = 0; li < levels.length; li++) {
+        var lv = levels[li];
+        for (i = 0; i < lv.n; i++) {
+          var br = B.structRng('tree-bough-' + li + '-' + i);
+          var aa = (i / lv.n) * TAU + li * 0.53 + (br() - 0.5) * 0.34;
+          var dx = Math.cos(aa) * (0.66 + br() * 0.38);
+          var dz = Math.sin(aa) * (0.66 + br() * 0.38);
+          var dl = 1 / Math.hypot(dx, lv.up, dz);
+          var branch = G.branchTree(br, {
+            root: [trunkX(lv.y), lv.y, trunkZ(lv.y)],
+            dir: [dx * dl, lv.up * dl, dz * dl],
+            len: lv.len * (0.92 + br() * 0.22),
+            rad: lv.rad,
+            depth: 2,
+            kids: 3,
+            tilt: 0.68 + li * 0.04,
+            lenDecay: 0.70,
+            radDecay: 0.61,
+            upBias: 0.12 + (2 - li) * 0.04,
+            droop: 0.015,
+            maxSegments: 280
+          });
+          for (var k = 0; k < branch.segs.length; k++) boughSegs.push(branch.segs[k]);
+          for (var q = 0; q < branch.tips.length; q++) tips.push(branch.tips[q]);
+          if (boughMacro.length < 4 * 8) {
+            for (var bm = 0; bm < 8; bm++) boughMacro.push(branch.segs[bm]);
+          }
+        }
+      }
+
+      var cr = B.structRng('tree-canopy-v3');
+      var groups = [];
+      for (i = 0; i < tips.length; i += 4) {
+        var tx = tips[i], ty = tips[i + 1], tz = tips[i + 2];
+        var tipAngle = Math.atan2(tz, tx);
+        var gap = (tipAngle > 0.34 && tipAngle < 0.88) || (tipAngle < -2.10 && tipAngle > -2.78);
+        if (gap || cr() < 0.10) continue;
+        var gr = 0.54 + cr() * 0.76;
+        groups.push({
+          x: tx + (cr() - 0.5) * 0.86,
+          y: ty + 0.20 + (cr() - 0.5) * 0.72,
+          z: tz + (cr() - 0.5) * 0.86,
+          rx: gr,
+          ry: gr * (0.46 + cr() * 0.20),
+          rz: gr * (0.78 + cr() * 0.28),
+          phase: cr() * TAU
+        });
+      }
+
+      var maxY = 0;
+      for (i = 0; i < groups.length; i++) maxY = Math.max(maxY, groups[i].y + groups[i].ry);
+      return {
+        trunk: trunk,
+        roots: { segs: rootSegs, macro: rootMacro },
+        boughs: { segs: boughSegs, macro: boughMacro },
+        tips: tips,
+        canopyGroups: groups,
+        maxY: maxY
+      };
     }
+
+    function makeMacro(tree, scene) {
+      var prims = [], i;
+      var trunkPicks = [0, 3, 6, 8];
+      for (i = 0; i < trunkPicks.length; i++) {
+        var ti = trunkPicks[i] * 9;
+        prims.push({ type: 'capsule', a: tree.trunk.segs.slice(ti, ti + 3),
+          b: tree.trunk.segs.slice(ti + 3, ti + 6),
+          r0: tree.trunk.segs[ti + 6], r1: tree.trunk.segs[ti + 7] });
+      }
+      for (i = 0; i < 3; i++) {
+        var ri = i * 8;
+        prims.push({ type: 'capsule', a: tree.roots.macro.slice(ri, ri + 3),
+          b: tree.roots.macro.slice(ri + 3, ri + 6),
+          r0: tree.roots.macro[ri + 6], r1: tree.roots.macro[ri + 7] });
+      }
+      for (i = 0; i < 4; i++) {
+        var bi = i * 8;
+        prims.push({ type: 'capsule', a: tree.boughs.macro.slice(bi, bi + 3),
+          b: tree.boughs.macro.slice(bi + 3, bi + 6),
+          r0: tree.boughs.macro[bi + 6], r1: tree.boughs.macro[bi + 7] });
+      }
+      for (i = 0; i < 6 && tree.canopyGroups.length; i++) {
+        var g = tree.canopyGroups[Math.floor(i * (tree.canopyGroups.length - 1) / 5)];
+        prims.push({ type: 'ellipsoid', c: [g.x, g.y, g.z], r: [g.rx, g.ry, g.rz] });
+      }
+      scene.macroStats = { primitives: prims.length + 2, prepMs: 0 };
+
+      function capDist(x, y, z, p) {
+        var ax = p.a[0], ay = p.a[1], az = p.a[2];
+        var bx = p.b[0], by = p.b[1], bz = p.b[2];
+        var dx = bx - ax, dy = by - ay, dz = bz - az;
+        var ll = dx * dx + dy * dy + dz * dz;
+        var t = ll > 0 ? C.clamp(((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / ll, 0, 1) : 0;
+        return Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t))
+          - C.lerp(p.r0, p.r1, t);
+      }
+      function ellDist(x, y, z, p) {
+        var q = Math.sqrt(Math.pow((x - p.c[0]) / p.r[0], 2) +
+          Math.pow((y - p.c[1]) / p.r[1], 2) +
+          Math.pow((z - p.c[2]) / p.r[2], 2));
+        return (q - 1) * Math.min(p.r[0], Math.min(p.r[1], p.r[2]));
+      }
+      return function (x, y, z) {
+        var d = y - ground(x, z);
+        for (var k = 0; k < prims.length; k++) {
+          var p = prims[k];
+          var pd = p.type === 'capsule' ? capDist(x, y, z, p) : ellDist(x, y, z, p);
+          if (pd < d) d = pd;
+        }
+        var ring = Math.abs(Math.hypot(x, z) - 8.1) - 0.62;
+        var dr = Math.max(ring, Math.max(0.2 - y, y - 4.2));
+        return Math.min(d, dr);
+      };
+    }
+
+    function prepare(B) {
+      var t0 = C.now();
+      var tree = buildSharedTree(B);
+      var macro = makeMacro(tree, this);
+      this.macro = macro;
+      this.macroStats.prepMs = C.now() - t0;
+      this.bounds.yMax = Math.max(this.bounds.yMax, tree.maxY + 0.8);
+      return { macro: macro, shared: { tree: tree } };
+    }
+
 
     return {
       id: 'erdtree', label: 'ERDTREE', sub: 'THE GILDED BOUGH',
@@ -416,15 +595,16 @@
       sunUv: [0.46, 0.62],
       sunDisc: 0.18,
       ambient: '#6a5d72',
-      camera: { yaw: -0.60, pitch: 0.22, dist: 33, target: [0, 6.4, 0] },
+      camera: { yaw: -0.60, pitch: 0.16, dist: 44, target: [0, 8.0, 0] },
       bounds: { cx: 0, cz: 0, radius: 12.4, yMin: -3.7, yMax: 23.5 },
       anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      prepare: prepare,
       shots: {
-        hero: { yaw: -0.60, pitch: 0.22, dist: 33, target: [0, 6.4, 0], padding: 0.10, focus: 'hero' },
-        wide: { yaw: -0.60, pitch: 0.20, dist: 39, target: [0, 7.0, 0], padding: 0.08, focus: 'hero' },
-        detail: { yaw: -0.78, pitch: 0.16, dist: 18, target: [0, 9.0, 0], padding: 0.12, focus: 'hero' }
+        hero: { yaw: -0.60, pitch: 0.16, dist: 44, target: [0, 8.0, 0], padding: 0.10, focus: 'hero' },
+        wide: { yaw: -0.60, pitch: 0.14, dist: 52, target: [0, 8.4, 0], padding: 0.08, focus: 'hero' },
+        detail: { yaw: -0.78, pitch: 0.12, dist: 22, target: [0, 9.0, 0], padding: 0.12, focus: 'hero' }
       },
       palette: ['#07060d', '#100c17', '#1b1424', '#2a1d2c', '#3b2a33', '#523c33',
                 '#6d5136', '#8b683c', '#a8813f', '#c49a4c', '#dcb262', '#f0cb80',
@@ -457,97 +637,52 @@
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
         { name: 'roots', weight: 5, fn: function (b, n, rng) {
-            var k = 9;
-            var q = alloc(new Array(k).fill(1), n);
-            for (var i = 0; i < k; i++) {
-              var a = (i / k) * TAU + 0.35 + rng() * 0.14;
-              var len = 3.5 + rng() * 2.0;
-              var x0 = Math.cos(a) * 2.7, z0 = Math.sin(a) * 2.7;
-              var mx = Math.cos(a + 0.08) * (len * 0.58), mz = Math.sin(a + 0.08) * (len * 0.58);
-              var x1 = Math.cos(a) * len, z1 = Math.sin(a) * len;
-              var y1 = ground(x1, z1) - 0.18;
-              var ym = ground(mx, mz) + 0.95;
-              var hq = Math.round(q[i] * 0.56);
-              gen.capsule(rng, hq, x0, 3.2 + rng() * 0.6, z0, mx, ym, mz, 1.35, 0.72, b.push, { mat: 'BARK' });
-              gen.capsule(rng, q[i] - hq, mx, ym, mz, x1, y1, z1, 0.72, 0.24, b.push, { mat: 'BARK' });
-            }
+            var tree = b.shared.tree;
+            G.spendSegs(rng, n, tree.roots.segs, b.push, { mat: 'BARK' });
           } },
         { name: 'trunk', weight: 13, fn: function (b, n, rng) {
-            var segs = 9;
-            var sizes = [];
-            for (var s0 = 0; s0 < segs; s0++) sizes.push(1);
-            sizes.push(0.65);                      // bark scars
-            sizes.push(0.35);                      // inner golden sap seams
-            var q = alloc(sizes, n);
-            for (var i = 0; i < segs; i++) {
-              var t0 = i / segs, t1 = (i + 1) / segs;
-              var y0 = 0.4 + t0 * 12.6, y1 = 0.4 + t1 * 12.6;
-              var r0 = C.lerp(4.35, 1.28, Math.pow(t0, 0.60));
-              var r1 = C.lerp(4.35, 1.28, Math.pow(t1, 0.60));
-              gen.capsule(rng, q[i], trunkX(y0), y0, trunkZ(y0), trunkX(y1), y1, trunkZ(y1),
-                r0, r1, b.push, { mat: 'BARK' });
-            }
-            // bark scars: vertical dark fissures
-            var scars = 8, sq = alloc(new Array(scars).fill(1), q[segs]);
+            var tree = b.shared.tree;
+            var q = alloc([3.2, 0.55, 0.25], n);
+            G.sweep(rng, q[0], tree.trunk.points, tree.trunk.radii, b.push, { mat: 'BARK' });
+
+            var scars = 8, sq = alloc(new Array(scars).fill(1), q[1]);
             for (var s = 0; s < scars; s++) {
               var ang = (s / scars) * TAU + rng() * 0.35;
               for (var j = 0; j < sq[s]; j++) {
-                var yy = 1.1 + rng() * 9.8;
-                var rr = C.lerp(4.35, 1.28, Math.pow(yy / 13, 0.60)) * 1.005;
-                b.push(trunkX(yy) + Math.cos(ang) * rr, yy, trunkZ(yy) + Math.sin(ang) * rr,
+                var yy = 1.1 + rng() * 10.8;
+                var tp = tree.trunk.at(yy);
+                b.push(tp.x + Math.cos(ang) * tp.r * 1.005, yy, tp.z + Math.sin(ang) * tp.r * 1.005,
                   Math.cos(ang), 0.1, Math.sin(ang), 'BARK_DK');
               }
             }
-            // luminous golden sap veins along the trunk
-            var veins = 5, vq = alloc(new Array(veins).fill(1), q[segs + 1]);
+            var veins = 5, vq = alloc(new Array(veins).fill(1), q[2]);
             for (var v = 0; v < veins; v++) {
               var vang = (v / veins) * TAU + 0.42;
               for (var vj = 0; vj < vq[v]; vj++) {
-                var vy = 1.4 + rng() * 9.2;
-                var vr = C.lerp(4.35, 1.28, Math.pow(vy / 13, 0.60)) * 1.012;
-                b.push(trunkX(vy) + Math.cos(vang) * vr, vy, trunkZ(vy) + Math.sin(vang) * vr,
+                var vy = 1.4 + rng() * 10.2;
+                var vp = tree.trunk.at(vy);
+                b.push(vp.x + Math.cos(vang) * vp.r * 1.012, vy, vp.z + Math.sin(vang) * vp.r * 1.012,
                   Math.cos(vang), 0.1, Math.sin(vang), 'GOLD', 0.85, 0.85);
               }
             }
           } },
         { name: 'boughs', weight: 11, fn: function (b, n, rng) {
-            var segs = [], tipsArr = [];
-            var levels = [
-              { y: 11.6, n: 4, len: 3.0, rad: 0.56 },
-              { y: 10.1, n: 5, len: 3.3, rad: 0.60 },
-              { y: 8.6, n: 3, len: 2.9, rad: 0.68 }
-            ];
-            for (var li = 0; li < levels.length; li++) {
-              var lv = levels[li];
-              for (var i = 0; i < lv.n; i++) {
-                var a = (i / lv.n) * TAU + li * 0.53 + rng() * 0.28;
-                var dx = Math.cos(a) * (0.62 + rng() * 0.3), dz = Math.sin(a) * (0.62 + rng() * 0.3);
-                var l = 1 / Math.hypot(dx, 1.15, dz);
-                collect(rng, trunkX(lv.y), lv.y, trunkZ(lv.y),
-                  dx * l, 1.15 * l, dz * l, lv.len * (0.9 + rng() * 0.2), lv.rad, 2, segs, tipsArr);
-              }
-            }
-            var cnt = segs.length / 9, sizes = [], k;
-            for (k = 0; k < cnt; k++) sizes.push(segs[k * 9 + 8]);
-            var q = alloc(sizes, n);
-            for (k = 0; k < cnt; k++) {
-              var o = k * 9;
-              gen.capsule(rng, q[k], segs[o], segs[o + 1], segs[o + 2],
-                segs[o + 3], segs[o + 4], segs[o + 5], segs[o + 6], segs[o + 7],
-                b.push, { mat: 'BARK' });
-            }
-            b._tips = tipsArr;
+            var tree = b.shared.tree;
+            G.spendSegs(rng, n, tree.boughs.segs, b.push, { mat: 'BARK' });
           } },
         { name: 'canopy', weight: 17, fn: function (b, n, rng) {
-            var t = b._tips || [];
-            var count = Math.max(1, t.length / 4);
-            var q = alloc(new Array(count).fill(1), n);
-            for (var i = 0; i < count; i++) {
-              var x = t[i * 4], y = t[i * 4 + 1], z = t[i * 4 + 2];
-              var rr = 0.98 + rng() * 0.68;
-              gen.ellipsoid(rng, Math.round(q[i] * 0.54), x, y, z, rr, rr * 0.62, rr,
-                b.push, { mat: 'CANOPY', inflate: 1, jit: 0.35 });
-              gen.volume(rng, q[i] - Math.round(q[i] * 0.54), x, y, z, rr * 0.92, rr * 0.55, rr * 0.92,
+            var groups = b.shared.tree.canopyGroups;
+            var sizes = [], cq, i;
+            for (i = 0; i < groups.length; i++) sizes.push(groups[i].rx * groups[i].rz);
+            cq = alloc(sizes, n);
+            for (i = 0; i < groups.length; i++) {
+              var g = groups[i];
+              var q = cq[i];
+              if (!q) continue;
+              var shell = Math.round(q * 0.48);
+              gen.ellipsoid(rng, shell, g.x, g.y, g.z, g.rx, g.ry, g.rz,
+                b.push, { mat: 'CANOPY', inflate: 1, jit: 0.28 });
+              gen.volume(rng, q - shell, g.x, g.y, g.z, g.rx * 0.86, g.ry * 0.84, g.rz * 0.86,
                 b.push, { mat: 'LEAF' });
             }
           } },
