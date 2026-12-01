@@ -27,6 +27,7 @@
     bench: qp.get('bench') === '1',
     benchFrames: qInt('benchFrames', 240, 1, 2000),
     view: qp.get('view') || 'normal',
+    shot: qp.get('shot') || 'hero',
     sort: qp.get('sort') !== 'off',
     sortHz: qInt('sortHz', 15, 4, 60),
     debug: qp.get('debug') === '1',
@@ -44,7 +45,7 @@
   };
 
   var app = {
-    state: 'boot', realm: 'erdtree', seed: 'aster',
+    state: 'boot', realm: 'erdtree', seed: 'aster', shot: 'hero',
     count: 150000, time: 0, paused: false,
     fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
     dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
@@ -60,6 +61,37 @@
     orient: Q.orient,
     softshadow: qp.get('softshadow') !== '0'
   };
+
+  function focusFor(scene, preset) {
+    var anchor = preset.focus && scene.anchors ? scene.anchors[preset.focus] : null;
+    if (!anchor || !cam) return null;
+    var cp = Math.cos(preset.pitch), sp = Math.sin(preset.pitch);
+    var ex = preset.target[0] + preset.dist * cp * Math.sin(preset.yaw);
+    var ey = preset.target[1] + preset.dist * sp;
+    var ez = preset.target[2] + preset.dist * cp * Math.cos(preset.yaw);
+    return Math.hypot(anchor[0] - ex, anchor[1] - ey, anchor[2] - ez);
+  }
+
+  function applyShot(scene, name, ms) {
+    if (!cam) return;
+    if (!scene.shots[name]) name = 'hero';
+    app.shot = name;
+    var preset = ER.camera.resolveShot(scene, name, R && R.h ? R.w / R.h : 1.6);
+    cam.maxDist = preset.maxDist;
+    if (ms > 0) cam.reset(preset, ms);
+    else cam.snap(preset);
+    R.opts.focusDistance = focusFor(scene, preset);
+    app.dirtySort = true;
+    app.needsDraw = true;
+    if (typeof wakeLoop === 'function') wakeLoop();
+  }
+
+  function cycleShot() {
+    var scene = ER.sdf.scenes[app.realm];
+    var names = Object.keys(scene.shots);
+    var idx = names.indexOf(app.shot);
+    ER.bus.emit('shot', names[(idx + 1) % names.length]);
+  }
 
   /* ---------------- boot ---------------- */
   function boot() {
@@ -111,7 +143,12 @@
     if (Q.freeze) R.opts.animate = 0;
 
     var scene = ER.sdf.scenes[app.realm];
-    cam = ER.camera.create(scene.camera);
+    var initialAspect = window.innerWidth / Math.max(1, window.innerHeight);
+    if (!scene.shots[Q.shot]) Q.shot = 'hero';
+    app.shot = Q.shot;
+    var initialShot = ER.camera.resolveShot(scene, app.shot, initialAspect);
+    cam = ER.camera.create(initialShot);
+    cam.maxDist = initialShot.maxDist;
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     cam.auto = !Q.freeze && !reduceMotion;
     cam.paused = Q.freeze;
@@ -131,9 +168,12 @@
     if (Q.yaw !== null) cam.yaw = Q.yaw;
     if (Q.pitch !== null) cam.pitch = Q.pitch;
     if (Q.dist !== null) { cam.dist = Q.dist; cam.tDist = Q.dist; }
+    var hasCameraOverride = Q.yaw !== null || Q.pitch !== null || Q.dist !== null;
 
     wireInput();
     relayout();
+    if (!hasCameraOverride) applyShot(scene, app.shot, 0);
+    else R.opts.focusDistance = focusFor(scene, initialShot);
 
     ER.ui.showLoading('KINDLING THE ERDTREE', 'reading the golden order');
     ER.ui.progress(0.02, 'reading the golden order', scene.sub);
@@ -158,6 +198,7 @@
 
     /* bus wiring */
     ER.bus.on('realm', function (id) { switchRealm(id); });
+    ER.bus.on('shot', function (name) { applyShot(ER.sdf.scenes[app.realm], name, 600); });
     ER.bus.on('seed', function (v) { app.seed = v; rebuild(); });
     ER.bus.on('param', function (p) {
       if (p.key === 'size') { R.splatScale = p.value; app.dirtySort = true; app.needsDraw = true; wakeLoop(); }
@@ -197,7 +238,7 @@
     });
     ER.bus.on('action', function (a) {
       if (a === 'reset') {
-        cam.reset(ER.sdf.scenes[app.realm].camera, 650);
+        applyShot(ER.sdf.scenes[app.realm], app.shot, 650);
         app.dirtySort = true; app.needsDraw = true; wakeLoop();
       } else if (a === 'relayout') queueRelayout();
     });
@@ -335,12 +376,11 @@
     UI.progress(0.03, 'unbinding the old ground', scene.sub);
 
     var fastSwitch = Q.freeze || Q.autostart;
-    if (!R.isSoftware && !fastSwitch) cam.reset(scene.camera, 700);
+    applyShot(scene, app.shot, (R.isSoftware || fastSwitch) ? 0 : 700);
     R.opts.fade = 0.25;
 
     staged(build(id, app.seed, app.count, true), scene, fastSwitch ? 260 : 1100, function () {
       if (R.isSoftware || fastSwitch) {
-        cam.snap(scene.camera);
         R.opts.fade = 1;
       } else {
         var t0 = C.now();
@@ -453,6 +493,7 @@
       else if (k === '3') ER.bus.emit('realm', 'caelid');
       else if (k === 'h' || k === 'H') ER.ui.setCollapsed(!ER.ui.isCollapsed());
       else if (k === 'r' || k === 'R') ER.bus.emit('action', 'reset');
+      else if (k === 'v' || k === 'V') cycleShot();
       else if (k === ' ') {
         e.preventDefault();
         app.paused = !app.paused;
@@ -460,6 +501,13 @@
         app.needsDraw = true;
         wakeLoop();
       }
+    });
+
+    window.addEventListener('resize', function () {
+      if (!cam || cam.manual) return;
+      requestAnimationFrame(function () {
+        if (!cam.manual) applyShot(ER.sdf.scenes[app.realm], app.shot, 0);
+      });
     });
   }
 

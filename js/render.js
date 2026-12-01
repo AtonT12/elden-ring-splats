@@ -681,10 +681,12 @@
       if (R.materials && R.uSplat['uMatA[0]']) {
         gl2.uniform4fv(R.uSplat['uMatA[0]'], R.materials.params);
       }
-      gl2.uniform1f(R.uSplat.uFocus, Math.hypot(
+      var autoFocus = Math.hypot(
         cam.target[0] - cam.eye()[0],
         cam.target[1] - cam.eye()[1],
-        cam.target[2] - cam.eye()[2]));
+        cam.target[2] - cam.eye()[2]);
+      gl2.uniform1f(R.uSplat.uFocus,
+        R.opts.focusDistance === null || R.opts.focusDistance === undefined ? autoFocus : R.opts.focusDistance);
       gl2.uniform1f(R.uSplat.uDof, R.opts.dof || 0);
       gl2.uniform1f(R.uSplat.uFogHeightBase, R.fogHeight.base);
       gl2.uniform1f(R.uSplat.uFogHeightDensity, R.fogHeight.density);

@@ -12,12 +12,66 @@
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
+  function fitPreset(preset, bounds, aspect, padding) {
+    padding = padding === undefined ? 0.1 : padding;
+    aspect = aspect || 1.6;
+    var view = mat4.create(), proj = mat4.create(), mvp = mat4.create();
+    var limit = 1 - padding - 0.005;
+    var samples = [];
+    for (var level = 0; level < 2; level++) {
+      var y = level ? bounds.yMin : bounds.yMax;
+      for (var i = 0; i < 96; i++) {
+        var a = i / 96 * Math.PI * 2;
+        samples.push(bounds.cx + Math.cos(a) * bounds.radius, y,
+          bounds.cz + Math.sin(a) * bounds.radius);
+      }
+    }
+    function fits(dist) {
+      var cp = Math.cos(preset.pitch), sp = Math.sin(preset.pitch);
+      var eye = [
+        preset.target[0] + dist * cp * Math.sin(preset.yaw),
+        preset.target[1] + dist * sp,
+        preset.target[2] + dist * cp * Math.cos(preset.yaw)
+      ];
+      mat4.lookAt(view, eye, preset.target, [0, 1, 0]);
+      mat4.perspective(proj, FOV, aspect, 0.4, 220);
+      mat4.multiply(mvp, proj, view);
+      for (var k = 0; k < samples.length; k += 3) {
+        var x = samples[k], yy = samples[k + 1], z = samples[k + 2];
+        var cw = mvp[3] * x + mvp[7] * yy + mvp[11] * z + mvp[15];
+        if (cw <= 0.001) return false;
+        var nx = (mvp[0] * x + mvp[4] * yy + mvp[8] * z + mvp[12]) / cw;
+        var ny = (mvp[1] * x + mvp[5] * yy + mvp[9] * z + mvp[13]) / cw;
+        if (Math.abs(nx) > limit || Math.abs(ny) > limit) return false;
+      }
+      return true;
+    }
+    var lo = MIN_D, hi = 200;
+    if (!fits(hi)) return Object.assign({}, preset, { dist: hi });
+    if (fits(lo)) return Object.assign({}, preset, { dist: lo });
+    for (var step = 0; step < 28; step++) {
+      var mid = (lo + hi) * 0.5;
+      if (fits(mid)) hi = mid;
+      else lo = mid;
+    }
+    return Object.assign({}, preset, { dist: hi });
+  }
+
+  function resolveShot(scene, name, aspect) {
+    var base = scene.shots && scene.shots[name] ? scene.shots[name]
+      : (scene.shots && scene.shots.hero) || scene.camera;
+    var fitted = fitPreset(base, scene.bounds, aspect, base.padding);
+    fitted.maxDist = Math.max(MAX_D, fitted.dist * 1.25);
+    return fitted;
+  }
+
   function create(preset) {
     var cam = {
       yaw: preset.yaw, pitch: preset.pitch, dist: preset.dist, tDist: preset.dist,
       target: [preset.target[0], preset.target[1], preset.target[2]],
       vYaw: 0, vPitch: 0,
-      auto: true, autoHold: 0, paused: false,
+      auto: true, autoHold: 0, autoBlend: 0, paused: false,
+      manual: false, maxDist: preset.maxDist || MAX_D,
       tween: null,
       _eye: [0, 0, 0], _view: mat4.create(), _proj: mat4.create(),
       aspect: 16 / 9
@@ -43,6 +97,7 @@
 
     cam.drag = function (dx, dy) {
       cam.tween = null;
+      cam.manual = true;
       cam.yaw -= dx * 0.0052;
       cam.pitch += dy * 0.0042;
       if (cam.pitch < MIN_P) cam.pitch = MIN_P;
@@ -53,12 +108,14 @@
     };
 
     cam.wheel = function (dy) {
+      cam.manual = true;
       cam.tDist *= Math.exp(dy * 0.0011);
       if (cam.tDist < MIN_D) cam.tDist = MIN_D;
-      if (cam.tDist > MAX_D) cam.tDist = MAX_D;
+      if (cam.tDist > cam.maxDist) cam.tDist = cam.maxDist;
     };
 
     cam.pan = function (dx, dy) {
+      cam.manual = true;
       var cp = Math.cos(cam.yaw), sp = Math.sin(cam.yaw);
       // camera right / up in world space
       var rx = cp, rz = -sp;
@@ -81,6 +138,8 @@
     // hold the camera still for a frame (used by ?freeze=1)
     cam.snap = function (presetObj) {
       cam.tween = null;
+      cam.manual = false;
+      cam.autoBlend = 0;
       cam.yaw = presetObj.yaw;
       cam.pitch = presetObj.pitch;
       cam.dist = presetObj.dist;
@@ -90,6 +149,8 @@
     };
 
     cam.reset = function (presetObj, ms) {
+      cam.manual = false;
+      cam.autoBlend = 0;
       var from = {
         yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist,
         target: cam.target.slice()
@@ -137,8 +198,14 @@
       }
 
       if (cam.auto && !cam.paused) {
-        if (cam.autoHold > 0) cam.autoHold -= dt;
-        else { cam.yaw += 0.075 * dt; moved = true; }
+        if (cam.autoHold > 0) {
+          cam.autoHold -= dt;
+          cam.autoBlend = 0;
+        } else {
+          cam.autoBlend = Math.min(1, cam.autoBlend + dt / 1.2);
+          cam.yaw += 0.075 * cam.autoBlend * dt;
+          moved = true;
+        }
       }
 
       if (Math.abs(cam.tDist - cam.dist) > 1e-3) {
@@ -151,5 +218,8 @@
     return cam;
   }
 
-  ER.camera = { create: create, FOV: FOV, NEAR: NEAR, FAR: FAR };
+  ER.camera = {
+    create: create, fitPreset: fitPreset, resolveShot: resolveShot,
+    FOV: FOV, NEAR: NEAR, FAR: FAR, MIN_D: MIN_D, MAX_D: MAX_D
+  };
 })(window.ER = window.ER || {});
