@@ -553,10 +553,12 @@
           } },
         { name: 'city', weight: 17, fn: function (b, n, rng) {
             var towers = 14, R = 8.1;
-            var sizes = [];
-            for (var i = 0; i < towers; i++) sizes.push(1);
+            var sizes = new Array(towers).fill(1);
             sizes.push(2.4);                     // cathedral + buttresses
+            sizes.push(1.5);                     // ring wall segments
+            sizes.push(0.10);                    // tower windows
             var q = alloc(sizes, n);
+            var winQ = alloc(new Array(towers * 4).fill(1), q[towers + 3]);
             for (var i2 = 0; i2 < towers; i2++) {
               var a = (i2 / towers) * TAU + 0.14;
               var x = Math.cos(a) * R, z = Math.sin(a) * R;
@@ -571,20 +573,29 @@
               gen.box(rng, qi[2], x + Math.cos(a) * (w * 0.34), gy + 0.9, z + Math.sin(a) * (w * 0.34),
                 w * 0.56, 1.8, w * 0.56, a, b.push, { mat: 'STONE_DK' });
               for (var wi = 0; wi < 4; wi++) {
-                b.push(x + Math.cos(a) * (w * 0.51), gy + 1.4 + wi * 0.85,
-                  z + Math.sin(a) * (w * 0.51), Math.cos(a), 0.12, Math.sin(a), 'WINDOW');
+                for (var wc = 0; wc < winQ[i2 * 4 + wi]; wc++) {
+                  b.push(x + Math.cos(a) * (w * 0.51), gy + 1.4 + wi * 0.85,
+                    z + Math.sin(a) * (w * 0.51), Math.cos(a), 0.12, Math.sin(a), 'WINDOW');
+                }
               }
             }
             // ring wall between towers, with gate gaps
-            var segs = towers;
-            for (var s = 0; s < segs; s++) {
+            var wallParts = [];
+            for (var s = 0; s < towers; s++) {
               if (s % 4 === 3) continue;
-              var a0 = (s / segs) * TAU + 0.14, a1 = ((s + 1) / segs) * TAU + 0.14;
-              var mx = (Math.cos(a0) + Math.cos(a1)) * 0.5 * R;
-              var mz = (Math.sin(a0) + Math.sin(a1)) * 0.5 * R;
-              var chord = 2 * R * Math.sin((a1 - a0) * 0.5);
-              gen.box(rng, Math.round(q[towers] * 0.14), mx, ground(mx, mz) + 1.35, mz,
-                chord * 1.02, 3.0, 0.62, -(a0 + a1) * 0.5 + Math.PI * 0.5, b.push, { mat: 'STONE_DK' });
+              var a0 = (s / towers) * TAU + 0.14, a1 = ((s + 1) / towers) * TAU + 0.14;
+              wallParts.push({
+                mx: (Math.cos(a0) + Math.cos(a1)) * 0.5 * R,
+                mz: (Math.sin(a0) + Math.sin(a1)) * 0.5 * R,
+                chord: 2 * R * Math.sin((a1 - a0) * 0.5),
+                yaw: -(a0 + a1) * 0.5 + Math.PI * 0.5
+              });
+            }
+            var wallQ = alloc(new Array(wallParts.length).fill(1), q[towers + 1]);
+            for (var ws = 0; ws < wallParts.length; ws++) {
+              var wp = wallParts[ws];
+              gen.box(rng, wallQ[ws], wp.mx, ground(wp.mx, wp.mz) + 1.35, wp.mz,
+                wp.chord * 1.02, 3.0, 0.62, wp.yaw, b.push, { mat: 'STONE_DK' });
             }
             // cathedral
             var ca2 = 2.1, cx2 = Math.cos(ca2) * 6.9, cz2 = Math.sin(ca2) * 6.9;
@@ -755,7 +766,7 @@
           } },
         { name: 'castle', weight: 21, fn: function (b, n, rng) {
             var bx = 5.6, bz = -4.2, gy = ground(bx, bz) - 0.4, yaw = -0.55;
-            var q = alloc([2.6, 1.0, 0.55, 1.4, 0.5, 1.1, 0.65], n);
+            var q = alloc([2.6, 1.0, 0.55, 1.4, 0.5, 1.1, 0.65, 0.09], n);
             // keep + lower stepped bastion
             gen.box(rng, Math.round(q[0] * 0.78), bx, gy + 3.1, bz, 3.4, 6.2, 3.0, yaw, b.push, { mat: 'STONE' });
             gen.box(rng, q[0] - Math.round(q[0] * 0.78), bx, gy + 1.4, bz, 4.2, 2.8, 3.8, yaw, b.push, { mat: 'STONE_DK' });
@@ -781,13 +792,16 @@
               gen.box(rng, Math.round(q[4] / 5), (x0 + x1) * 0.5, my + 1.25, (z0 + z1) * 0.5,
                 2.7, 2.65, 0.40, Math.atan2(z1 - z0, x1 - x0) * -1 + Math.PI * 0.5, b.push, { mat: 'STONE_DK' });
             }
-            // windows lit from within
+            // windows lit from within, sharing the emitter budget
+            var wq = alloc(new Array(144).fill(1), q[7]);
             for (var wi = 0; wi < 9; wi++) {
-              var wx = bx - 1.3 + (wi % 3) * 1.3;
+              var wwx = bx - 1.3 + (wi % 3) * 1.3;
               var wy = gy + 1.6 + Math.floor(wi / 3) * 1.7;
               for (var wj = 0; wj < 16; wj++) {
-                b.push(wx + (rng() - 0.5) * 0.22, wy + (rng() - 0.5) * 0.36,
-                  bz + 1.53 + (rng() - 0.5) * 0.05, 0, 0.2, 1, 'WINDOW');
+                for (var wk = 0; wk < wq[wi * 16 + wj]; wk++) {
+                  b.push(wwx + (rng() - 0.5) * 0.22, wy + (rng() - 0.5) * 0.36,
+                    bz + 1.53 + (rng() - 0.5) * 0.05, 0, 0.2, 1, 'WINDOW');
+                }
               }
             }
             gen.arc(rng, Math.round(q[6] * 0.55), bx, gy + 1.35, bz + 1.58, 0.82, 0.16,
@@ -1022,7 +1036,9 @@
           } },
         { name: 'ribs', weight: 5, fn: function (b, n, rng) {
             var cx = 1.2, cz = 5.2, gy = ground(cx, cz);
-            var ribs = 7, q = alloc(new Array(ribs).fill(1), n);
+            var ribs = 7, sizes = new Array(ribs).fill(1);
+            sizes.push(0.6);
+            var q = alloc(sizes, n);
             for (var i = 0; i < ribs; i++) {
               var z = cz + (i - ribs * 0.5) * 0.84;
               var lean = 0.35 + rng() * 0.35;
@@ -1031,7 +1047,7 @@
               gen.capsule(rng, Math.round(q[i] * 0.34), cx + 4.0, gy - 0.15, z, cx + 2.0, top, z, 0.24, 0.14, b.push, { mat: 'BONE' });
               gen.capsule(rng, q[i] - Math.round(q[i] * 0.68), cx + 2.0, top, z, cx + 2.0 + lean * 0.3, top + 0.52, z, 0.13, 0.05, b.push, { mat: 'BONE' });
             }
-            gen.capsule(rng, Math.round(n * 0.08), cx - 0.4, gy + 0.7, cz - 2.8, cx - 0.1, gy + 0.35, cz + 3.2, 0.24, 0.08, b.push, { mat: 'BONE' });
+            gen.capsule(rng, q[ribs], cx - 0.4, gy + 0.7, cz - 2.8, cx - 0.1, gy + 0.35, cz + 3.2, 0.24, 0.08, b.push, { mat: 'BONE' });
           } },
         { name: 'deadTrees', weight: 10, fn: function (b, n, rng) {
             var k = 6, segs = [];
@@ -1046,7 +1062,9 @@
             emitSegs(b, rng, segs, n);
           } },
         { name: 'monoliths', weight: 9, fn: function (b, n, rng) {
-            var k = 7, q = alloc(new Array(k).fill(1), n);
+            var k = 7, sizes = new Array(k).fill(1), gi;
+            for (gi = 0; gi < 42; gi++) sizes.push(0.0001);
+            var q = alloc(sizes, n);
             for (var i = 0; i < k; i++) {
               var a = rng() * TAU, r = 2.8 + Math.sqrt(rng()) * 7.4;
               var x = Math.cos(a) * r, z = Math.sin(a) * r, gy = ground(x, z);
@@ -1054,35 +1072,43 @@
               gen.box(rng, q[i], x, gy + hh * 0.42, z, 0.62 + rng() * 0.3, hh, 0.34, rng() * TAU,
                 b.push, { mat: i % 2 ? 'STONE' : 'RUST' });
               for (var s = 0; s < 6; s++) {
-                b.push(x + (rng() - 0.5) * 0.4, gy + 0.4 + rng() * (hh - 0.8), z + 0.19,
-                  (rng() - 0.5) * 0.3, 0.2, 1, 'GLOW');
+                var gq = q[k + i * 6 + s];
+                for (var g = 0; g < gq; g++) {
+                  b.push(x + (rng() - 0.5) * 0.4, gy + 0.4 + rng() * (hh - 0.8), z + 0.19,
+                    (rng() - 0.5) * 0.3, 0.2, 1, 'GLOW');
+                }
               }
             }
           } },
         { name: 'ruin', weight: 8, fn: function (b, n, rng) {
             var x = 4.8, z = -3.6, gy = ground(x, z), yaw = 0.42;
-            var q = alloc([2.2, 1.2, 0.9], n);
+            var q = alloc([2.2, 1.2, 0.9, 0.52], n);
             gen.box(rng, q[0], x, gy + 2.4, z, 4.6, 4.8, 0.5, yaw, b.push, { mat: 'STONE' });
             gen.box(rng, q[1], x + Math.cos(yaw) * 0.1, gy + 1.1, z + 0.35, 1.5, 2.2, 0.28, yaw,
               b.push, { mat: 'CRUST' });
             gen.arc(rng, q[2], x - 1.9, gy, z + 1.4, 1.1, 0.2, 0.2, Math.PI - 0.2, b.push, { mat: 'BONE' });
-            for (var i = 0; i < 40; i++) {
+            var chunks = 40, rq = alloc(new Array(chunks).fill(1), q[3]);
+            for (var i = 0; i < chunks; i++) {
+              if (!rq[i]) continue;
               var a = rng() * TAU, r = rng() * 2.6;
               var px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-              gen.ellipsoid(rng, 26, px, ground(px, pz) + 0.1, pz,
+              gen.ellipsoid(rng, rq[i], px, ground(px, pz) + 0.1, pz,
                 0.16 + rng() * 0.2, 0.1 + rng() * 0.12, 0.16 + rng() * 0.2,
                 b.push, { mat: 'BONE', inflate: 0.95 });
             }
           } },
         { name: 'rot', weight: 6, fn: function (b, n, rng) {
-            gen.disc(rng, Math.round(n * 0.45), 1.2, ground(1.2, 0.4) + 0.1, 0.4, 3.4, b.push, { mat: 'ROT' });
-            for (var i = 0; i < 28; i++) {
+            var q = alloc([0.45, 0.35, 0.20], n);
+            gen.disc(rng, q[0], 1.2, ground(1.2, 0.4) + 0.1, 0.4, 3.4, b.push, { mat: 'ROT' });
+            var cones = 28, cq = alloc(new Array(cones).fill(1), q[1]);
+            for (var i = 0; i < cones; i++) {
+              if (!cq[i]) continue;
               var a = rng() * TAU, r = 0.4 + Math.sqrt(rng()) * 3.2;
               var x = 1.2 + Math.cos(a) * r, z = 0.4 + Math.sin(a) * r;
               var hh = 0.25 + rng() * 0.78;
-              gen.cone(rng, 30, x, ground(x, z), z, 0.12 + rng() * 0.1, hh, b.push, { mat: 'SCARLET' });
+              gen.cone(rng, cq[i], x, ground(x, z), z, 0.12 + rng() * 0.1, hh, b.push, { mat: 'SCARLET' });
             }
-            for (var j = 0; j < Math.round(n * 0.2); j++) {
+            for (var j = 0; j < q[2]; j++) {
               var aa = rng() * TAU, rr = Math.sqrt(rng()) * 5;
               b.push(1.2 + Math.cos(aa) * rr, ground(1.2, 0.4) + rng() * 0.65, 0.4 + Math.sin(aa) * rr,
                 0, 1, 0, 'EMBER', 1, 1, 3, rng() * TAU);
@@ -1126,6 +1152,27 @@
       }
     };
   })();
+
+  var zoneByEmitter = {
+    ground: 'terrain', skirt: 'terrain',
+    roots: 'hero', trunk: 'hero', boughs: 'hero', canopy: 'hero',
+    heroTree: 'hero', ribs: 'hero', deadTrees: 'hero',
+    city: 'architecture', castle: 'architecture', ruin: 'architecture',
+    monoliths: 'architecture', arch: 'architecture',
+    stones: 'dressing', pines: 'dressing', banners: 'dressing', rot: 'dressing',
+    far: 'background', rain: 'atmosphere', motes: 'atmosphere', ash: 'atmosphere'
+  };
+  var heroMin = {
+    roots: 120, trunk: 120, boughs: 120, canopy: 120,
+    heroTree: 120, ribs: 120, deadTrees: 120
+  };
+  [erdTree, limgrave, caelid].forEach(function (scene) {
+    scene.emit.forEach(function (e) {
+      e.zone = zoneByEmitter[e.name] || 'dressing';
+      e.importance = 1;
+      e.min = heroMin[e.name] || (e.name === 'rain' || e.name === 'ash' ? 40 : 0);
+    });
+  });
 
   ER.sdf = {
     gen: gen,
