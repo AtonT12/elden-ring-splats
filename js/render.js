@@ -6,8 +6,9 @@
   var C = ER.core;
 
   var TEX_W = 2048;          // texels per row in every data texture
-  var BUCKETS = 1024;
-  var Z_MIN = -30, Z_MAX = 145;
+  var BUCKETS = 4096;
+  var NEAR_BUCKETS = 3072;
+  var Z_MIN = -30, Z_MAX = 170;
 
   /* ---------------- shaders ---------------- */
 
@@ -37,6 +38,14 @@
     'uniform float uFogHeightFalloff;',
     'uniform float uFogHeightStrength;',
     'uniform float uOrient;',
+    'uniform vec3 uSunCol;',
+    'uniform vec3 uSunDir;',
+    'uniform vec3 uRimCol;',
+    'uniform float uRim;',
+    'uniform vec3 uFogColor;',
+    'uniform vec3 uFogScatterCol;',
+    'uniform int uViewMode;',
+    'uniform vec4 uMatA[32];',
     'in vec2 aCorner;',
     'out vec2 vUv;',
     'out vec3 vCol;',
@@ -122,12 +131,43 @@
     '  vFog = 1.0 - exp(-(depthFog + max(0.0, heightFog) * uFogHeightStrength));',
     '',
     '  vUv = aCorner;',
-    '  vCol = Bc.rgb;',
+    '  int mid = clamp(int(Dp.w + 0.5), 0, 31);',
+    '  vec4 mat = uMatA[mid];',
+    '  vec3 N = normalize(Cn.xyz);',
+    '  vec3 viewDir = normalize(p - uEye);',
+    '  float sunInscatter = pow(max(dot(viewDir, uSunDir), 0.0), 4.0);',
+    '  vec3 fogCol = mix(uFogColor, uFogScatterCol, sunInscatter * 0.58);',
+    '  float sunMask = 0.35 + 0.65 * max(dot(N, uSunDir), 0.0);',
+    '  float rim = pow(1.0 - abs(dot(N, viewDir)), 2.8) * sunMask;',
+    '  vec3 col = Bc.rgb + uRimCol * rim * uRim;',
+    '  col = mix(col, fogCol, clamp(vFog, 0.0, 1.0));',
+    '',
+    '  vec3 V = -viewDir;',
+    '  vec3 H = normalize(uSunDir + V);',
+    '  float rough = clamp(mat.x, 0.08, 1.0);',
+    '  rough = mix(rough, rough * 0.34, mat.z);',
+    '  float a2 = rough * rough * rough * rough;',
+    '  float NoH = max(dot(N, H), 0.0);',
+    '  float NoV = max(dot(N, V), 0.001);',
+    '  float NoL = max(dot(N, uSunDir), 0.0);',
+    '  float dGGX = a2 / max(3.14159 * pow(NoH * NoH * (a2 - 1.0) + 1.0, 2.0), 1e-5);',
+    '  float vis = 0.5 / max(mix(2.0 * NoV * NoL, NoV + NoL, rough), 1e-4);',
+    '  float fres = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);',
+    '  vec3 specTint = mix(vec3(1.0), Bc.rgb, mat.y) * (0.04 + 0.72 * mat.y);',
+    '  col += uSunCol * specTint * (dGGX * vis * fres * NoL);',
+    '  float wetDark = 1.0 - mat.z * 0.08;',
+    '  col *= wetDark;',
+    '',
+    '  if (uViewMode == 1) col = N * 0.5 + 0.5;',
+    '  else if (uViewMode == 2) col = vec3(Dp.y);',
+    '  else if (uViewMode == 3) col = vec3(fract(depth * 0.08));',
+    '  vCol = col;',
     '  vAlpha = Bc.a * uFade / (1.0 + coc * 1.35);',
-    '  vNrm = Cn.xyz;',
-    '  vView = normalize(p - uEye);',
+    '  vNrm = N;',
+    '  vView = viewDir;',
     '  vDepth = depth;',
     '  vAo = Dp.y;',
+    '  vFog = clamp(vFog, 0.0, 1.0);',
     '  vDof = coc;',
     '  vMode = mode;',
     '}'
@@ -165,18 +205,7 @@
     '  }',
     '  a *= vAlpha;',
     '  if (a < 0.010) discard;',
-    '  vec3 n = normalize(vNrm);',
-    '  float fog = clamp(vFog, 0.0, 1.0);',
-    '  float sunInscatter = pow(max(dot(vView, uSunDir), 0.0), 4.0);',
-    '  vec3 fogCol = mix(uFogColor, uFogScatterCol, sunInscatter * 0.58);',
-    '  float sunMask = 0.35 + 0.65 * max(dot(n, uSunDir), 0.0);',
-    '  float rim = pow(1.0 - abs(dot(n, vView)), 2.8) * sunMask;',
-    '  vec3 col = vCol + uRimCol * rim * uRim;',
-    '  col = mix(col, fogCol, fog);',
-    '  if (uViewMode == 1) col = vNrm * 0.5 + 0.5;',
-    '  else if (uViewMode == 2) col = vec3(vAo);',
-    '  else if (uViewMode == 3) col = vec3(fract(vDepth * 0.08));',
-    '  outColor = vec4(col, a);',
+    '  outColor = vec4(vCol, a);',
     '}'
   ].join('\n');
 
@@ -405,7 +434,8 @@
       'uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime',
       'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir',
       'uFogDensity', 'uFogStart', 'uRim', 'uRimCol', 'uFocus', 'uDof',
-      'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient'
+      'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient',
+      'uSunCol', 'uMatA[0]'
     ]);
     R.uPost = uniforms(gl, R.progPost, [
       'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
@@ -575,11 +605,20 @@
       var ex = eye[0], ey = eye[1], ez = eye[2];
 
       R.hist.fill(0);
-      var dmin = Z_MIN, dscale = BUCKETS / (Z_MAX - Z_MIN);
+      var nearMax = 90;
+      if (R.scene && R.scene.bounds) {
+        var b = R.scene.bounds, cy = (b.yMin + b.yMax) * 0.5;
+        var cd = (b.cx - eye[0]) * fx + (cy - eye[1]) * fy + (b.cz - eye[2]) * fz;
+        nearMax = C.clamp(cd + b.radius + 12, Z_MIN + 1, Z_MAX - 1);
+      }
+      var nearScale = NEAR_BUCKETS / (nearMax - Z_MIN);
+      var farScale = (BUCKETS - NEAR_BUCKETS) / (Z_MAX - nearMax);
       var i, b, dz;
       for (i = 0; i < n; i++) {
         dz = (p[i * 3] - ex) * fx + (p[i * 3 + 1] - ey) * fy + (p[i * 3 + 2] - ez) * fz;
-        var bi = ((dz - dmin) * dscale) | 0;
+        var bi;
+        if (dz <= nearMax) bi = ((dz - Z_MIN) * nearScale) | 0;
+        else bi = NEAR_BUCKETS + (((dz - nearMax) * farScale) | 0);
         if (bi < 0) bi = 0; else if (bi > BUCKETS - 1) bi = BUCKETS - 1;
         R.bucket[i] = bi;
         R.hist[bi]++;
@@ -638,6 +677,10 @@
       gl2.uniform1f(R.uSplat.uFogStart, R.scene.fog.start);
       gl2.uniform3fv(R.uSplat.uRimCol, R.sunCol);
       gl2.uniform1f(R.uSplat.uRim, 0.14);
+      gl2.uniform3fv(R.uSplat.uSunCol, R.sunCol);
+      if (R.materials && R.uSplat['uMatA[0]']) {
+        gl2.uniform4fv(R.uSplat['uMatA[0]'], R.materials.params);
+      }
       gl2.uniform1f(R.uSplat.uFocus, Math.hypot(
         cam.target[0] - cam.eye()[0],
         cam.target[1] - cam.eye()[1],

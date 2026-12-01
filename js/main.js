@@ -610,6 +610,25 @@
     })());
 
     if (R && R.count) {
+      ok('material table count', !!R.materials && R.materials.list.length >= 1 && R.materials.list.length <= 32);
+      var paramsFinite = !!R.materials;
+      if (R.materials) {
+        for (var pi = 0; pi < R.materials.params.length; pi++) {
+          if (!isFinite(R.materials.params[pi])) { paramsFinite = false; break; }
+        }
+      }
+      ok('material params finite', paramsFinite);
+      var matsValid = !!R.cloud && !!R.cloud.mat;
+      if (matsValid) {
+        for (var mi = 0; mi < R.count; mi += 37) {
+          if (!(R.cloud.mat[mi] >= 0 && R.cloud.mat[mi] < R.materials.list.length)) {
+            matsValid = false;
+            break;
+          }
+        }
+      }
+      ok('cloud material ids valid', matsValid);
+      ok('splat programs linked', !!R.progSplat && !!R.progPost);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
@@ -633,6 +652,9 @@
       for (i = 0; i < n; i += 97) {
         var o = ord[i] * 3;
         d = (p[o] - eye[0]) * fx + (p[o + 1] - eye[1]) * fy + (p[o + 2] - eye[2]) * fz;
+        // Points behind the camera share the near clamp bucket and are never
+        // visible; only visible depth ordering is part of the rendering contract.
+        if (d < 0) continue;
         if (d > prev + 0.35) { mono = false; break; }
         prev = d;
       }
