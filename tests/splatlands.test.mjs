@@ -1,29 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-
-function loadEngine() {
-  const sandbox = {
-    setTimeout,
-    clearTimeout,
-    performance,
-    console,
-    ER: {}
-  };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-
-  const files = ['js/core.js', 'js/sdf.js', 'js/sample.js', 'js/camera.js'];
-  for (const rel of files) {
-    const abs = path.resolve(process.cwd(), rel);
-    const code = fs.readFileSync(abs, 'utf8');
-    vm.runInContext(code, sandbox, { filename: rel });
-  }
-  return sandbox.ER;
-}
+import { loadEngine } from './_engine.mjs';
 
 const ER = loadEngine();
 
@@ -99,6 +76,39 @@ test('sampler builds deterministic, finite point clouds with exact requested cou
       assert.ok(Number.isFinite(cloudA.ao[i]) && cloudA.ao[i] >= 0 && cloudA.ao[i] <= 1);
       assert.ok(Number.isFinite(cloudA.ori[i]) && cloudA.ori[i] >= 0 && cloudA.ori[i] <= 1);
     }
+  }
+});
+
+test('all realms expose finite cinematic bounds, anchors and shots', () => {
+  for (const id of ['erdtree', 'limgrave', 'caelid']) {
+    const scene = ER.sdf.scenes[id];
+    assert.ok(scene.bounds, `${id} missing bounds`);
+    assert.ok(Number.isFinite(scene.bounds.cx) && Number.isFinite(scene.bounds.cz));
+    assert.ok(Number.isFinite(scene.bounds.radius) && scene.bounds.radius > 0);
+    assert.ok(Number.isFinite(scene.bounds.yMin) && Number.isFinite(scene.bounds.yMax));
+    assert.ok(scene.bounds.yMin < scene.bounds.yMax);
+
+    assert.ok(scene.anchors && scene.anchors.hero && scene.anchors.ground, `${id} missing anchors`);
+    for (const key of Object.keys(scene.anchors)) {
+      assert.equal(scene.anchors[key].length, 3, `${id}.${key} anchor must be xyz`);
+      scene.anchors[key].forEach(function (v) { assert.ok(Number.isFinite(v)); });
+    }
+
+    assert.ok(scene.shots && scene.shots.hero && scene.shots.wide, `${id} missing hero/wide shots`);
+    if (id === 'erdtree') assert.ok(scene.shots.detail, 'erdtree missing detail shot');
+    for (const name of Object.keys(scene.shots)) {
+      const shot = scene.shots[name];
+      assert.equal(shot.target.length, 3);
+      shot.target.forEach(function (v) { assert.ok(Number.isFinite(v)); });
+      assert.ok(Number.isFinite(shot.yaw) && Number.isFinite(shot.pitch) && Number.isFinite(shot.dist));
+      assert.ok(shot.padding >= 0.05 && shot.padding <= 0.30, `${id}.${name} padding out of range`);
+      assert.ok(Math.hypot(shot.target[0] - scene.bounds.cx, shot.target[2] - scene.bounds.cz) <= scene.bounds.radius + 1e-9);
+      assert.ok(shot.target[1] >= scene.bounds.yMin && shot.target[1] <= scene.bounds.yMax);
+      if (shot.focus !== undefined) assert.ok(scene.anchors[shot.focus], `${id}.${name} unknown focus`);
+    }
+
+    assert.ok(Array.isArray(scene.zones) && scene.zones.includes('hero'));
+    assert.ok(scene.detail && scene.detail.defaultWeight > 0 && scene.detail.minDensity >= 0);
   }
 });
 

@@ -24,6 +24,8 @@
     freeze: qp.get('freeze') === '1',
     autostart: qp.get('autostart') === '1',
     quality: qInt('quality', null, 0, 3),
+    bench: qp.get('bench') === '1',
+    benchFrames: qInt('benchFrames', 240, 1, 2000),
     view: qp.get('view') || 'normal',
     sort: qp.get('sort') !== 'off',
     sortHz: qInt('sortHz', 15, 4, 60),
@@ -113,6 +115,13 @@
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     cam.auto = !Q.freeze && !reduceMotion;
     cam.paused = Q.freeze;
+    if (Q.bench) {
+      app.autoQuality = false;
+      app.paused = true;
+      cam.auto = false;
+      cam.paused = true;
+    }
+    if (Q.freeze) app.paused = true;
     if (!cam.auto) {
       S.autoOrbit = false;
       var tr = document.getElementById('t-rotate');
@@ -137,6 +146,7 @@
         document.body.classList.add('ready');
         document.body.setAttribute('data-state', 'ready');
         document.body.setAttribute('data-realm', app.realm);
+        if (Q.bench) { runBench(); return; }
         lastT = C.now();
         wakeLoop();
       }, fastBoot ? 40 : 420);
@@ -264,6 +274,53 @@
       var stage = t < 0.40 ? 0 : t < 0.78 ? 1 : 2;
       ER.ui.progress(Math.min(0.94, t * 0.94), STAGES[built ? 2 : stage], scene.sub);
     }, 80);
+  }
+
+  /* ---------------- deterministic benchmark ---------------- */
+  function runBench() {
+    app.autoQuality = false;
+    app.paused = true;
+    app.time = 0;
+    cam.auto = false;
+    cam.paused = true;
+    R.opts.animate = 0;
+    R.sort(cam);
+    R.gl.finish();
+
+    var sortN = Math.max(8, Math.round(Q.benchFrames / 8));
+    var tSort = C.now();
+    for (var s = 0; s < sortN; s++) R.sort(cam);
+    R.gl.finish();
+    var sortMs = (C.now() - tSort) / sortN;
+
+    R.sort(cam);
+    R.gl.finish();
+    var pixel = new Uint8Array(4);
+    var gl = R.gl;
+    var tDraw = C.now();
+    for (var i = 0; i < Q.benchFrames; i++) {
+      R.draw(cam, 0, R.w / R.h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    gl.finish();
+    var frameMs = (C.now() - tDraw) / Q.benchFrames;
+    var result = {
+      realm: app.realm,
+      count: R.count,
+      frames: Q.benchFrames,
+      quality: R.quality,
+      internal: [R.w, R.h],
+      frameMs: frameMs,
+      fps: 1000 / Math.max(frameMs, 0.0001),
+      sortMs: sortMs,
+      genMs: app.genMs,
+      renderer: R.renderer,
+      hdr: R.floatTarget
+    };
+    window.__bench = result;
+    document.title = 'BENCH ' + result.fps.toFixed(1) + ' FPS / ' + frameMs.toFixed(2) + ' ms';
+    ER.ui.debug(JSON.stringify(result, null, 2), Q.debug || true);
   }
 
   /* ---------------- switching ---------------- */

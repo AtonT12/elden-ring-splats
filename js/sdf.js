@@ -417,6 +417,15 @@
       sunDisc: 0.18,
       ambient: '#6a5d72',
       camera: { yaw: -0.60, pitch: 0.22, dist: 33, target: [0, 6.4, 0] },
+      bounds: { cx: 0, cz: 0, radius: 12.4, yMin: -3.7, yMax: 23.5 },
+      anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0] },
+      zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
+      detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      shots: {
+        hero: { yaw: -0.60, pitch: 0.22, dist: 33, target: [0, 6.4, 0], padding: 0.10, focus: 'hero' },
+        wide: { yaw: -0.60, pitch: 0.20, dist: 39, target: [0, 7.0, 0], padding: 0.08, focus: 'hero' },
+        detail: { yaw: -0.78, pitch: 0.16, dist: 18, target: [0, 9.0, 0], padding: 0.12, focus: 'hero' }
+      },
       palette: ['#07060d', '#100c17', '#1b1424', '#2a1d2c', '#3b2a33', '#523c33',
                 '#6d5136', '#8b683c', '#a8813f', '#c49a4c', '#dcb262', '#f0cb80',
                 '#ffe0a4', '#fff2ce', '#6a5c78', '#9c8a6a'],
@@ -707,6 +716,14 @@
       moon: { pos: [0.28, 0.73], size: 0.064, color: '#d5e2d8', i: 0.68 },
       ambient: '#415250',
       camera: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0] },
+      bounds: { cx: 0, cz: 0, radius: 12.2, yMin: -4.3, yMax: 21.5 },
+      anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0], gate: [1.1, 2.2, 4.2] },
+      zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
+      detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      shots: {
+        hero: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0], padding: 0.10, focus: 'hero' },
+        wide: { yaw: 1.02, pitch: 0.15, dist: 38, target: [1.1, 5.2, 0], padding: 0.08, focus: 'hero' }
+      },
       palette: ['#080d0f', '#0e1618', '#162224', '#20302f', '#2c3d3a', '#3c4f49',
                 '#4f6259', '#647568', '#7b8a79', '#93a08c', '#aab5a0', '#c3cbb6',
                 '#dbe1d2', '#eef1e6', '#40525a', '#6f8b8c'],
@@ -954,6 +971,14 @@
       sunDisc: 0.24,
       ambient: '#6a564c',
       camera: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0] },
+      bounds: { cx: 0, cz: 0, radius: 12.0, yMin: -3.9, yMax: 19.5 },
+      anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0], ruin: [4.8, 2.4, -3.6] },
+      zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
+      detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      shots: {
+        hero: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0], padding: 0.10, focus: 'hero' },
+        wide: { yaw: 0.92, pitch: 0.18, dist: 36, target: [0.4, 4.8, 0], padding: 0.08, focus: 'hero' }
+      },
       palette: ['#100407', '#1c0709', '#2a0c0c', '#3a1210', '#4d1a14', '#63241a',
                 '#7c3120', '#984227', '#b3552f', '#c96b3a', '#d9863f', '#8a6a4a',
                 '#a88a63', '#c7ab84', '#5b1a1c', '#7a2a22'],
