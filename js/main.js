@@ -86,6 +86,7 @@
     if (ms > 0) cam.reset(preset, ms);
     else cam.snap(preset);
     R.opts.focusDistance = focusFor(scene, preset);
+    R.opts.shotDof = preset.dof === undefined ? 1 : preset.dof;
     app.dirtySort = true;
     app.needsDraw = true;
     if (UI && UI.setShot) UI.setShot(name);

@@ -753,7 +753,7 @@
         cam.target[2] - cam.eye()[2]);
       gl2.uniform1f(R.uSplat.uFocus,
         R.opts.focusDistance === null || R.opts.focusDistance === undefined ? autoFocus : R.opts.focusDistance);
-      gl2.uniform1f(R.uSplat.uDof, R.opts.dof || 0);
+      gl2.uniform1f(R.uSplat.uDof, (R.opts.dof || 0) * (R.opts.shotDof || 1));
       gl2.uniform1f(R.uSplat.uFogHeightBase, R.fogHeight.base);
       gl2.uniform1f(R.uSplat.uFogHeightDensity, R.fogHeight.density);
       gl2.uniform1f(R.uSplat.uFogHeightFalloff, R.fogHeight.falloff);
