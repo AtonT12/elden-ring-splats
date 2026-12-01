@@ -13,7 +13,7 @@
   var state = {
     realm: 'erdtree',
     seed: 'aster',
-    count: 75000,
+    count: 150000,
     size: 1,
     px: 3,
     ditherAmount: 0.6,

@@ -620,7 +620,7 @@
       sunDisc: 0.18,
       ambient: '#6a5d72',
       camera: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0] },
-      bounds: { cx: 0, cz: 0, radius: 12.4, yMin: -3.7, yMax: 23.5 },
+      bounds: { cx: 0, cz: 0, radius: 16.0, yMin: -3.7, yMax: 23.5 },
       anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0], gate: [8.1, 1.2, 0], rootGate: [3.2, 0.8, 1.1], path: [5.8, 0.4, 1.7] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -655,11 +655,11 @@
       },
       emit: [
         { name: 'ground', weight: 22, shadow: true, fn: function (b, n, rng) {
-            gen.heightfield(rng, n, 12.4, ground, b.push,
+            gen.heightfield(rng, n, 16.0, ground, b.push,
               { mat: 'GROUND', edge: edge, matFn: terrainMat });
           } },
         { name: 'skirt', weight: 6, fn: function (b, n, rng) {
-            gen.skirt(rng, n, 12.4, ground, -3.7, b.push,
+            gen.skirt(rng, n, 16.0, ground, -3.7, b.push,
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
         { name: 'roots', weight: 5, fn: function (b, n, rng) {
@@ -837,10 +837,10 @@
               density: 0.85,
               exclude: function (x, z) {
                 var r = Math.hypot(x, z);
-                return pathDistance(x, z) < 1.35 || r < 4.4 || r > 9.8;
+                return pathDistance(x, z) < 1.35 || r < 4.4 || r > 14.3;
               }
             };
-            G.scatter(rng, 48, { cx: 0, cz: 0, radius: 10 }, rules, function (x, z, y) {
+            G.scatter(rng, 64, { cx: 0, cz: 0, radius: 14.3 }, rules, function (x, z, y) {
               stones.push([x, y, z]);
               return true;
             });
@@ -851,10 +851,10 @@
               density: 0.8,
               exclude: function (x, z) {
                 var r = Math.hypot(x, z);
-                return pathDistance(x, z) < 1.5 || r < 3.7 || r > 9.3;
+                return pathDistance(x, z) < 1.5 || r < 3.7 || r > 13.8;
               }
             };
-            G.scatter(rng, 14, { cx: 0, cz: 0, radius: 9.3 }, mossRules, function (x, z, y) {
+            G.scatter(rng, 18, { cx: 0, cz: 0, radius: 13.8 }, mossRules, function (x, z, y) {
               moss.push([x, y, z]);
               return true;
             });
@@ -999,7 +999,7 @@
       moon: { pos: [0.28, 0.73], size: 0.064, color: '#d5e2d8', i: 0.68 },
       ambient: '#415250',
       camera: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0] },
-      bounds: { cx: 0, cz: 0, radius: 12.2, yMin: -4.3, yMax: 21.5 },
+      bounds: { cx: 0, cz: 0, radius: 15.0, yMin: -4.3, yMax: 21.5 },
       anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0], gate: [1.1, 2.2, 4.2] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -1029,11 +1029,11 @@
       },
       emit: [
         { name: 'ground', weight: 24, shadow: true, fn: function (b, n, rng) {
-            gen.heightfield(rng, n, 11.6, ground, b.push,
+            gen.heightfield(rng, n, 15.0, ground, b.push,
               { mat: 'GROUND', edge: edge, matFn: terrainMat });
           } },
         { name: 'skirt', weight: 6, fn: function (b, n, rng) {
-            gen.skirt(rng, n, 11.6, ground, -3.9, b.push,
+            gen.skirt(rng, n, 15.0, ground, -3.9, b.push,
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
         { name: 'castle', weight: 21, fn: function (b, n, rng) {
@@ -1257,7 +1257,7 @@
       sunDisc: 0.24,
       ambient: '#6a564c',
       camera: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0] },
-      bounds: { cx: 0, cz: 0, radius: 12.0, yMin: -3.9, yMax: 19.5 },
+      bounds: { cx: 0, cz: 0, radius: 14.5, yMin: -3.9, yMax: 19.5 },
       anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0], ruin: [4.8, 2.4, -3.6] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -1288,11 +1288,11 @@
       },
       emit: [
         { name: 'ground', weight: 23, shadow: true, fn: function (b, n, rng) {
-            gen.heightfield(rng, n, 11.2, ground, b.push,
+            gen.heightfield(rng, n, 14.5, ground, b.push,
               { mat: 'CRUST', edge: edge, matFn: terrainMat });
           } },
         { name: 'skirt', weight: 5, fn: function (b, n, rng) {
-            gen.skirt(rng, n, 11.2, ground, -3.7, b.push,
+            gen.skirt(rng, n, 14.5, ground, -3.7, b.push,
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
         { name: 'heroTree', weight: 14, fn: function (b, n, rng) {

@@ -161,6 +161,15 @@ test('Erdtree exposes gate/path/rubble structure before the visual gate', async 
   }
 });
 
+test('island bounds are large enough for the post-Gate-A detail expansion', () => {
+  const expected = { erdtree: 16.0, limgrave: 15.0, caelid: 14.5 };
+  for (const id of Object.keys(expected)) {
+    const scene = ER.sdf.scenes[id];
+    assert.ok(scene.bounds.radius >= expected[id],
+      `${id} island radius ${scene.bounds.radius} < ${expected[id]}`);
+  }
+});
+
 test('camera clamps pitch, zoom, pan bounds, and completes reset tween', () => {
   const preset = { yaw: 0.4, pitch: 0.25, dist: 28, target: [0, 3, 0] };
   const cam = ER.camera.create(preset);

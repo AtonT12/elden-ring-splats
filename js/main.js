@@ -19,7 +19,7 @@
   var Q = {
     realm: qp.get('realm'),
     seed: qp.get('seed'),
-    count: qInt('count', null, 25000, 120000),
+    count: qInt('count', null, 50000, 300000),
     px: qInt('px', null, 2, 8),
     freeze: qp.get('freeze') === '1',
     autostart: qp.get('autostart') === '1',
@@ -45,7 +45,7 @@
 
   var app = {
     state: 'boot', realm: 'erdtree', seed: 'aster',
-    count: 75000, time: 0, paused: false,
+    count: 150000, time: 0, paused: false,
     fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
     dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
     needsDraw: true, countTimer: 0, lastSoftDraw: 0,
