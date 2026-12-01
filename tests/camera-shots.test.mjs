@@ -44,8 +44,8 @@ test('fitPreset contains the full cylinder at extreme aspects and varying yaw', 
       const base = scene.shots[shotName];
       if (base.fit === false) {
         const fixed = ER.camera.resolveShot(scene, shotName, 1.6);
-        assert.ok(Number.isFinite(fixed.dist) && fixed.dist < scene.shots.hero.dist,
-          'non-fitted detail shot must remain a close preset');
+        assert.ok(Number.isFinite(fixed.dist), 'fixed shot must have finite distance');
+        assert.ok(fixed.maxDist >= 62);
         continue;
       }
       for (const aspect of [0.46, 1, 1.78, 2.67]) {

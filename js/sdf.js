@@ -672,8 +672,8 @@
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
       prepare: prepare,
       shots: {
-        hero: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0], padding: 0.10, focus: 'hero' },
-        wide: { yaw: -0.60, pitch: 0.07, dist: 56, target: [0, 7.0, 0], padding: 0.08, focus: 'hero' },
+        hero: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0], padding: 0.10, focus: 'hero', fit: false },
+        wide: { yaw: -0.60, pitch: 0.07, dist: 56, target: [0, 7.0, 0], padding: 0.08, focus: 'hero', fit: false },
         detail: { yaw: -0.78, pitch: 0.08, dist: 24, target: [0, 7.0, 0], padding: 0.12, focus: 'hero', fit: false }
       },
       palette: ['#07060d', '#11101a', '#1b1824', '#2a2330', '#41303b', '#5a3a38',

@@ -155,6 +155,7 @@
     var initialShot = ER.camera.resolveShot(scene, app.shot, initialAspect);
     cam = ER.camera.create(initialShot);
     cam.maxDist = initialShot.maxDist;
+    ER.app.camera = cam;
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     cam.auto = !Q.freeze && !reduceMotion;
     cam.paused = Q.freeze;
