@@ -2,6 +2,8 @@
 
 **Procedural gaussian-splat dioramas of the Lands Between.**
 
+![Erdtree — the Gilded Bough, captured from the live app at 1600×900](docs/screenshots/erdtree.jpg)
+
 Three realms — *Erdtree*, *Limgrave*, *Caelid* — rendered in real time with zero assets: no meshes, no textures, no PLY/SPLAT files. Every splat is sampled in your browser from signed distance fields, and the whole pipeline is deterministic: the same `realm` + `seed` + `count` always yields the identical cloud (an 8-hex content hash is shown in the footer, so any frame is shareable as a URL).
 
 ## Current cinematic-overhaul status
@@ -15,6 +17,10 @@ All three realms have:
 - baked weathering, AO and per-realm color grading,
 - a full-frame cinematic stage with a floating bottom dock and a collapsed advanced panel,
 - real progress reporting and a latest-intent build queue with no stale-scene overwrites.
+
+| Limgrave — Stormveil March | Caelid — the Scarlet Waste |
+| --- | --- |
+| ![Limgrave — Stormveil March](docs/screenshots/limgrave.jpg) | ![Caelid — the Scarlet Waste](docs/screenshots/caelid.jpg) |
 
 Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode. The branch is not merged yet.
 
