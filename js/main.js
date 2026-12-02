@@ -19,12 +19,15 @@
   var Q = {
     realm: qp.get('realm'),
     seed: qp.get('seed'),
-    count: qInt('count', null, 25000, 120000),
+    count: qInt('count', null, 50000, 300000),
     px: qInt('px', null, 2, 8),
     freeze: qp.get('freeze') === '1',
     autostart: qp.get('autostart') === '1',
     quality: qInt('quality', null, 0, 3),
+    bench: qp.get('bench') === '1',
+    benchFrames: qInt('benchFrames', 240, 1, 2000),
     view: qp.get('view') || 'normal',
+    shot: qp.get('shot') || 'hero',
     sort: qp.get('sort') !== 'off',
     sortHz: qInt('sortHz', 15, 4, 60),
     debug: qp.get('debug') === '1',
@@ -33,6 +36,9 @@
     fog2: qp.get('fog2') !== '0',
     dof: qp.get('dof') !== '0',
     bloom: qp.get('bloom') !== '0',
+    aa: qp.get('aa') !== '0',
+    grain: qp.get('grain') !== '0',
+    vignette: qp.get('vignette') !== '0',
     grade: qp.get('grade') !== '0',
     far: qp.get('far') !== '0',
     terrain: qp.get('terrain') !== '0',
@@ -42,8 +48,9 @@
   };
 
   var app = {
-    state: 'boot', realm: 'erdtree', seed: 'aster',
-    count: 75000, time: 0, paused: false,
+    state: 'boot', realm: 'erdtree', seed: 'aster', shot: 'hero',
+    count: 150000, time: 0, paused: false, ready: false,
+    buildToken: 0, pending: null,
     fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
     dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
     needsDraw: true, countTimer: 0, lastSoftDraw: 0,
@@ -51,6 +58,7 @@
   };
 
   var R, cam, UI, S, canvas, lastT = 0, lastSort = 0, relayoutPending = false;
+  var buildQueue = null;
   ER.flags = {
     far: Q.far,
     terrain: Q.terrain,
@@ -58,6 +66,39 @@
     orient: Q.orient,
     softshadow: qp.get('softshadow') !== '0'
   };
+
+  function focusFor(scene, preset) {
+    var anchor = preset.focus && scene.anchors ? scene.anchors[preset.focus] : null;
+    if (!anchor || !cam) return null;
+    var cp = Math.cos(preset.pitch), sp = Math.sin(preset.pitch);
+    var ex = preset.target[0] + preset.dist * cp * Math.sin(preset.yaw);
+    var ey = preset.target[1] + preset.dist * sp;
+    var ez = preset.target[2] + preset.dist * cp * Math.cos(preset.yaw);
+    return Math.hypot(anchor[0] - ex, anchor[1] - ey, anchor[2] - ez);
+  }
+
+  function applyShot(scene, name, ms) {
+    if (!cam) return;
+    if (!scene.shots[name]) name = 'hero';
+    app.shot = name;
+    var preset = ER.camera.resolveShot(scene, name, R && R.h ? R.w / R.h : 1.6);
+    cam.maxDist = preset.maxDist;
+    if (ms > 0) cam.reset(preset, ms);
+    else cam.snap(preset);
+    R.opts.focusDistance = focusFor(scene, preset);
+    R.opts.shotDof = preset.dof === undefined ? 1 : preset.dof;
+    app.dirtySort = true;
+    app.needsDraw = true;
+    if (UI && UI.setShot) UI.setShot(name);
+    if (typeof wakeLoop === 'function') wakeLoop();
+  }
+
+  function cycleShot() {
+    var scene = ER.sdf.scenes[app.realm];
+    var names = Object.keys(scene.shots);
+    var idx = names.indexOf(app.shot);
+    ER.bus.emit('shot', names[(idx + 1) % names.length]);
+  }
 
   /* ---------------- boot ---------------- */
   function boot() {
@@ -106,13 +147,29 @@
     if (!Q.dof) R.opts.dof = 0;
     if (!Q.bloom) R.opts.bloom = 0;
     if (!Q.orient) R.opts.orient = 0;
+    if (!Q.aa) R.opts.aa = 0;
+    if (!Q.grain) R.opts.grain = 0;
+    if (!Q.vignette) R.opts.vignette = 0;
     if (Q.freeze) R.opts.animate = 0;
 
     var scene = ER.sdf.scenes[app.realm];
-    cam = ER.camera.create(scene.camera);
+    var initialAspect = window.innerWidth / Math.max(1, window.innerHeight);
+    if (!scene.shots[Q.shot]) Q.shot = 'hero';
+    app.shot = Q.shot;
+    var initialShot = ER.camera.resolveShot(scene, app.shot, initialAspect);
+    cam = ER.camera.create(initialShot);
+    cam.maxDist = initialShot.maxDist;
+    ER.app.camera = cam;
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     cam.auto = !Q.freeze && !reduceMotion;
     cam.paused = Q.freeze;
+    if (Q.bench) {
+      app.autoQuality = false;
+      app.paused = true;
+      cam.auto = false;
+      cam.paused = true;
+    }
+    if (Q.freeze) app.paused = true;
     if (!cam.auto) {
       S.autoOrbit = false;
       var tr = document.getElementById('t-rotate');
@@ -122,33 +179,34 @@
     if (Q.yaw !== null) cam.yaw = Q.yaw;
     if (Q.pitch !== null) cam.pitch = Q.pitch;
     if (Q.dist !== null) { cam.dist = Q.dist; cam.tDist = Q.dist; }
+    var hasCameraOverride = Q.yaw !== null || Q.pitch !== null || Q.dist !== null;
 
     wireInput();
     relayout();
+    if (!hasCameraOverride) applyShot(scene, app.shot, 0);
+    else R.opts.focusDistance = focusFor(scene, initialShot);
 
     ER.ui.showLoading('KINDLING THE ERDTREE', 'reading the golden order');
     ER.ui.progress(0.02, 'reading the golden order', scene.sub);
 
-    var fastBoot = Q.freeze || Q.autostart;
-    staged(build(app.realm, app.seed, app.count, true), scene, fastBoot ? 180 : 1500, function () {
-      app.state = 'ready';
-      setTimeout(function () {
-        ER.ui.hideLoading();
-        document.body.classList.add('ready');
-        document.body.setAttribute('data-state', 'ready');
-        document.body.setAttribute('data-realm', app.realm);
-        lastT = C.now();
-        wakeLoop();
-      }, fastBoot ? 40 : 420);
-    });
+    startBuildQueue();
 
     if (Q.debug) {
       ER.ui.debug('webgl2 · ' + R.renderer + '\nfloat target: ' + (R.floatTarget ? 'rgba16f' : 'rgba8'), true);
     }
 
     /* bus wiring */
-    ER.bus.on('realm', function (id) { switchRealm(id); });
-    ER.bus.on('seed', function (v) { app.seed = v; rebuild(); });
+    ER.bus.on('realm', function (id) {
+      if (!ER.sdf.scenes[id]) return;
+      if (buildQueue && id === buildQueue.state.intent.realm) return;
+      requestBuild({ realm: id });
+    });
+    ER.bus.on('shot', function (name) {
+      var scene = ER.sdf.scenes[app.realm];
+      if (!scene.shots[name]) name = 'hero';
+      applyShot(scene, name, Q.freeze ? 0 : 600);
+    });
+    ER.bus.on('seed', function (v) { requestBuild({ seed: v }); });
     ER.bus.on('param', function (p) {
       if (p.key === 'size') { R.splatScale = p.value; app.dirtySort = true; app.needsDraw = true; wakeLoop(); }
       else if (p.key === 'px') { S.px = p.value; app.autoQuality = false; queueRelayout(); }
@@ -160,7 +218,13 @@
         S.count = p.value;
         app.count = p.value;
         clearTimeout(app.countTimer);
-        app.countTimer = setTimeout(rebuild, 520);
+        if (buildQueue && buildQueue.state.building) {
+          requestBuild({ count: p.value });
+        } else {
+          app.countTimer = setTimeout(function () {
+            requestBuild({ count: app.count });
+          }, 320);
+        }
       }
     });
     ER.bus.on('toggle', function (t) {
@@ -187,7 +251,7 @@
     });
     ER.bus.on('action', function (a) {
       if (a === 'reset') {
-        cam.reset(ER.sdf.scenes[app.realm].camera, 650);
+        applyShot(ER.sdf.scenes[app.realm], app.shot, 650);
         app.dirtySort = true; app.needsDraw = true; wakeLoop();
       } else if (a === 'relayout') queueRelayout();
     });
@@ -210,111 +274,192 @@
   /* ---------------- build ---------------- */
   function cacheKey(id, seed, count) { return id + '|' + seed + '|' + count; }
 
-  function build(id, seed, count, quiet) {
-    var key = cacheKey(id, seed, count);
-    var scene = ER.sdf.scenes[id];
-    var t0 = C.now();
+  function cacheCloud(req, cloud) {
+    var key = cacheKey(req.realm, req.seed, req.count);
+    if (app.cache[key]) return;
+    app.cache[key] = cloud;
+    app.cacheOrder.push(key);
+    while (app.cacheOrder.length > 3) delete app.cache[app.cacheOrder.shift()];
+  }
 
-    if (app.cache[key]) {
-      var hit = app.cache[key];
-      R.applySky(scene);
-      R.upload(hit);
-      app.genMs = 0;
-      UI.setHash(hit.hash);
-      UI.stats({ splats: hit.count, res: R.w + '\u00d7' + R.h, gen: 0 });
-      return Promise.resolve(hit);
+  function loadCloud(req, token) {
+    var key = cacheKey(req.realm, req.seed, req.count);
+    if (app.cache[key]) return Promise.resolve({ cloud: app.cache[key], genMs: 0 });
+
+    var scene = ER.sdf.scenes[req.realm];
+    var t0 = C.now();
+    return ER.sample.build(scene, req.seed, req.count, function (p, i) {
+      // A superseded build must never move the loading bar for the newest intent.
+      if (!buildQueue || token !== buildQueue.state.token) return;
+      var emit = scene.emit[Math.min(i, scene.emit.length - 1)];
+      var label = p >= 0.999 ? 'first light'
+        : 'sampling ' + (emit ? emit.name.replace(/([A-Z])/g, ' $1').toLowerCase().trim() : 'the field');
+      UI.progress(0.04 + p * 0.93, label, scene.sub);
+    }).then(function (cloud) {
+      return { cloud: cloud, genMs: C.now() - t0 };
+    });
+  }
+
+  function fadeIn() {
+    var t0 = C.now();
+    (function step() {
+      var k = Math.min(1, (C.now() - t0) / 200);
+      R.opts.fade = 0.25 + 0.75 * k;
+      if (k < 1) requestAnimationFrame(step);
+    })();
+  }
+
+  function applyCloud(result, req, first) {
+    var scene = ER.sdf.scenes[req.realm];
+    app.realm = req.realm;
+    app.seed = req.seed;
+    app.count = req.count;
+    app.genMs = result.genMs;
+    app.ready = true;
+    app.state = 'ready';
+    app.buildToken = buildQueue ? buildQueue.state.token : app.buildToken;
+    app.pending = buildQueue ? buildQueue.state.pending : null;
+
+    R.applySky(scene);
+    R.upload(result.cloud);
+    cacheCloud(req, result.cloud);
+    UI.setRealm(req.realm);
+    UI.setSeed(req.seed);
+    UI.setCount(req.count);
+    UI.setHash(result.cloud.hash);
+    UI.stats({ splats: result.cloud.count, res: R.w + '\u00d7' + R.h, gen: result.genMs });
+    if (!scene.shots[app.shot]) app.shot = 'hero';
+    var animateFade = !(Q.freeze || Q.autostart || R.isSoftware);
+    applyShot(scene, app.shot, first || !animateFade ? 0 : 520);
+    if (animateFade) {
+      R.opts.fade = 0.25;
+      fadeIn();
+    } else {
+      R.opts.fade = 1;
+    }
+    UI.progress(1, 'first light', scene.epigraph);
+    app.dirtySort = true;
+    app.needsDraw = true;
+    document.body.classList.add('ready');
+    document.body.setAttribute('data-state', 'ready');
+    document.body.setAttribute('data-realm', req.realm);
+
+    if (Q.bench) {
+      UI.hideLoading();
+      UI.compact(false);
+      runBench();
+      return;
+    }
+    lastT = C.now();
+    wakeLoop();
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        UI.hideLoading();
+        UI.compact(false);
+      });
+    });
+  }
+
+  function startBuildQueue() {
+    var first = true;
+    buildQueue = ER.ui.latestQueue(
+      function (req, token) { return loadCloud(req, token); },
+      function (result, req) { applyCloud(result, req, first); first = false; },
+      { realm: app.realm, seed: app.seed, count: app.count }
+    );
+    buildQueue.state.onError = function (err) {
+      UI.progress(0.02, 'generation failed', String(err && err.message || err));
+      UI.showLoading('GENERATION FAILED', String(err && err.message || err));
+      app.state = 'ready';
+    };
+    ER.app.queue = buildQueue;
+    ER.app.buildToken = buildQueue.state.token;
+    buildQueue.submit({});
+  }
+
+  function requestBuild(change) {
+    if (!buildQueue) return;
+    var wasBuilding = buildQueue.state.building;
+    var realmChanged = change.realm !== undefined && change.realm !== app.realm;
+
+    if (realmChanged) {
+      app.realm = change.realm;
+      var next = ER.sdf.scenes[app.realm];
+      UI.setRealm(app.realm);
+      if (!next.shots[app.shot]) app.shot = 'hero';
+      UI.setShot(app.shot);
+      if (!Q.freeze) R.opts.fade = 0.32;
+    }
+    if (change.seed !== undefined) {
+      app.seed = change.seed;
+      UI.setSeed(app.seed);
+    }
+    if (change.count !== undefined) {
+      app.count = change.count;
+      UI.setCount(app.count);
     }
 
-    return ER.sample.build(scene, seed, count, quiet ? null : function (p, i, total) {
-      var name = scene.emit[Math.min(i, scene.emit.length - 1)];
-      var label = p >= 0.999 ? 'first light'
-        : 'sampling ' + (name ? name.name.replace(/([A-Z])/g, ' $1').toLowerCase().trim() : 'the field');
-      UI.progress(0.06 + p * 0.9, label, scene.sub);
-    }).then(function (cloud) {
-      app.genMs = C.now() - t0;
-      R.applySky(scene);
-      R.upload(cloud);
-      UI.setHash(cloud.hash);
-      UI.stats({ splats: cloud.count, res: R.w + '\u00d7' + R.h, gen: app.genMs });
-      app.cache[key] = cloud;
-      app.cacheOrder.push(key);
-      while (app.cacheOrder.length > 3) delete app.cache[app.cacheOrder.shift()];
-      return cloud;
-    });
-  }
-
-  /* ---------------- loading timeline ----------------
-     The build itself takes ~150ms. Run a paced four-stage sequence on top of
-     it so the page has the same rhythm as the reference, without lying about
-     what is happening: the bar only reaches 100% once the cloud is in. */
-  var STAGES = ['reading the golden order', 'sampling the bough',
-                'baking occlusion', 'first light'];
-
-  function staged(promise, scene, minMs, onDone) {
-    var t0 = C.now(), built = false, result = null;
-    promise.then(function (c) { result = c; built = true; });
-    var tick = setInterval(function () {
-      var t = Math.min(1, (C.now() - t0) / minMs);
-      if (built && t >= 1) {
-        clearInterval(tick);
-        ER.ui.progress(1, STAGES[3], scene.epigraph);
-        onDone(result);
-        return;
-      }
-      var stage = t < 0.40 ? 0 : t < 0.78 ? 1 : 2;
-      ER.ui.progress(Math.min(0.94, t * 0.94), STAGES[built ? 2 : stage], scene.sub);
-    }, 80);
-  }
-
-  /* ---------------- switching ---------------- */
-  function switchRealm(id) {
-    if (app.state === 'building' || id === app.realm) return;
     app.state = 'building';
-    app.realm = id;
-    UI.setRealm(id);
-    var scene = ER.sdf.scenes[id];
-    UI.showLoading('CROSSING INTO ' + scene.label, 'unbinding the old ground');
-    UI.compact(true);
-    UI.progress(0.03, 'unbinding the old ground', scene.sub);
+    buildQueue.submit(change);
+    app.buildToken = buildQueue.state.token;
+    app.pending = buildQueue.state.pending;
 
-    var fastSwitch = Q.freeze || Q.autostart;
-    if (!R.isSoftware && !fastSwitch) cam.reset(scene.camera, 700);
-    R.opts.fade = 0.25;
-
-    staged(build(id, app.seed, app.count, true), scene, fastSwitch ? 260 : 1100, function () {
-      if (R.isSoftware || fastSwitch) {
-        cam.snap(scene.camera);
-        R.opts.fade = 1;
-      } else {
-        var t0 = C.now();
-        (function fadeIn() {
-          var k = Math.min(1, (C.now() - t0) / 160);
-          R.opts.fade = 0.25 + 0.75 * k;
-          if (k < 1) requestAnimationFrame(fadeIn);
-        })();
-      }
-      app.state = 'ready';
-      app.dirtySort = true;
-      app.needsDraw = true;
-      wakeLoop();
-      setTimeout(function () {
-        ER.ui.hideLoading();
-        ER.ui.compact(false);
-      }, fastSwitch ? 500 : 2600);
-    });
+    var scene = ER.sdf.scenes[app.realm];
+    if (!wasBuilding) {
+      UI.showLoading(realmChanged ? 'CROSSING INTO ' + scene.label : 'RESHAPING ' + scene.label,
+        realmChanged ? 'unbinding the old ground' : 'reseeding the field');
+      UI.compact(app.ready);
+      UI.progress(0.03, realmChanged ? 'unbinding the old ground' : 'reseeding the field', scene.sub);
+    } else {
+      UI.setTitle((realmChanged ? 'CROSSING INTO ' : 'RESHAPING ') + scene.label);
+    }
   }
 
-  function rebuild() {
-    if (app.state === 'building') return;
-    var id = app.realm, scene = ER.sdf.scenes[id];
-    app.state = 'building';
-    ER.ui.showLoading('RESHAPING ' + scene.label, 'reseeding the field');
-    ER.ui.compact(true);
-    staged(build(id, app.seed, app.count, true), scene, 900, function () {
-      app.state = 'ready';
-      app.dirtySort = true;
-      setTimeout(function () { ER.ui.hideLoading(); ER.ui.compact(false); }, 1500);
-    });
+  /* ---------------- deterministic benchmark ---------------- */
+  function runBench() {
+    app.autoQuality = false;
+    app.paused = true;
+    app.time = 0;
+    cam.auto = false;
+    cam.paused = true;
+    R.opts.animate = 0;
+    R.sort(cam);
+    R.gl.finish();
+
+    var sortN = Math.max(8, Math.round(Q.benchFrames / 8));
+    var tSort = C.now();
+    for (var s = 0; s < sortN; s++) R.sort(cam);
+    R.gl.finish();
+    var sortMs = (C.now() - tSort) / sortN;
+
+    R.sort(cam);
+    R.gl.finish();
+    var pixel = new Uint8Array(4);
+    var gl = R.gl;
+    var tDraw = C.now();
+    for (var i = 0; i < Q.benchFrames; i++) {
+      R.draw(cam, 0, R.w / R.h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    gl.finish();
+    var frameMs = (C.now() - tDraw) / Q.benchFrames;
+    var result = {
+      realm: app.realm,
+      count: R.count,
+      frames: Q.benchFrames,
+      quality: R.quality,
+      internal: [R.w, R.h],
+      frameMs: frameMs,
+      fps: 1000 / Math.max(frameMs, 0.0001),
+      sortMs: sortMs,
+      genMs: app.genMs,
+      renderer: R.renderer,
+      hdr: R.floatTarget
+    };
+    window.__bench = result;
+    document.title = 'BENCH ' + result.fps.toFixed(1) + ' FPS / ' + frameMs.toFixed(2) + ' ms';
+    ER.ui.debug(JSON.stringify(result, null, 2), Q.debug || true);
   }
 
   /* ---------------- layout ---------------- */
@@ -396,6 +541,7 @@
       else if (k === '3') ER.bus.emit('realm', 'caelid');
       else if (k === 'h' || k === 'H') ER.ui.setCollapsed(!ER.ui.isCollapsed());
       else if (k === 'r' || k === 'R') ER.bus.emit('action', 'reset');
+      else if (k === 'v' || k === 'V') cycleShot();
       else if (k === ' ') {
         e.preventDefault();
         app.paused = !app.paused;
@@ -403,6 +549,13 @@
         app.needsDraw = true;
         wakeLoop();
       }
+    });
+
+    window.addEventListener('resize', function () {
+      if (!cam || cam.manual) return;
+      requestAnimationFrame(function () {
+        if (!cam.manual) applyShot(ER.sdf.scenes[app.realm], app.shot, 0);
+      });
     });
   }
 
@@ -551,8 +704,51 @@
       for (i = 0; i < 20000; i++) s += r();
       return Math.abs(s / 20000 - 0.5) < 0.01;
     })());
+    ok('panel starts inert', !!(document.getElementById('panel') &&
+      document.getElementById('panel').hasAttribute('inert')));
+    ok('dock exposes realms and shots',
+      document.querySelectorAll('#dock-realms .dock-btn').length === 3 &&
+      document.querySelectorAll('#dock-shots .dock-btn').length >= 2);
+    ok('title tracks realm', (function () {
+      var t = document.getElementById('realm-title');
+      return !!t && t.textContent.indexOf(ER.sdf.scenes[app.realm].label) === 0;
+    })());
+    ok('canvas covers stage', (function () {
+      var v = document.getElementById('view');
+      var w = parseFloat(v.style.width) || 0, h = parseFloat(v.style.height) || 0;
+      return w >= window.innerWidth - 1 && h >= window.innerHeight - 1;
+    })());
 
     if (R && R.count) {
+      ok('material table count', !!R.materials && R.materials.list.length >= 1 && R.materials.list.length <= 32);
+      var paramsFinite = !!R.materials;
+      if (R.materials) {
+        for (var pi = 0; pi < R.materials.params.length; pi++) {
+          if (!isFinite(R.materials.params[pi])) { paramsFinite = false; break; }
+        }
+      }
+      ok('material params finite', paramsFinite);
+      var matsValid = !!R.cloud && !!R.cloud.mat;
+      if (matsValid) {
+        for (var mi = 0; mi < R.count; mi += 37) {
+          if (!(R.cloud.mat[mi] >= 0 && R.cloud.mat[mi] < R.materials.list.length)) {
+            matsValid = false;
+            break;
+          }
+        }
+      }
+      ok('cloud material ids valid', matsValid);
+      ok('splat programs linked', !!R.progSplat && !!R.progPost);
+      var targetsOk = !!R.postTargets && R.postTargets.length === 4;
+      if (targetsOk) {
+        for (var ti = 0; ti < R.postTargets.length; ti++) {
+          R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.postTargets[ti].fbo);
+          if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
+        }
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null);
+      }
+      ok('post targets complete', targetsOk);
+      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 8 && R.glCounts.framebuffers === 5 && R.glCounts.buffers === 2);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
@@ -576,6 +772,9 @@
       for (i = 0; i < n; i += 97) {
         var o = ord[i] * 3;
         d = (p[o] - eye[0]) * fx + (p[o + 1] - eye[1]) * fy + (p[o + 2] - eye[2]) * fz;
+        // Points behind the camera share the near clamp bucket and are never
+        // visible; only visible depth ordering is part of the rendering contract.
+        if (d < 0) continue;
         if (d > prev + 0.35) { mono = false; break; }
         prev = d;
       }
@@ -596,6 +795,14 @@
   }
 
   ER.app = { boot: boot, app: app, selftest: selftest };
-  if (Q.selftest) { window.addEventListener('load', function () { setTimeout(selftest, 1500); }); }
+  if (Q.selftest) {
+    window.addEventListener('load', function () {
+      var tries = 0;
+      (function waitReady() {
+        if (app.state === 'ready' || tries++ > 80) { setTimeout(selftest, 100); return; }
+        setTimeout(waitReady, 100);
+      })();
+    });
+  }
   window.addEventListener('load', boot);
 })(window.ER = window.ER || {});

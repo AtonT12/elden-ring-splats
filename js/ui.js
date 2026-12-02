@@ -13,7 +13,7 @@
   var state = {
     realm: 'erdtree',
     seed: 'aster',
-    count: 75000,
+    count: 150000,
     size: 1,
     px: 3,
     ditherAmount: 0.6,
@@ -22,11 +22,109 @@
     splatView: false,
     animate: true,
     autoOrbit: true,
+    shot: 'hero',
     collapsed: false,
     quality: 2
   };
   var spark = [];
   var SPARK_N = 84;
+
+  /* ---------- pure layout + build intent ---------- */
+  function computeLayout(o) {
+    o = o || {};
+    var sw = Math.max(1, Math.floor(o.sw || 1));
+    var sh = Math.max(1, Math.floor(o.sh || 1));
+    var pixelArt = !!o.pixelArt;
+    var res = o.res || { w: 1024, h: 576 };
+    var rw = Math.max(1, Math.floor(res.w || 1));
+    var rh = Math.max(1, Math.floor(res.h || 1));
+    var iw, ih, cssW, cssH, scale;
+
+    if (pixelArt) {
+      var px = Math.max(2, Math.floor(o.px || 3));
+      iw = Math.max(1, Math.ceil(sw / px));
+      ih = Math.max(1, Math.ceil(sh / px));
+      cssW = iw * px;
+      cssH = ih * px;
+      scale = px;
+    } else {
+      var s = Math.min(rw / sw, rh / sh);
+      iw = Math.max(1, Math.round(sw * s));
+      ih = Math.max(1, Math.round(sh * s));
+      if (iw > rw) { iw = rw; ih = Math.max(1, Math.round(iw * sh / sw)); }
+      if (ih > rh) { ih = rh; iw = Math.max(1, Math.round(ih * sw / sh)); }
+      cssW = sw;
+      cssH = sh;
+      scale = Math.min(cssW / iw, cssH / ih);
+    }
+    return { iw: iw, ih: ih, cssW: cssW, cssH: cssH, scale: scale };
+  }
+
+  function mergeIntent(base, change) {
+    var out = {}, k;
+    base = base || {};
+    change = change || {};
+    for (k in base) if (Object.prototype.hasOwnProperty.call(base, k)) out[k] = base[k];
+    for (k in change) if (Object.prototype.hasOwnProperty.call(change, k)) out[k] = change[k];
+    return out;
+  }
+
+  /* Runs one build at a time. Every submit bumps the token; only a result
+     whose token is still current may reach apply(). Later intent changes are
+     merged field-by-field and start immediately after the running build. */
+  function latestQueue(run, apply, initial) {
+    var q = {
+      token: 0, building: false, pending: null,
+      intent: mergeIntent({}, initial || {}),
+      onError: null
+    };
+    var idle = [];
+    function notify() {
+      if (q.building || q.pending) return;
+      var waiters = idle;
+      idle = [];
+      waiters.forEach(function (fn) { fn(); });
+    }
+    function start(snapshot, token) {
+      q.building = true;
+      var p;
+      try { p = run(snapshot, token); }
+      catch (e) { p = Promise.reject(e); }
+      Promise.resolve(p).then(function (result) {
+        q.building = false;
+        if (token === q.token) apply(result, snapshot, token);
+        if (q.pending) {
+          q.pending = null;
+          start(mergeIntent({}, q.intent), q.token);
+        } else {
+          notify();
+        }
+      }, function (err) {
+        q.building = false;
+        if (token === q.token && typeof q.onError === 'function') q.onError(err);
+        if (q.pending) {
+          q.pending = null;
+          start(mergeIntent({}, q.intent), q.token);
+        } else {
+          notify();
+        }
+      });
+    }
+    function submit(change) {
+      q.token++;
+      q.intent = mergeIntent(q.intent, change || {});
+      if (q.building) q.pending = mergeIntent(q.pending, change || {});
+      else start(mergeIntent({}, q.intent), q.token);
+      return q.token;
+    }
+    function whenIdle() {
+      return new Promise(function (resolve) {
+        if (!q.building && !q.pending) resolve();
+        else idle.push(resolve);
+      });
+    }
+    return { state: q, submit: submit, whenIdle: whenIdle };
+  }
 
   function setToggle(btn, on) {
     if (!btn) return;
@@ -38,6 +136,10 @@
     el.panel = $('panel');
     el.body = document.querySelector('.panel-body');
     el.tabs = Array.prototype.slice.call(document.querySelectorAll('.wtab'));
+    el.dockRealm = Array.prototype.slice.call(document.querySelectorAll('#dock-realms .dock-btn'));
+    el.dockShots = Array.prototype.slice.call(document.querySelectorAll('#dock-shots .dock-btn'));
+    el.titleRealm = $('realm-title');
+    el.titleEpigraph = $('realm-epigraph');
     el.seed = $('seed');
     el.seedRandom = $('seed-random');
     el.count = $('count');
@@ -79,6 +181,19 @@
       t.addEventListener('click', function () {
         var id = t.getAttribute('data-realm');
         if (id !== state.realm) ER.bus.emit('realm', id);
+      });
+    });
+
+    el.dockRealm.forEach(function (t) {
+      t.addEventListener('click', function () {
+        var id = t.getAttribute('data-realm');
+        if (id !== state.realm) ER.bus.emit('realm', id);
+      });
+    });
+    el.dockShots.forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.disabled) return;
+        ER.bus.emit('shot', b.getAttribute('data-shot'));
       });
     });
 
@@ -175,7 +290,7 @@
 
     window.addEventListener('resize', function () { ER.bus.emit('action', 'relayout'); });
 
-    if (window.innerWidth <= 760) setCollapsed(true, true);
+    setCollapsed(true, true);
 
     return state;
   }
@@ -193,43 +308,16 @@
 
   function layout(o) {
     var stage = document.getElementById('stage');
-    var sw = stage.clientWidth, sh = stage.clientHeight;
-    var compact = sw <= 760;
-    var reserveW = compact ? 24 : (state.collapsed ? 56 : 352);
-    var reserveH = compact ? 72 : 108;
-    var availW = Math.max(260, sw - reserveW);
-    var availH = Math.max(180, sh - reserveH);
-    // Keep a cinematic canvas on phones instead of a tall, narrow crop.
-    var aspect = C.clamp(sw / sh, 1.25, 1.9);
-    var iw, ih, cssW, cssH;
-
-    if (o.pixelArt) {
-      var px = Math.max(2, o.px || 3);
-      var maxW = Math.min(640, Math.floor(availW / px));
-      var maxH = Math.floor(availH / px);
-      iw = Math.max(260, maxW);
-      ih = Math.round(iw / aspect);
-      if (ih > maxH) { ih = Math.max(120, maxH); iw = Math.round(ih * aspect); }
-      cssW = iw * px;
-      cssH = ih * px;
-      if (cssW > availW) { cssW = availW; cssH = Math.round(cssW / aspect); }
-    } else {
-      var res = o.res || { w: 1024, h: 576 };
-      iw = Math.min(res.w, Math.ceil(availW));
-      ih = Math.round(iw / aspect);
-      if (ih > res.h) { ih = res.h; iw = Math.round(ih * aspect); }
-      iw = Math.max(260, iw);
-      ih = Math.max(150, ih);
-      var scale = Math.min(availW / iw, availH / ih);
-      cssW = Math.round(iw * scale);
-      cssH = Math.round(ih * scale);
-    }
-
-    el.view.style.width = cssW + 'px';
-    el.view.style.height = cssH + 'px';
-    el.frame.style.width = cssW + 'px';
-    el.frame.style.height = cssH + 'px';
-    return { iw: iw, ih: ih, scale: o.pixelArt ? (o.px || 3) : 1, cssW: cssW, cssH: cssH };
+    var sw = stage ? stage.clientWidth : window.innerWidth;
+    var sh = stage ? stage.clientHeight : window.innerHeight;
+    var L = computeLayout({
+      sw: sw, sh: sh, pixelArt: o.pixelArt, px: o.px, res: o.res
+    });
+    el.view.style.width = L.cssW + 'px';
+    el.view.style.height = L.cssH + 'px';
+    el.frame.style.width = L.cssW + 'px';
+    el.frame.style.height = L.cssH + 'px';
+    return L;
   }
 
   function setScaleLabel(pixelArt, quality, px) {
@@ -300,6 +388,17 @@
   }
 
   /* ---------- panel state ---------- */
+  function setShot(name) {
+    var scene = ER.sdf && ER.sdf.scenes ? ER.sdf.scenes[state.realm] : null;
+    var avail = scene ? scene.shots : {};
+    state.shot = avail && avail[name] ? name : 'hero';
+    el.dockShots.forEach(function (b) {
+      var on = b.getAttribute('data-shot') === state.shot;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
   function setRealm(id) {
     state.realm = id;
     document.body.setAttribute('data-realm', id);
@@ -308,6 +407,26 @@
       t.classList.toggle('on', active);
       t.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
+    el.dockRealm.forEach(function (t) {
+      var active = t.getAttribute('data-realm') === id;
+      t.classList.toggle('on', active);
+      t.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    var scene = ER.sdf && ER.sdf.scenes ? ER.sdf.scenes[id] : null;
+    if (!scene) return;
+    if (el.titleRealm) el.titleRealm.textContent = scene.label + ' \u00b7 ' + scene.sub;
+    if (el.titleEpigraph) el.titleEpigraph.textContent = scene.epigraph;
+    var avail = scene.shots || {};
+    el.dockShots.forEach(function (b) {
+      var name = b.getAttribute('data-shot');
+      var on = !!avail[name];
+      b.hidden = !on;
+      b.disabled = !on;
+      b.setAttribute('aria-hidden', on ? 'false' : 'true');
+    });
+    if (!avail[state.shot]) state.shot = 'hero';
+    setShot(state.shot);
   }
 
   function setCollapsed(on, silent) {
@@ -380,9 +499,10 @@
   ER.ui = {
     init: init, layout: layout, progress: progress, compact: compact,
     hideLoading: hideLoading, showLoading: showLoading, setTitle: setTitle,
-    setRealm: setRealm, setCollapsed: setCollapsed, isCollapsed: isCollapsed,
+    setRealm: setRealm, setShot: setShot, setCollapsed: setCollapsed, isCollapsed: isCollapsed,
     setScaleLabel: setScaleLabel, setPixelMode: setPixelMode, setDither: setDither,
     setSeed: setSeed, setCount: setCount, showContextLost: showContextLost,
-    stats: stats, setHash: setHash, debug: debug, state: state
+    stats: stats, setHash: setHash, debug: debug, state: state,
+    computeLayout: computeLayout, mergeIntent: mergeIntent, latestQueue: latestQueue
   };
 })(window.ER = window.ER || {});

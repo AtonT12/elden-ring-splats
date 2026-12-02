@@ -21,6 +21,7 @@
       pha: new Float32Array(cap),
       ao: new Float32Array(cap),
       ori: new Float32Array(cap),
+      mat: new Uint16Array(cap),
       rng: Math.random,
       scene: null, macro: null, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
       shadow: false, aoAmt: 1,
@@ -33,6 +34,7 @@
       B.pos = d(B.pos, 3); B.nor = d(B.nor, 3); B.col = d(B.col, 3);
       B.rad = d(B.rad, 1); B.alp = d(B.alp, 1); B.ani = d(B.ani, 1); B.pha = d(B.pha, 1);
       B.ao = d(B.ao, 1); B.ori = d(B.ori, 1);
+      var nm = new Uint16Array(nc); nm.set(B.mat); B.mat = nm;
       B.cap = nc;
     }
 
@@ -49,9 +51,14 @@
           throw new Error('unknown material: ' + matKey);
         }
         m = B._matCache[matKey] = {
+          id: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].id : 0,
           c: C.hexLin ? C.hexLin(src.color) : C.hexToRgb(src.color), r: src.r, a: src.a,
           glow: src.glow || 0, noAO: !!src.noAO, vary: src.vary || 0,
-          strata: src.strata || 0, bark: src.bark || 0, nJit: src.nJit || 0
+          strata: src.strata || 0, bark: src.bark || 0, nJit: src.nJit || 0,
+          wear: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wear : 0,
+          moss: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].moss : 0,
+          erosion: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].erosion : 0,
+          wetness: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wetness : 0
         };
       }
 
@@ -75,6 +82,16 @@
         for (var k = 0; k < 5; k++) {
           h = HA[k];
           occ += (h - macro(x + nx * h, y + ny * h, z + nz * h)) * AO_W[k];
+        }
+        // Two low tangent taps catch root/stone/ruin contact that the normal
+        // ray misses. Cost is restricted to hero points per the gen budget.
+        if (B.aoDetail) {
+          var tx = -nz, ty = 0, tz = nx;
+          var tl = Math.hypot(tx, ty, tz) || 1;
+          tx /= tl; tz /= tl;
+          var h1 = 0.11, h2 = 0.19;
+          occ += 0.28 * (h1 - macro(x + tx * h1, y + h1 * 0.35, z + tz * h1));
+          occ += 0.22 * (h2 - macro(x - tx * h2, y + h2 * 0.35, z - tz * h2));
         }
         ao = 1 - 1.95 * occ;
         if (ao < 0.10) ao = 0.10; else if (ao > 1) ao = 1;
@@ -134,6 +151,47 @@
         cr *= bk; cg *= bk; cb *= bk;
       }
 
+      var up = Math.max(0, ny);
+      var weather = B.weather;
+      if (weather) {
+        var lowNoise = C.noise2(x * 0.31 + 1.7, z * 0.27 - 2.3, 311);
+        if (m.moss > 0 && B.weatherMoss) {
+          var mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
+          mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
+          cr += (B.weatherMoss[0] - cr) * mossAmt;
+          cg += (B.weatherMoss[1] - cg) * mossAmt;
+          cb += (B.weatherMoss[2] - cb) * mossAmt;
+        }
+        var activity = m.moss + m.wear + m.erosion;
+        if (activity > 0 && B.weatherDust && weather.dust > 0) {
+          var dustAmt = weather.dust * up * up * (0.35 + 0.65 * lowNoise) * 0.34;
+          cr += (B.weatherDust[0] - cr) * dustAmt;
+          cg += (B.weatherDust[1] - cg) * dustAmt;
+          cb += (B.weatherDust[2] - cb) * dustAmt;
+        }
+        if (m.wear > 0) {
+          var highNoise = C.noise2(x * 1.17 - 4.1, z * 1.13 + 7.7, 503);
+          var wearAmt = m.wear * Math.max(0, (highNoise - 0.58) / 0.42) * (0.25 + 0.75 * (1 - ao));
+          var wearLift = 1 + wearAmt * 0.22;
+          cr *= wearLift; cg *= wearLift; cb *= wearLift;
+        }
+        if (m.erosion > 0) {
+          var eroNoise = C.noise2(x * 0.74 + 8.3, z * 0.69 - 5.6, 701);
+          var eroAmt = m.erosion * (0.30 + 0.70 * (1 - ao)) * (0.35 + 0.65 * eroNoise);
+          var eroDark = 1 - eroAmt * 0.20;
+          cr *= eroDark; cg *= eroDark; cb *= eroDark;
+        }
+      }
+      if (m.wetness > 0) {
+        var localWet = 1;
+        if (B.scene && typeof B.scene.wetness === 'function') {
+          localWet = C.clamp(B.scene.wetness(x, y, z), 0, 1);
+        }
+        var wetAmt = m.wetness * (0.45 + 0.55 * localWet);
+        var wetDark = 1 - wetAmt * 0.24;
+        cr *= wetDark; cg *= wetDark; cb *= wetDark;
+      }
+
       B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
       B.nor[i3] = nx; B.nor[i3 + 1] = ny; B.nor[i3 + 2] = nz;
       B.col[i3] = cr; B.col[i3 + 1] = cg; B.col[i3 + 2] = cb;
@@ -143,6 +201,7 @@
       B.pha[i] = phase === undefined ? B.rng() * C.TAU : phase;
       B.ao[i] = ao * sh;
       B.ori[i] = anim ? 0 : (m.noAO ? 0.55 : 0.92);
+      B.mat[i] = m.id;
       return i;
     };
 
@@ -153,8 +212,8 @@
      deliberately not routed through push(): re-sampling a material would
      change the baked light and could reference a material the realm lacks. */
   function cloneRange(B, start, target) {
-    if (target <= start || B.count <= start) return;
-    var n = B.count, guard = 0;
+    if (target <= start || B.count <= start) return 0;
+    var n = B.count, made = 0, guard = 0;
     while (B.count < target && guard++ < (target - start) * 4) {
       var src = start + ((B.rng() * (n - start)) | 0);
       if (src >= n) src = start;
@@ -170,17 +229,48 @@
       B.pha[dst] = B.pha[src];
       B.ao[dst] = B.ao[src];
       B.ori[dst] = B.ori[src];
+      B.mat[dst] = B.mat[src];
+      made++;
     }
+    if (B.fillStats) B.fillStats.cloned += made;
+    return made;
   }
 
   function quotas(emitters, total) {
-    var sum = 0, i;
-    for (i = 0; i < emitters.length; i++) sum += emitters[i].weight;
-    var out = [], acc = 0, frac = [];
-    for (i = 0; i < emitters.length; i++) {
-      var v = total * emitters[i].weight / sum;
+    var i, n = emitters.length, out = new Array(n), mins = new Array(n), sumMins = 0;
+    if (!n) return [];
+    total = Math.max(0, Math.floor(total || 0));
+    for (i = 0; i < n; i++) {
+      mins[i] = Math.max(0, Math.floor(emitters[i].min || 0));
+      sumMins += mins[i];
+    }
+    if (sumMins > total) {
+      var scaled = [];
+      for (i = 0; i < n; i++) scaled.push(mins[i]);
+      var sq = allocByWeight(scaled, total);
+      return sq;
+    }
+    for (i = 0; i < n; i++) out[i] = mins[i];
+    var weights = [];
+    for (i = 0; i < n; i++) {
+      weights.push(Math.max(0, emitters[i].weight || 0) * Math.max(0,
+        emitters[i].importance === undefined ? 1 : emitters[i].importance));
+    }
+    var rest = allocByWeight(weights, total - sumMins);
+    for (i = 0; i < n; i++) out[i] += rest[i];
+    return out;
+  }
+
+  function allocByWeight(weights, total) {
+    var i, n = weights.length, out = new Array(n), sum = 0, acc = 0, frac = [];
+    for (i = 0; i < n; i++) sum += Math.max(0, weights[i]);
+    var uniform = sum <= 0;
+    if (uniform) sum = 1;
+    for (i = 0; i < n; i++) {
+      var v = total * (uniform ? 1 : Math.max(0, weights[i])) / sum;
       var f = Math.floor(v);
-      out.push(f); acc += f;
+      out[i] = f;
+      acc += f;
       frac.push({ i: i, f: v - f });
     }
     frac.sort(function (a, b) { return b.f - a.f; });
@@ -190,14 +280,22 @@
 
   function hashCloud(B) {
     var h = 0x811c9dc5, n = B.count, i;
-    var step = n > 20000 ? 7 : 1;
-    for (i = 0; i < n; i += step) {
-      h ^= (B.pos[i * 3] * 7919) | 0;
-      h = Math.imul(h, 0x01000193);
-      h ^= (B.pos[i * 3 + 1] * 7919) | 0;
-      h = Math.imul(h, 0x01000193);
-      h ^= (B.col[i * 3] * 4093) | 0;
-      h = Math.imul(h, 0x01000193);
+    function quant(v, scale) {
+      if (!isFinite(v)) return 0;
+      return Math.round(v * scale) | 0;
+    }
+    for (i = 0; i < n; i++) {
+      h ^= quant(B.pos[i * 3], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.pos[i * 3 + 1], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.pos[i * 3 + 2], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.nor[i * 3], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.nor[i * 3 + 1], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.nor[i * 3 + 2], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.col[i * 3], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.col[i * 3 + 1], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.col[i * 3 + 2], 10000); h = Math.imul(h, 0x01000193);
+      h ^= quant(B.alp[i], 10000); h = Math.imul(h, 0x01000193);
+      if (B.mat) { h ^= B.mat[i] | 0; h = Math.imul(h, 0x01000193); }
     }
     return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
   }
@@ -213,10 +311,28 @@
     B.macro = scene.macro;
     B.L = scene.light;
     B.mats = scene.mats;
+    B.matTable = ER.materials.normalize(scene.mats);
     B.lc = C.hexLin(scene.lightCol || '#ffffff');
     B.ac = C.hexLin(scene.ambient || '#333333');
     B.aoAmt = scene.aoAmt === undefined ? 1 : scene.aoAmt;
     B.tintSeed = C.fnv1a(scene.id) & 0xffff;
+    B.weather = scene.weather || null;
+    B.weatherMoss = B.weather && B.weather.mossColor ? C.hexLin(B.weather.mossColor) : null;
+    B.weatherDust = B.weather && B.weather.dustColor ? C.hexLin(B.weather.dustColor) : null;
+    B.seedText = seedText;
+    B.target = target;
+    B.shared = {};
+    B.fillStats = { perEmitter: [], retried: 0, cloned: 0 };
+    B.structRng = function (path) {
+      if (ER.geometry && ER.geometry.localRng) return ER.geometry.localRng(scene.id, seedText, path);
+      return C.mulberry32(C.fnv1a(scene.id + '|' + seedText + '|' + path));
+    };
+
+    if (typeof scene.prepare === 'function') {
+      var prepared = scene.prepare(B) || {};
+      if (prepared.macro) B.macro = prepared.macro;
+      if (prepared.shared) B.shared = prepared.shared;
+    }
 
     var qs = quotas(scene.emit, target);
     var total = 0, i;
@@ -229,15 +345,54 @@
         var e = scene.emit[em];
         var q = qs[em];
         if (q > 0) {
+          var et0 = C.now();
+          var beforeGlobal = B.fillStats.cloned;
           B.rng = C.mulberry32(C.fnv1a(scene.id + '|' + seedText + '|' + e.name + '|' + target));
           B.shadow = !!e.shadow;
+          B.aoDetail = e.zone === 'hero';
           var start = B.count;
           e.fn(B, q, B.rng);
-          // An emitter owns exactly its quota. Excess fixed-detail points are
-          // trimmed here instead of allowing the final global clamp to delete
-          // later emitters (rain, ash, motes, banners).
-          if (B.count > start + q) B.count = start + q;
-          else if (B.count < start + q) cloneRange(B, start, start + q);
+          var raw = B.count - start;
+          var refilled = 0, retried = 0;
+
+          if (raw < q && typeof e.refill === 'function') {
+            while (raw < q && retried < 4) {
+              var need = q - raw;
+              var rb = B.count;
+              e.refill(B, need, B.rng);
+              var added = B.count - rb;
+              refilled += Math.max(0, added);
+              retried++;
+              B.fillStats.retried++;
+              if (B.count > start + q) B.count = start + q;
+              raw = B.count - start;
+              if (added <= 0) break;
+            }
+          }
+
+          var trimmed = Math.max(0, raw - q);
+          var produced = raw;
+          if (raw > q) B.count = start + q;
+          if (B.count < start + q) {
+            var clonedNow = cloneRange(B, start, start + q);
+            produced += clonedNow;
+            raw += clonedNow;
+          }
+          B.fillStats.perEmitter.push({
+            name: e.name,
+            quota: q,
+            produced: produced,
+            trimmed: trimmed,
+            refilled: refilled,
+            retried: retried,
+            cloned: B.fillStats.cloned - beforeGlobal,
+            ms: C.now() - et0
+          });
+        } else {
+          B.fillStats.perEmitter.push({
+            name: e.name, quota: 0, produced: 0, trimmed: 0,
+            refilled: 0, retried: 0, cloned: 0, ms: 0
+          });
         }
         em++;
         if (C.now() - t0 > 12) break;
