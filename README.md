@@ -30,8 +30,7 @@ All three realms have:
 Screenshots above are fresh captures from the current branch
 (`?realm=…&seed=aster&count=150000&freeze=1&autostart=1&capture=1&quality=3&shot=hero`
 at 1600×900, hashes `1A3A4D1B` / `11E14C63` / `5F596285` matching
-`baselines/hash.json`). Per-realm hero/wide/detail references plus the Erdtree
-coverage view live in `baselines/screenshots/` under the same settings.
+`baselines/hash.json`).
 
 Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode.
 
@@ -119,7 +118,7 @@ The heightfield generator collects the full valid grid before spending its point
 | `js/main.js` | assembly: boot, build queue, LRU cache, frame loop, bench, selftest |
 | `scripts/baseline.mjs` | regenerate `baselines/hash.json` for the three realms |
 | `scripts/emitter-report.mjs` | read-only per-emitter quota/production report into `artifacts/` |
-| `baselines/` | committed hashes, ROI, bench/cover attribution, hero/wide/detail screenshots |
+| `baselines/` | committed hashes, ROI, bench/cover attribution |
 | `tests/slow/` | 150k hash + 75k budget contract (`npm run test:slow`, `npm run test:all`) |
 
 ## Tests & checks
