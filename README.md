@@ -6,9 +6,14 @@
 
 Three realms — *Erdtree*, *Limgrave*, *Caelid* — rendered in real time with zero assets: no meshes, no textures, no PLY/SPLAT files. Every splat is sampled in your browser from signed distance fields, and the whole pipeline is deterministic: the same `realm` + `seed` + `count` always yields the identical cloud (an 8-hex content hash is shown in the footer, so any frame is shareable as a URL).
 
-## Current cinematic-overhaul status
+## Current status
 
-This branch carries the complete Route B cinematic overhaul. Gate A was approved after expanding the floating islands, filling the outer land, and fixing a heightfield truncation bug that could leave one side of an island missing. The Erdtree vertical slice established the material/weather/grade/post language; Limgrave and Caelid now share it through their own palettes, weather and cinematic shots.
+This branch has completed the full SPLATLANDS hole-fix and pipeline plan (phases 0–6,
+one commit per phase on `splatlands-cecullar-combination`): baseline infrastructure with
+coverage view and batch benchmarks, render-side hole fixes (solid radius gain, backface
+fade, density scaling, cover boost), low-discrepancy sampling with rebuilt baselines,
+the composite → final post pipeline, the opt-in B-lite surface path, on-demand looping
+with animation-aware sorting, and static accumulation AA plus sun shafts.
 
 All three realms have:
 
@@ -22,7 +27,13 @@ All three realms have:
 | --- | --- |
 | ![Limgrave — Stormveil March](docs/screenshots/limgrave.jpg) | ![Caelid — the Scarlet Waste](docs/screenshots/caelid.jpg) |
 
-Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode. The branch is not merged yet.
+Screenshots above are fresh captures from the current branch
+(`?realm=…&seed=aster&count=150000&freeze=1&autostart=1&capture=1&quality=3&shot=hero`
+at 1600×900, hashes `1A3A4D1B` / `11E14C63` / `5F596285` matching
+`baselines/hash.json`). Per-realm hero/wide/detail references plus the Erdtree
+coverage view live in `baselines/screenshots/` under the same settings.
+
+Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode.
 
 ## Run
 
@@ -119,7 +130,7 @@ The heightfield generator collects the full valid grid before spending its point
 - `npm run lint` — syntax pass over every source file.
 - `?selftest=1` — verifies what only a real GPU context can prove (matrices, sort monotonicity via `sortPosition`, material IDs, shader programs, LDR/history targets, coverBoost upload, coverage metric, panel/dock state, full-stage canvas); results surface in the page title for headless runs.
 
-Current branch baseline: **59 Node tests passing**, browser selftest **26/26**. WebGL context loss/restore is verified in-browser: the overlay appears, resources rebuild to the same 5 textures / 3 framebuffers / 2 buffers (classic; smooth adds depth+accum lazily, history is counted in the base), and the cloud hash is unchanged except for the single phase-2 rebuild.
+Current branch baseline: **59 Node tests passing**, browser selftest **24/24** (verified headless: `SELFTEST PASS 24 FAIL 0`, cover erdtree hole 0.2%). WebGL context loss/restore is verified in-browser: the overlay appears, resources rebuild to the same 5 textures / 3 framebuffers / 2 buffers (classic; smooth adds depth+accum lazily, history is counted in the base), and the cloud hash is unchanged except for the single phase-2 rebuild.
 
 At 150k splats, full-frame 1440×900, quality 3 (throughput, the batch `gl.finish()` metric — latency with per-frame readback is kept only for README continuity):
 
