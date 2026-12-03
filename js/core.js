@@ -188,8 +188,20 @@
     fnv1a: fnv1a, mulberry32: mulberry32, ihash: ihash,
     noise2: noise2, snoise2: snoise2, fbm2: fbm2, ridged2: ridged2, terrace: terrace,
     mat4: mat4, vec3: vec3, bus: bus, now: now,
-    hexToRgb: hexToRgb, hexLin: hexLin, srgb: srgb
+    hexToRgb: hexToRgb, hexLin: hexLin, srgb: srgb,
+    parseIntStrict: parseIntStrict, parseNumStrict: parseNumStrict
   };
+  function parseIntStrict(v, fb, lo, hi) {
+    if (v === null || v === undefined || !/^-?[0-9]+$/.test(String(v))) return fb;
+    var n = parseInt(v, 10);
+    if (!isFinite(n)) return fb;
+    return n < lo ? lo : n > hi ? hi : n;
+  }
+  function parseNumStrict(v) {
+    if (v === null || v === undefined || String(v).trim() === '') return null;
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  }
   /* the bus is app-wide, so expose it at the namespace root too */
   ER.bus = bus;
 })(window.ER = window.ER || {});

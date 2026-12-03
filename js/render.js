@@ -42,6 +42,12 @@
     'uniform vec3 uSunDir;',
     'uniform vec3 uRimCol;',
     'uniform float uRim;',
+    'uniform float uSolidGain;',
+    'uniform float uBack;',
+    'uniform float uDensity;',
+    'uniform float uComp;',
+    'uniform float uOriFloor;',
+    'uniform float uMatF[32];',
     'uniform vec3 uFogColor;',
     'uniform vec3 uFogScatterCol;',
     'uniform int uViewMode;',
@@ -92,22 +98,26 @@
     '  gl_Position = uProj * vp;',
     '  float depth = max(-vp.z, 0.05);',
     '  float focal = uProj[1][1] * 0.5 * uFbo.y;',
-    '  float px = A.w * focal / depth * uScale;',
-    '  px = clamp(px, 0.65, uMaxPx);',
-    '',
-    '  // A surface normal is projected into screen space and used as the short',
-    '  // axis of an ellipse. This is a cheap stand-in for a full 3D covariance:',
-    '  // no matrix inverse, no extra texture, but rocks and bark stop reading as',
-    '  // uniform round cotton. Loose particles have orientation zero.',
-    '  vec3 nView = mat3(uView) * normalize(Cn.xyz);',
+    '  vec3 N = normalize(Cn.xyz);',
+    '  vec3 viewDir = normalize(p - uEye);',
+    '  int mid = clamp(int(Dp.w + 0.5), 0, 31);',
+    '  int mf = int(uMatF[mid] + 0.5);',
+    '  float facing = -dot(N, viewDir);',
+    '  if ((mf & 2) != 0 && uBack > 0.5 && facing < 0.0) { N = -N; facing = -facing; }',
+    '  bool solid = (mf & 1) != 0;',
+    '  float backFade = (solid && uBack > 0.5) ? smoothstep(-0.18, 0.08, facing) : 1.0;',
+    '  float rawPx = A.w * focal / depth * uScale * uDensity * (solid ? uSolidGain : 1.0);',
+    '  float px = clamp(rawPx, 0.65, uMaxPx);',
+    '  float areaK = uComp > 0.5 ? clamp((rawPx * rawPx) / (px * px), 0.15, 1.0) : 1.0;',
+    '  vec3 nView = mat3(uView) * N;',
     '  vec2 tilt = nView.xy;',
     '  float tl = length(tilt);',
     '  vec2 ax = tl > 0.045 ? tilt / tl : vec2(0.88, 0.47);',
     '  vec2 ay = vec2(-ax.y, ax.x);',
     '  float ori = clamp(Dp.z, 0.0, 1.0) * uOrient;',
-    '  float ratio = mix(1.0, clamp(1.0 - tl * 0.52, 0.58, 1.0), ori);',
+    '  float ratio = mix(1.0, clamp(1.0 - tl * 0.52, uOriFloor, 1.0), ori);',
     '  float minor = px * ratio;',
-    '  float major = px / max(ratio, 0.62);',
+    '  float major = px / max(ratio, uOriFloor + 0.04);',
     '',
     '  // Focal-band DOF: keep the hero subject sharp within a clean deadzone',
     '  // around uFocus while softening foreground particles and distant ridges.',
@@ -131,10 +141,7 @@
     '  vFog = 1.0 - exp(-(depthFog + max(0.0, heightFog) * uFogHeightStrength));',
     '',
     '  vUv = aCorner;',
-    '  int mid = clamp(int(Dp.w + 0.5), 0, 31);',
     '  vec4 mat = uMatA[mid];',
-    '  vec3 N = normalize(Cn.xyz);',
-    '  vec3 viewDir = normalize(p - uEye);',
     '  float sunInscatter = pow(max(dot(viewDir, uSunDir), 0.0), 4.0);',
     '  vec3 fogCol = mix(uFogColor, uFogScatterCol, sunInscatter * 0.58);',
     '  float sunMask = 0.35 + 0.65 * max(dot(N, uSunDir), 0.0);',
@@ -162,7 +169,7 @@
     '  else if (uViewMode == 2) col = vec3(Dp.y);',
     '  else if (uViewMode == 3) col = vec3(fract(depth * 0.08));',
     '  vCol = col;',
-    '  vAlpha = Bc.a * uFade / (1.0 + coc * 1.35);',
+    '  vAlpha = Bc.a * uFade * backFade * areaK / (1.0 + coc * 1.35);',
     '  vNrm = N;',
     '  vView = viewDir;',
     '  vDepth = depth;',
@@ -246,6 +253,7 @@
     'uniform vec3 uGradeWB;',
     'uniform vec3 uGradeSh;',
     'uniform vec3 uGradeHi;',
+    'uniform float uCoverBoost;',
     'uniform vec3 uPal[16];',
     'out vec4 outColor;',
     '',
@@ -311,7 +319,9 @@
     '  sky += uMoonCol * ring * uMoonPar.y;',
     '',
     '  float cover = clamp(sc.a, 0.0, 1.0);',
-    '  vec3 c = sc.rgb + sky * (1.0 - cover);',
+    '  float cov2 = 1.0 - pow(1.0 - cover, uCoverBoost);',
+    '  vec3 scRgb = sc.rgb * (cover > 1e-4 ? cov2 / cover : 1.0);',
+    '  vec3 c = scRgb + sky * (1.0 - cov2);',
     '',
     '  if (uViewMode == 4) {',
     '    outColor = vec4(vec3(clamp(sc.a, 0.0, 1.0)), 1.0);',
@@ -442,7 +452,10 @@
       sortMs: 0, drawMs: 0,
       quality: 2, maxPx: 30, splatScale: 1,
       exposure: 1.25, bloom: 0.08,
-      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1 },
+      features: { dof: 1, bloom: 1 },
+      qDof: 1.15, qBloom: 0.08,
+      density: 1, coverBoost: 1,
+      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1, solidGain: 1.6, back: 1, dens: 1, comp: 1, oriFloor: 0.5, coverBoost: 1.5 },
       renderer: (function () {
         var dbg = gl.getExtension('WEBGL_debug_renderer_info');
         return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'webgl2';
@@ -603,6 +616,7 @@
       gl.bindTexture(gl.TEXTURE_2D, R.orderTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, TEX_W, oh, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
       R.orderDirty = true;
+      R.density = C.clamp(Math.sqrt(150000 / n), 0.6, 1.8);
     };
 
     /* counting sort, far to near */
@@ -694,13 +708,21 @@
       if (R.materials && R.uSplat['uMatA[0]']) {
         gl2.uniform4fv(R.uSplat['uMatA[0]'], R.materials.params);
       }
+      if (R.materials && R.uSplat['uMatF[0]']) {
+        gl2.uniform1fv(R.uSplat['uMatF[0]'], R.materials.flagsF);
+      }
+      gl2.uniform1f(R.uSplat.uSolidGain, R.opts.solidGain);
+      gl2.uniform1f(R.uSplat.uBack, R.opts.back);
+      gl2.uniform1f(R.uSplat.uDensity, R.opts.dens ? R.density : 1.0);
+      gl2.uniform1f(R.uSplat.uComp, R.opts.comp);
+      gl2.uniform1f(R.uSplat.uOriFloor, R.opts.oriFloor);
       var autoFocus = Math.hypot(
         cam.target[0] - cam.eye()[0],
         cam.target[1] - cam.eye()[1],
         cam.target[2] - cam.eye()[2]);
       gl2.uniform1f(R.uSplat.uFocus,
         R.opts.focusDistance === null || R.opts.focusDistance === undefined ? autoFocus : R.opts.focusDistance);
-      gl2.uniform1f(R.uSplat.uDof, (R.opts.dof || 0) * (R.opts.shotDof || 1));
+      gl2.uniform1f(R.uSplat.uDof, (R.features.dof ? R.qDof : 0) * (R.opts.shotDof === undefined ? 1 : R.opts.shotDof));
       gl2.uniform1f(R.uSplat.uFogHeightBase, R.fogHeight.base);
       gl2.uniform1f(R.uSplat.uFogHeightDensity, R.fogHeight.density);
       gl2.uniform1f(R.uSplat.uFogHeightFalloff, R.fogHeight.falloff);
@@ -734,7 +756,8 @@
       gl2.uniform1f(R.uPost.uSkyYaw, cam.yaw * 0.62);
       gl2.uniform1f(R.uPost.uSkyTime, time);
       gl2.uniform1f(R.uPost.uExposure, R.exposure);
-      gl2.uniform1f(R.uPost.uBloom, R.opts.bloom || 0);
+      gl2.uniform1f(R.uPost.uBloom, (R.features.bloom ? R.qBloom : 0) || 0);
+      gl2.uniform1f(R.uPost.uCoverBoost, R.coverBoost);
       gl2.uniform1i(R.uPost.uViewMode, R.opts.viewMode || 0);
       gl2.uniform1f(R.uPost.uDither, R.opts.dither);
       gl2.uniform1f(R.uPost.uPixelArt, R.opts.pixelArt);
@@ -778,13 +801,13 @@
         'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir',
         'uFogDensity', 'uFogStart', 'uRim', 'uRimCol', 'uFocus', 'uDof',
         'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient',
-        'uSunCol', 'uMatA[0]'
+        'uSunCol', 'uMatA[0]', 'uMatF[0]', 'uSolidGain', 'uBack', 'uDensity', 'uComp', 'uOriFloor'
       ]);
       R.uPost = uniforms(gl, R.progPost, [
         'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
         'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
         'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal',
-      'uGradeWB', 'uGradeSh', 'uGradeHi'
+      'uGradeWB', 'uGradeSh', 'uGradeHi', 'uCoverBoost'
       ]);
 
       R.cornerBuf = gl.createBuffer();
@@ -846,11 +869,14 @@
       R.quality = q;
       var spec = QUALITY[q];
       R.maxPx = spec.maxPx;
+      R.qDof = spec.dof;
+      R.qBloom = spec.bloom;
       R.opts.dof = spec.dof;
       R.opts.bloom = spec.bloom;
       return spec;
     };
 
+    R.coverBoost = R.opts.coverBoost;
     R.createResources();
     ER.render.instance = R;
     return R;

@@ -5,16 +5,16 @@
 
   var qp = new URLSearchParams(location.search);
   function qInt(name, fallback, lo, hi) {
-    if (qp.get(name) === null) return fallback;
-    var n = parseInt(qp.get(name), 10);
-    if (!isFinite(n)) n = fallback;
-    return C.clamp(n, lo, hi);
+    return C.parseIntStrict(qp.get(name), fallback, lo, hi);
   }
   function qNum(name, fallback, lo, hi) {
     if (qp.get(name) === null) return fallback;
     var n = parseFloat(qp.get(name));
     if (!isFinite(n)) n = fallback;
     return C.clamp(n, lo, hi);
+  }
+  function qFloat(name) {
+    return C.parseNumStrict(qp.get(name));
   }
   var Q = {
     realm: qp.get('realm'),
@@ -42,9 +42,15 @@
     grade: qp.get('grade') !== '0',
     far: qp.get('far') !== '0',
     terrain: qp.get('terrain') !== '0',
-    yaw: qp.get('yaw') ? parseFloat(qp.get('yaw')) : null,
-    pitch: qp.get('pitch') ? parseFloat(qp.get('pitch')) : null,
-    dist: qp.get('dist') ? parseFloat(qp.get('dist')) : null
+    yaw: qFloat('yaw'),
+    pitch: qFloat('pitch'),
+    dist: (function () { var d = qFloat('dist'); return (d !== null && d > 0) ? d : null; })(),
+    gain: (function () { var v = qFloat('gain'); return v === null ? null : C.clamp(v, 0.5, 2.5); })(),
+    back: qp.get('back') === '1' ? 1 : qp.get('back') === '0' ? 0 : null,
+    dens: qp.get('dens') === '1' ? 1 : qp.get('dens') === '0' ? 0 : null,
+    comp: qp.get('comp') === '1' ? 1 : qp.get('comp') === '0' ? 0 : null,
+    ofloor: (function () { var v = qFloat('ofloor'); return v === null ? null : C.clamp(v, 0.3, 0.7); })(),
+    cb: (function () { var v = qFloat('cb'); return v === null ? null : C.clamp(v, 1.0, 2.5); })()
   };
 
   /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -152,8 +158,15 @@
     R.opts.pixelArt = startPixel ? 1 : 0;
     R.opts.dither = startDither ? startDitherAmount : 0;
     if (qp.get('fade')) R.opts.fade = qNum('fade', 1, 0, 1);
-    if (!Q.dof) R.opts.dof = 0;
-    if (!Q.bloom) R.opts.bloom = 0;
+    if (!Q.dof) R.features.dof = 0;
+    if (!Q.bloom) R.features.bloom = 0;
+    if (Q.gain !== null) R.opts.solidGain = Q.gain;
+    if (Q.back !== null) R.opts.back = Q.back;
+    if (Q.dens !== null) R.opts.dens = Q.dens;
+    if (Q.comp !== null) R.opts.comp = Q.comp;
+    if (Q.ofloor !== null) R.opts.oriFloor = Q.ofloor;
+    if (Q.cb !== null) R.opts.coverBoost = Q.cb;
+    R.coverBoost = R.opts.coverBoost;
     if (!Q.orient) R.opts.orient = 0;
     if (!Q.aa) R.opts.aa = 0;
     if (!Q.grain) R.opts.grain = 0;
@@ -855,6 +868,8 @@
         ' hole=' + (cov.hole * 100).toFixed(1) + '%' +
         ' thin=' + (cov.thin * 100).toFixed(1) + '%' +
         ' mean=' + (cov.mean * 100).toFixed(1) + '%';
+      R.draw(cam, 0, R.w / R.h);
+      ok('coverBoost uploaded', Math.abs(R.gl.getUniform(R.progPost, R.uPost.uCoverBoost) - R.coverBoost) < 1e-6);
     }
 
     var txt = 'SELFTEST  PASS ' + pass + '  FAIL ' + fail +
