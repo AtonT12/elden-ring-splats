@@ -189,8 +189,20 @@
     noise2: noise2, snoise2: snoise2, fbm2: fbm2, ridged2: ridged2, terrace: terrace,
     mat4: mat4, vec3: vec3, bus: bus, now: now,
     hexToRgb: hexToRgb, hexLin: hexLin, srgb: srgb,
-    parseIntStrict: parseIntStrict, parseNumStrict: parseNumStrict
+    parseIntStrict: parseIntStrict, parseNumStrict: parseNumStrict,
+    nextFrameDelay: nextFrameDelay
   };
+  function nextFrameDelay(s) {
+    var active = !!(s.tween || Math.abs(s.vYaw || 0) > 1e-4 || Math.abs(s.vPitch || 0) > 1e-4 ||
+      Math.abs(s.distDelta || 0) > 1e-2 || s.dirtySort || s.needsDraw || s.forceDraw);
+    if (s.isSoftware) {
+      if (active) return 110;
+      if (s.animating || s.auto) return 420;
+      return -1;
+    }
+    if (s.animating || s.auto || active) return 0;
+    return -1;
+  }
   function parseIntStrict(v, fb, lo, hi) {
     if (v === null || v === undefined || !/^-?[0-9]+$/.test(String(v))) return fb;
     var n = parseInt(v, 10);

@@ -289,6 +289,29 @@
     return out;
   }
 
+  function sortPosition(cloud, i, time, animate) {
+    var x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
+    if (!animate) return [x, y, z];
+    var mode = Math.round(cloud.ani[i] || 0), ph = cloud.pha[i] || 0;
+    function fract(v) { return v - Math.floor(v); }
+    function mod(a, b) { return a - b * Math.floor(a / b); }
+    if (mode === 1) {
+      y += fract(time * 0.045 + ph * 0.159) * 5.0 - 1.0;
+      x += Math.sin(time * 0.5 + ph) * 0.16;
+      z += Math.cos(time * 0.43 + ph * 1.7) * 0.16;
+    } else if (mode === 2) {
+      y = mod(x * 0 + y - time * 11.0 + ph * 4.0, 16.0);
+    } else if (mode === 3) {
+      y -= mod(time * 0.55 + ph * 1.3, 2.2);
+      x += Math.sin(time * 0.7 + ph) * 0.22;
+    } else if (mode === 4) {
+      x += Math.sin(time * 1.7 + y * 2.0 + ph) * 0.07;
+    } else if (mode === 5) {
+      y += Math.sin(time * 0.8 + ph) * 0.14;
+    }
+    return [x, y, z];
+  }
+
   function hashCloud(B) {
     var h = 0x811c9dc5, n = B.count, i;
     function quant(v, scale) {
@@ -434,5 +457,5 @@
     return step();
   }
 
-  ER.sample = { build: build, quotas: quotas };
+  ER.sample = { build: build, quotas: quotas, sortPosition: sortPosition };
 })(window.ER = window.ER || {});

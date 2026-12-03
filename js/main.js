@@ -466,16 +466,16 @@
     cam.auto = false;
     cam.paused = true;
     R.opts.animate = 0;
-    R.sort(cam);
+    R.sort(cam, 0);
     R.gl.finish();
 
     var sortN = Math.max(8, Math.round(Q.benchFrames / 8));
     var tSort = C.now();
-    for (var s = 0; s < sortN; s++) R.sort(cam);
+    for (var s = 0; s < sortN; s++) R.sort(cam, 0);
     R.gl.finish();
     var sortMs = (C.now() - tSort) / sortN;
 
-    R.sort(cam);
+    R.sort(cam, 0);
     R.gl.finish();
     var pixel = new Uint8Array(4);
     var gl = R.gl;
@@ -518,7 +518,7 @@
     var gl = R.gl, prev = R.opts.viewMode, prevAnim = R.opts.animate, prevFade = R.opts.fade;
     try {
       R.opts.viewMode = 4; R.opts.animate = 0; R.opts.fade = 1;
-      R.sort(cam); R.draw(cam, 0, R.w / R.h);
+      R.sort(cam, 0); R.draw(cam, 0, R.w / R.h);
       var x = Math.floor(roi[0] * R.w), y = Math.floor(roi[1] * R.h);
       var w = Math.max(1, Math.floor((roi[2] - roi[0]) * R.w));
       var h = Math.max(1, Math.floor((roi[3] - roi[1]) * R.h));
@@ -647,11 +647,16 @@
   }
   function wakeLoop() {
     if (app.state !== 'ready') return;
+    app.lowFor = 0; app.highFor = 0;
     if (softTimer) {
       clearTimeout(softTimer);
       softTimer = 0;
     }
     if (!rafId) rafId = requestAnimationFrame(loop);
+  }
+
+  function nextFrameDelay(s) {
+    return C.nextFrameDelay(s);
   }
 
   function loop(t) {
@@ -677,7 +682,7 @@
       // While orbiting, sort at a bounded rate. Once motion stops, a pending
       // dirty flag forces one final exact ordering before the frame is drawn.
       if ((app.dirtySort && !moved) || now - lastSort >= interval) {
-        R.sort(cam);
+        R.sort(cam, app.time);
         lastSort = now;
         app.dirtySort = false;
       }
@@ -716,14 +721,13 @@
       autoQuality(now);
     }
 
-    if (R.isSoftware) {
-      var active = !!cam.tween || Math.abs(cam.vYaw) > 1e-4 || Math.abs(cam.vPitch) > 1e-4 ||
-                   Math.abs(cam.tDist - cam.dist) > 1e-2 || app.dirtySort || app.needsDraw;
-      if (active) scheduleLoop(110);
-      else if (!app.paused && (animating || cam.auto)) scheduleLoop(420);
-    } else {
-      scheduleLoop(0);
-    }
+    var delay = nextFrameDelay({
+      animating: animating, auto: cam.auto, tween: !!cam.tween,
+      vYaw: cam.vYaw, vPitch: cam.vPitch, distDelta: cam.tDist - cam.dist,
+      dirtySort: app.dirtySort, needsDraw: app.needsDraw, forceDraw: app.forceDraw,
+      isSoftware: R.isSoftware
+    });
+    if (delay >= 0) scheduleLoop(delay);
   }
 
   function autoQuality(now) {
@@ -837,16 +841,16 @@
         return isFinite(cloud.pos[tail * 3 + 2]) && isFinite(cloud.alp[tail]);
       })());
 
-      R.sort(cam);
+      R.sort(cam, 0);
       var ord = R.orderArr, n = R.count, mono = true;
-      var p = R.cloud.pos, eye = cam.eye();
+      var eye = cam.eye();
       var fx = cam.target[0] - eye[0], fy = cam.target[1] - eye[1], fz = cam.target[2] - eye[2];
       var fl = 1 / Math.hypot(fx, fy, fz);
       fx *= fl; fy *= fl; fz *= fl;
       var prev = 1e9, i, d;
       for (i = 0; i < n; i += 97) {
-        var o = ord[i] * 3;
-        d = (p[o] - eye[0]) * fx + (p[o + 1] - eye[1]) * fy + (p[o + 2] - eye[2]) * fz;
+        var sp = ER.sample.sortPosition(R.cloud, ord[i], 0, false);
+        d = (sp[0] - eye[0]) * fx + (sp[1] - eye[1]) * fy + (sp[2] - eye[2]) * fz;
         // Points behind the camera share the near clamp bucket and are never
         // visible; only visible depth ordering is part of the rendering contract.
         if (d < 0) continue;

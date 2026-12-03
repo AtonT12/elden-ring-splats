@@ -726,16 +726,18 @@
     };
 
     /* counting sort, far to near */
-    R.sort = function (cam) {
+    R.sort = function (cam, time) {
       var t0 = C.now();
       var n = R.count;
       if (!n) return 0;
-      var p = R.cloud.pos, eye = cam.eye();
+      var eye = cam.eye();
       var f = cam.target;
       var fx = f[0] - eye[0], fy = f[1] - eye[1], fz = f[2] - eye[2];
       var fl = 1 / (Math.hypot(fx, fy, fz) || 1);
       fx *= fl; fy *= fl; fz *= fl;
       var ex = eye[0], ey = eye[1], ez = eye[2];
+      var animate = R.opts.animate > 0.5 && time !== undefined && time !== null;
+      var t = animate ? time : 0;
 
       R.hist.fill(0);
       var nearMax = 90;
@@ -747,8 +749,16 @@
       var nearScale = NEAR_BUCKETS / (nearMax - Z_MIN);
       var farScale = (BUCKETS - NEAR_BUCKETS) / (Z_MAX - nearMax);
       var i, b, dz;
+      var useSP = animate && ER.sample && ER.sample.sortPosition && R.cloud;
       for (i = 0; i < n; i++) {
-        dz = (p[i * 3] - ex) * fx + (p[i * 3 + 1] - ey) * fy + (p[i * 3 + 2] - ez) * fz;
+        var px, py, pz;
+        if (useSP) {
+          var sp = ER.sample.sortPosition(R.cloud, i, t, true);
+          px = sp[0]; py = sp[1]; pz = sp[2];
+        } else {
+          px = R.cloud.pos[i * 3]; py = R.cloud.pos[i * 3 + 1]; pz = R.cloud.pos[i * 3 + 2];
+        }
+        dz = (px - ex) * fx + (py - ey) * fy + (pz - ez) * fz;
         var bi;
         if (dz <= nearMax) bi = ((dz - Z_MIN) * nearScale) | 0;
         else bi = NEAR_BUCKETS + (((dz - nearMax) * farScale) | 0);
