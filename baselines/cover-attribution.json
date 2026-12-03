@@ -1,0 +1,26 @@
+{
+  "capturedAt": "2026-12-03",
+  "roi": [0.20, 0.28, 0.80, 0.48],
+  "note": "Rune Size is a global radius proxy, not solidGain itself.",
+  "realms": {
+    "erdtree": {
+      "1.0": { "hole": 0.01712, "thin": 0.35472, "mean": 0.80428 },
+      "1.3": { "hole": 0.00464, "thin": 0.26977, "mean": 0.87350 },
+      "1.6": { "hole": 0.00181, "thin": 0.20911, "mean": 0.91935 },
+      "1.9": { "hole": 0.00080, "thin": 0.15840, "mean": 0.95011 }
+    },
+    "limgrave": {
+      "1.0": { "hole": 0.000027, "thin": 0.13321, "mean": 0.95248 },
+      "1.6": { "hole": 0.0, "thin": 0.01517, "mean": 0.99443 }
+    },
+    "caelid": {
+      "1.0": { "hole": 0.00105, "thin": 0.12073, "mean": 0.94746 },
+      "1.6": { "hole": 0.0, "thin": 0.03215, "mean": 0.98786 }
+    }
+  },
+  "counts": {
+    "50000": { "1.0": { "hole": 0.64701, "thin": 0.85889 }, "1.6": { "hole": 0.54894, "thin": 0.77518 } },
+    "300000": { "1.0": { "hole": 0.48667, "thin": 0.70373 }, "1.6": { "hole": 0.45119, "thin": 0.58130 } }
+  },
+  "countsNote": "The 50k/300k numbers were captured before the final ground-only ROI; they are retained as pre-ROI evidence only."
+}

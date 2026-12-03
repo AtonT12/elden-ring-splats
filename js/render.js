@@ -313,6 +313,11 @@
     '  float cover = clamp(sc.a, 0.0, 1.0);',
     '  vec3 c = sc.rgb + sky * (1.0 - cover);',
     '',
+    '  if (uViewMode == 4) {',
+    '    outColor = vec4(vec3(clamp(sc.a, 0.0, 1.0)), 1.0);',
+    '    return;',
+    '  }',
+    '',
     '  if (uViewMode > 0) {',
     '    outColor = vec4(c, 1.0);',
     '    return;',
@@ -429,7 +434,6 @@
     if (!gl) throw new Error('WebGL2 unavailable');
 
     var forceLDR = /[?&]hdr=0(?:&|$)/.test(location.search);
-    var floatTarget = gl.getExtension('EXT_color_buffer_float') && !forceLDR;
 
     var R = {
       gl: gl, canvas: canvas,
@@ -459,71 +463,14 @@
       ER.bus.emit('contextrestored', true);
     });
 
-    R.progSplat = program(gl, VS_SPLAT, FS_SPLAT);
-    R.progPost = program(gl, VS_POST, FS_POST);
-    R.uSplat = uniforms(gl, R.progSplat, [
-      'uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime',
-      'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir',
-      'uFogDensity', 'uFogStart', 'uRim', 'uRimCol', 'uFocus', 'uDof',
-      'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient',
-      'uSunCol', 'uMatA[0]'
-    ]);
-    R.uPost = uniforms(gl, R.progPost, [
-      'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
-      'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
-      'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal',
-      'uGradeWB', 'uGradeSh', 'uGradeHi'
-    ]);
-
-    /* corner quad */
-    R.cornerBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.cornerBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    R.cornerLoc = gl.getAttribLocation(R.progSplat, 'aCorner');
-    R.vaoSplat = gl.createVertexArray();
-    gl.bindVertexArray(R.vaoSplat);
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.cornerBuf);
-    gl.enableVertexAttribArray(R.cornerLoc);
-    gl.vertexAttribPointer(R.cornerLoc, 2, gl.FLOAT, false, 0, 0);
-
-    /* fullscreen quad */
-    R.quadBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    R.postLoc = gl.getAttribLocation(R.progPost, 'aPos');
-    R.vaoPost = gl.createVertexArray();
-    gl.bindVertexArray(R.vaoPost);
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
-    gl.enableVertexAttribArray(R.postLoc);
-    gl.vertexAttribPointer(R.postLoc, 2, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
-
-    /* data texture */
-    R.dataTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, R.dataTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-    /* order texture */
-    R.orderTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, R.orderTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    /* GL programs, uniforms, VAOs, textures and the FBO are created by
+       R.createResources() below, so init and context restore share one path. */
 
     /* buckets */
     R.hist = new Uint32Array(BUCKETS);
     R.start = new Uint32Array(BUCKETS);
     R.bucket = null;
     R.orderArr = null;
-
-    /* fbo */
-    R.fbo = gl.createFramebuffer();
-    R.fboTex = gl.createTexture();
-    R.floatTarget = !!floatTarget;
 
     R.allocPostTargets = function (w, h) {
       if (!R.postTargets) {
@@ -904,6 +851,7 @@
       return spec;
     };
 
+    R.createResources();
     ER.render.instance = R;
     return R;
   }

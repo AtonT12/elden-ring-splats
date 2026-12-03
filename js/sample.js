@@ -300,6 +300,15 @@
     return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
   }
 
+  function digestRad(B) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < B.count; i++) {
+      h ^= Math.round(B.rad[i] * 10000) | 0;
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  }
+
   var nextFrame = function () {
     return new Promise(function (r) { setTimeout(r, 0); });
   };
@@ -407,6 +416,7 @@
       if (B.count > target) B.count = target;
 
       B.hash = hashCloud(B);
+      B.radHash = digestRad(B);
       if (onProgress) onProgress(1, scene.emit.length, scene.emit.length);
       return B;
     }

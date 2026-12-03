@@ -47,6 +47,14 @@
     dist: qp.get('dist') ? parseFloat(qp.get('dist')) : null
   };
 
+  /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
+     metric. Keep this in sync with baselines/roi.json. */
+  var COVER_ROI = {
+    erdtree: [0.20, 0.28, 0.80, 0.48],
+    limgrave: [0.20, 0.28, 0.80, 0.48],
+    caelid: [0.20, 0.28, 0.80, 0.48]
+  };
+
   var app = {
     state: 'boot', realm: 'erdtree', seed: 'aster', shot: 'hero',
     count: 150000, time: 0, paused: false, ready: false,
@@ -131,7 +139,7 @@
       initialQuality = window.innerWidth >= 1100 ? 3 : 2;
     }
     R.setQuality(initialQuality);
-    R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : 0;
+    R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : Q.view === 'cover' ? 4 : 0;
     var startPixel = qp.get('pa') === '1';
     var startDitherAmount = qNum('dith', 0.6, 0, 1);
     var startDither = startPixel && startDitherAmount > 0;
@@ -416,6 +424,26 @@
   }
 
   /* ---------------- deterministic benchmark ---------------- */
+  function benchBatch(n) {
+    var gl = R.gl, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), q = null;
+    gl.finish();
+    if (ext) { q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); }
+    var t0 = C.now();
+    for (var i = 0; i < n; i++) R.draw(cam, 0, R.w / R.h);
+    var cpuMs = (C.now() - t0) / n;
+    if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+    // A single readback forces the driver to finish all queued frames; on
+    // ANGLE/D3D11 gl.finish() alone can return before the GPU has drained.
+    var sync = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sync);
+    gl.finish();
+    var throughputMs = (C.now() - t0) / n, gpuMs = null;
+    if (q && !gl.getParameter(ext.GPU_DISJOINT_EXT) && gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) {
+      gpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6 / n;
+    }
+    return { throughputMs: throughputMs, cpuMs: cpuMs, gpuMs: gpuMs };
+  }
+
   function runBench() {
     app.autoQuality = false;
     app.paused = true;
@@ -443,23 +471,53 @@
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     }
     gl.finish();
-    var frameMs = (C.now() - tDraw) / Q.benchFrames;
+    var latencyMs = (C.now() - tDraw) / Q.benchFrames;
+    var batch = benchBatch(Q.benchFrames);
     var result = {
       realm: app.realm,
       count: R.count,
       frames: Q.benchFrames,
       quality: R.quality,
       internal: [R.w, R.h],
-      frameMs: frameMs,
-      fps: 1000 / Math.max(frameMs, 0.0001),
+      frameMs: latencyMs,
+      latency: latencyMs,
+      throughputMs: batch.throughputMs,
+      cpuMs: batch.cpuMs,
+      gpuMs: batch.gpuMs,
+      fps: 1000 / Math.max(latencyMs, 0.0001),
+      fpsThroughput: 1000 / Math.max(batch.throughputMs, 0.0001),
       sortMs: sortMs,
       genMs: app.genMs,
       renderer: R.renderer,
       hdr: R.floatTarget
     };
     window.__bench = result;
-    document.title = 'BENCH ' + result.fps.toFixed(1) + ' FPS / ' + frameMs.toFixed(2) + ' ms';
+    document.title = 'BENCH ' + result.fpsThroughput.toFixed(1) + ' FPS / ' +
+      batch.throughputMs.toFixed(2) + ' ms (latency ' + latencyMs.toFixed(2) + ' ms)';
     ER.ui.debug(JSON.stringify(result, null, 2), Q.debug || true);
+  }
+
+  /* ---------------- coverage metric ---------------- */
+
+  function coverStats(roi) {
+    var gl = R.gl, prev = R.opts.viewMode, prevAnim = R.opts.animate, prevFade = R.opts.fade;
+    try {
+      R.opts.viewMode = 4; R.opts.animate = 0; R.opts.fade = 1;
+      R.sort(cam); R.draw(cam, 0, R.w / R.h);
+      var x = Math.floor(roi[0] * R.w), y = Math.floor(roi[1] * R.h);
+      var w = Math.max(1, Math.floor((roi[2] - roi[0]) * R.w));
+      var h = Math.max(1, Math.floor((roi[3] - roi[1]) * R.h));
+      var buf = new Uint8Array(w * h * 4), n = w * h;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      var hist = new Uint32Array(256), sum = 0, i;
+      for (i = 0; i < buf.length; i += 4) { hist[buf[i]]++; sum += buf[i]; }
+      var below = function (t) { var c = 0; for (var k = 0; k < t; k++) c += hist[k]; return c / n; };
+      var pct = function (p) { var c = 0, k = 0; for (; k < 256; k++) { c += hist[k]; if (c >= p * n) break; } return k / 255; };
+      return { hole: below(13), thin: below(230), mean: sum / n / 255, p05: pct(0.05), p50: pct(0.5) };
+    } finally {
+      R.opts.viewMode = prev; R.opts.animate = prevAnim; R.opts.fade = prevFade;
+    }
   }
 
   /* ---------------- layout ---------------- */
@@ -590,7 +648,8 @@
       scheduleLoop(R.isSoftware ? 320 : 0);
       return;
     }
-    var dt = Math.min(R.isSoftware ? 0.35 : 0.05, (now - lastT) / 1000);
+    var rawDt = (now - lastT) / 1000;
+    var dt = Math.min(R.isSoftware ? 0.35 : 0.05, rawDt);
     lastT = now;
 
     var animating = !app.paused && R.opts.animate > 0.5;
@@ -627,7 +686,7 @@
     }
 
     // Ignore the first long frame after a tab switch or build pause.
-    if (dt < 0.5) {
+    if (rawDt < 0.25) {
       var measuredMs = R.isSoftware ? Math.max(16.7, drawCpuMs + R.sortMs) : dt * 1000;
       app.frameMs = app.frameMs * 0.9 + measuredMs * 0.1;
       app.fps = 1000 / Math.max(0.1, app.frameMs);
@@ -682,7 +741,7 @@
 
   /* ---------------- selftest ---------------- */
   function selftest() {
-    var pass = 0, fail = 0, lines = [];
+    var pass = 0, fail = 0, lines = [], coverLine = '';
     function ok(name, cond) {
       if (cond) { pass++; } else { fail++; lines.push('FAIL ' + name); }
     }
@@ -763,6 +822,7 @@
         return isFinite(cloud.pos[tail * 3 + 2]) && isFinite(cloud.alp[tail]);
       })());
 
+      R.sort(cam);
       var ord = R.orderArr, n = R.count, mono = true;
       var p = R.cloud.pos, eye = cam.eye();
       var fx = cam.target[0] - eye[0], fy = cam.target[1] - eye[1], fz = cam.target[2] - eye[2];
@@ -785,16 +845,26 @@
         for (k = 0; k < n; k++) if (!seen[k]) return false;
         return true;
       })());
+
+      var cov = coverStats(COVER_ROI[app.realm]);
+      window.__cover = {};
+      window.__cover[app.realm] = cov;
+      ok('coverage metric sane', cov.mean > 0 && cov.mean <= 1 &&
+        cov.hole >= 0 && cov.hole <= 1 && cov.thin >= cov.hole && cov.thin <= 1);
+      coverLine = '\ncover ' + app.realm +
+        ' hole=' + (cov.hole * 100).toFixed(1) + '%' +
+        ' thin=' + (cov.thin * 100).toFixed(1) + '%' +
+        ' mean=' + (cov.mean * 100).toFixed(1) + '%';
     }
 
     var txt = 'SELFTEST  PASS ' + pass + '  FAIL ' + fail +
       (fail ? '\n' + lines.join('\n') : '\nall checks green') +
-      '\nrenderer ' + (R ? R.renderer : 'n/a');
+      '\nrenderer ' + (R ? R.renderer : 'n/a') + coverLine;
     ER.ui.debug(txt, true);
     document.title = 'SELFTEST ' + pass + '/' + (pass + fail);
   }
 
-  ER.app = { boot: boot, app: app, selftest: selftest };
+  ER.app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, COVER_ROI: COVER_ROI };
   if (Q.selftest) {
     window.addEventListener('load', function () {
       var tries = 0;
