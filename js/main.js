@@ -689,6 +689,9 @@
     }
 
     var wantDraw = animating || moved || app.dirtySort || justResized || !app.paused || app.forceDraw;
+    if ((moved || animating || app.dirtySort || justResized || app.needsDraw || app.forceDraw) && R.accumReset) {
+      R.accumReset();
+    }
     var tDraw0 = C.now();
     if (wantDraw) {
       R.draw(cam, app.time, R.w / R.h);
@@ -727,6 +730,11 @@
       dirtySort: app.dirtySort, needsDraw: app.needsDraw, forceDraw: app.forceDraw,
       isSoftware: R.isSoftware
     });
+    if (delay < 0 && R.accumK !== undefined && R.accumK < 16 && !R.isSoftware && !animating && !app.paused) {
+      delay = 0;
+      app.needsDraw = true;
+      wantDraw = true;
+    }
     if (delay >= 0) scheduleLoop(delay);
   }
 
@@ -826,7 +834,7 @@
         R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null);
       }
       ok('post targets complete', targetsOk);
-      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 4 && R.glCounts.framebuffers === 2 && R.glCounts.buffers === 2);
+      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 5 && R.glCounts.framebuffers === 3 && R.glCounts.buffers === 2);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
