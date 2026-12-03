@@ -223,7 +223,7 @@
     'void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }'
   ].join('\n');
 
-  var FS_POST = [
+  var FS_COMPOSITE = [
     '#version 300 es',
     'precision highp float;',
     'in vec2 vUv;',
@@ -245,33 +245,20 @@
     'uniform float uExposure;',
     'uniform float uBloom;',
     'uniform int uViewMode;',
-    'uniform float uDither;',
-    'uniform float uPixelArt;',
-    'uniform float uVignette;',
-    'uniform float uAA;',
-    'uniform float uGrain;',
     'uniform vec3 uGradeWB;',
     'uniform vec3 uGradeSh;',
     'uniform vec3 uGradeHi;',
     'uniform float uCoverBoost;',
-    'uniform vec3 uPal[16];',
     'out vec4 outColor;',
     '',
-    'float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }',
-    'float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }',
-    'float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }',
-    '',
-    'float hash21(vec2 p) {',
-    '  p = fract(p * vec2(123.34, 456.21));',
-    '  p += dot(p, p + 45.32);',
-    '  return fract(p.x * p.y);',
-    '}',
     'float vnoiseS(vec2 p) {',
     '  vec2 i = floor(p), f = fract(p);',
     '  f = f * f * (3.0 - 2.0 * f);',
-    '  float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));',
-    '  float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));',
-    '  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);',
+    '  float h00 = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);',
+    '  float h10 = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);',
+    '  float h01 = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);',
+    '  float h11 = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);',
+    '  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);',
     '}',
     'float fbmS(vec2 p) {',
     '  float a = 0.5, v = 0.0;',
@@ -287,14 +274,12 @@
     '  float h = uv.y;',
     '  vec3 s = mix(uSkyHor, uSkyTop, smoothstep(0.30, 1.0, h));',
     '  s = mix(uSkyBot, s, smoothstep(0.0, 0.32, h));',
-    '',
     '  vec2 cp = vec2(((uv.x - 0.5) * (uRes.x / uRes.y) * 2.1 + uSkyYaw), h * 3.1 - uSkyTime * 0.006);',
     '  float deck = fbmS(cp * 3.1 + vec2(2.3, 8.1));',
     '  float band = smoothstep(0.28, 0.54, h) * (1.0 - smoothstep(0.80, 0.99, h));',
     '  float cloud = smoothstep(0.45, 0.72, deck) * band;',
     '  vec3 cloudCol = mix(uFogColor, uFogScatterCol, 0.42);',
     '  s = mix(s, cloudCol, cloud * 0.22);',
-    '',
     '  float horizon = exp(-pow((h - 0.40) * 4.8, 2.0));',
     '  s += uFogScatterCol * horizon * 0.045;',
     '  vec2 d = (uv - uSunPos) * vec2(uRes.x / uRes.y, 1.0);',
@@ -305,47 +290,48 @@
     '  return s;',
     '}',
     '',
-    'void main() {',
-    '  vec4 sc = texture(uScene, vUv);',
-    '  vec3 sky = skyAt(vUv);',
-    '',
+    'vec3 moonSky(vec3 sky, vec2 uv) {',
     '  vec2 asp = vec2(uRes.x / uRes.y, 1.0);',
-    '  float md = length((vUv - uMoonPos) * asp);',
+    '  float md = length((uv - uMoonPos) * asp);',
     '  float disc = 1.0 - smoothstep(uMoonPar.x * 0.92, uMoonPar.x, md);',
-    '  vec2 moonP = (vUv - uMoonPos) * asp / max(uMoonPar.x, 0.001);',
+    '  vec2 moonP = (uv - uMoonPos) * asp / max(uMoonPar.x, 0.001);',
     '  float mottle = 0.80 + 0.20 * vnoiseS(moonP * 7.0 + vec2(3.4, 9.1));',
     '  float ring = exp(-max(0.0, md - uMoonPar.x) * 7.5) * 0.14;',
     '  sky = mix(sky, uMoonCol * mottle, disc * uMoonPar.y);',
     '  sky += uMoonCol * ring * uMoonPar.y;',
+    '  return sky;',
+    '}',
     '',
+    'vec3 compositeAt(vec4 sc, vec2 uv) {',
+    '  vec3 sky = moonSky(skyAt(uv), uv);',
     '  float cover = clamp(sc.a, 0.0, 1.0);',
     '  float cov2 = 1.0 - pow(1.0 - cover, uCoverBoost);',
     '  vec3 scRgb = sc.rgb * (cover > 1e-4 ? cov2 / cover : 1.0);',
-    '  vec3 c = scRgb + sky * (1.0 - cov2);',
+    '  return scRgb + sky * (1.0 - cov2);',
+    '}',
     '',
+    'void main() {',
+    '  vec4 sc = texture(uScene, vUv);',
     '  if (uViewMode == 4) {',
     '    outColor = vec4(vec3(clamp(sc.a, 0.0, 1.0)), 1.0);',
     '    return;',
     '  }',
-    '',
+    '  vec3 c = compositeAt(sc, vUv);',
+    '  float cover = clamp(sc.a, 0.0, 1.0);',
     '  if (uViewMode > 0) {',
     '    outColor = vec4(c, 1.0);',
     '    return;',
     '  }',
-    '',
     '  vec2 tx = 1.0 / uRes;',
-    '  // Subtle micro-clarity sharpening on foreground/midground surfaces in cinematic mode',
-    '  if (uPixelArt < 0.5 && cover > 0.25) {',
-    '    vec3 n0 = texture(uScene, vUv + vec2(tx.x, 0.0)).rgb;',
-    '    vec3 n1 = texture(uScene, vUv - vec2(tx.x, 0.0)).rgb;',
-    '    vec3 n2 = texture(uScene, vUv + vec2(0.0, tx.y)).rgb;',
-    '    vec3 n3 = texture(uScene, vUv - vec2(0.0, tx.y)).rgb;',
+    '  if (cover > 0.25) {',
+    '    vec3 n0 = compositeAt(texture(uScene, vUv + vec2(tx.x, 0.0)), vUv + vec2(tx.x, 0.0));',
+    '    vec3 n1 = compositeAt(texture(uScene, vUv - vec2(tx.x, 0.0)), vUv - vec2(tx.x, 0.0));',
+    '    vec3 n2 = compositeAt(texture(uScene, vUv + vec2(0.0, tx.y)), vUv + vec2(0.0, tx.y));',
+    '    vec3 n3 = compositeAt(texture(uScene, vUv - vec2(0.0, tx.y)), vUv - vec2(0.0, tx.y));',
     '    vec3 blur = (n0 + n1 + n2 + n3) * 0.25;',
-    '    c += (sc.rgb - blur) * 0.18 * cover;',
+    '    c += (c - blur) * 0.18 * cover;',
     '    c = max(c, vec3(0.0));',
     '  }',
-    '',
-    '  // Dual-ring 8-tap HDR bloom thresholded for true emissives',
     '  vec3 glow = max(texture(uScene, vUv + vec2(1.5, 0.4) * tx).rgb - vec3(0.50), 0.0)',
     '            + max(texture(uScene, vUv + vec2(-1.4, 0.9) * tx).rgb - vec3(0.50), 0.0)',
     '            + max(texture(uScene, vUv + vec2(0.4, -1.6) * tx).rgb - vec3(0.50), 0.0)',
@@ -355,21 +341,54 @@
     '            + 0.65 * max(texture(uScene, vUv + vec2(2.4, -3.5) * tx).rgb - vec3(0.54), 0.0)',
     '            + 0.65 * max(texture(uScene, vUv + vec2(-3.8, -2.0) * tx).rgb - vec3(0.54), 0.0);',
     '  glow *= 0.17 * uBloom;',
-    '',
     '  c *= uExposure;',
     '  c += glow;',
     '  c = aces(c);',
     '  c = pow(max(c, 0.0), vec3(1.0 / 2.2));',
-    '',
     '  float gradeLum = dot(c, vec3(0.299, 0.587, 0.114));',
     '  c *= uGradeWB;',
     '  c *= mix(uGradeSh, uGradeHi, smoothstep(0.12, 0.85, gradeLum));',
+    '  outColor = vec4(c, 1.0);',
+    '}'
+  ].join('\n');
+
+  var FS_FINAL = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'uniform sampler2D uLdr;',
+    'uniform vec2 uRes;',
+    'uniform int uViewMode;',
+    'uniform float uDither;',
+    'uniform float uPixelArt;',
+    'uniform float uVignette;',
+    'uniform float uAA;',
+    'uniform float uGrain;',
+    'uniform vec3 uPal[16];',
+    'out vec4 outColor;',
     '',
+    'float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }',
+    'float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }',
+    'float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }',
+    '',
+    'float hash21(vec2 p) {',
+    '  p = fract(p * vec2(123.34, 456.21));',
+    '  p += dot(p, p + 45.32);',
+    '  return fract(p.x * p.y);',
+    '}',
+    '',
+    'void main() {',
+    '  vec3 c = texture(uLdr, vUv).rgb;',
+    '  if (uViewMode > 0) {',
+    '    outColor = vec4(c, 1.0);',
+    '    return;',
+    '  }',
+    '  vec2 tx = 1.0 / uRes;',
     '  if (uPixelArt < 0.5 && uAA > 0.5) {',
-    '    vec3 n0 = texture(uScene, vUv + vec2(tx.x, 0.0)).rgb;',
-    '    vec3 n1 = texture(uScene, vUv - vec2(tx.x, 0.0)).rgb;',
-    '    vec3 n2 = texture(uScene, vUv + vec2(0.0, tx.y)).rgb;',
-    '    vec3 n3 = texture(uScene, vUv - vec2(0.0, tx.y)).rgb;',
+    '    vec3 n0 = texture(uLdr, vUv + vec2(tx.x, 0.0)).rgb;',
+    '    vec3 n1 = texture(uLdr, vUv - vec2(tx.x, 0.0)).rgb;',
+    '    vec3 n2 = texture(uLdr, vUv + vec2(0.0, tx.y)).rgb;',
+    '    vec3 n3 = texture(uLdr, vUv - vec2(0.0, tx.y)).rgb;',
     '    float lc = dot(c, vec3(0.299, 0.587, 0.114));',
     '    float l0 = dot(n0, vec3(0.299, 0.587, 0.114));',
     '    float l1 = dot(n1, vec3(0.299, 0.587, 0.114));',
@@ -378,12 +397,12 @@
     '    float edge = max(max(abs(l0 - lc), abs(l1 - lc)), max(abs(l2 - lc), abs(l3 - lc)));',
     '    c = mix(c, (n0 + n1 + n2 + n3 + c) * 0.2, clamp(edge * 2.3, 0.0, 0.22));',
     '  }',
-    '',
     '  if (uPixelArt < 0.5 && uGrain > 0.0) {',
     '    float g = hash21(gl_FragCoord.xy + vec2(7.31, 3.17)) - 0.5;',
     '    c += g * uGrain * 0.035;',
     '  }',
-    '',
+    '  vec2 v = (vUv - 0.5) * vec2(1.02, 1.1);',
+    '  c *= 1.0 - uVignette * dot(v, v);',
     '  if (uPixelArt > 0.5) {',
     '    float b = bayer8(gl_FragCoord.xy) - 0.5;',
     '    vec3 d = c + b * uDither * 0.075;',
@@ -397,12 +416,11 @@
     '    }',
     '    c = q;',
     '  }',
-    '',
-    '  vec2 v = (vUv - 0.5) * vec2(1.02, 1.1);',
-    '  c *= 1.0 - uVignette * dot(v, v);',
     '  outColor = vec4(c, 1.0);',
     '}'
   ].join('\n');
+
+  var FS_POST = FS_COMPOSITE;
 
   /* ---------------- helpers ---------------- */
 
@@ -485,33 +503,21 @@
     R.bucket = null;
     R.orderArr = null;
 
-    R.allocPostTargets = function (w, h) {
-      if (!R.postTargets) {
-        R.postTargets = [];
-        for (var t = 0; t < 4; t++) {
-          R.postTargets.push({ tex: gl.createTexture(), fbo: gl.createFramebuffer(), w: 1, h: 1 });
-        }
-      }
-      var scales = [0.5, 0.5, 0.25, 0.25];
-      for (var i = 0; i < R.postTargets.length; i++) {
-        var target = R.postTargets[i];
-        target.w = Math.max(1, Math.round(w * scales[i]));
-        target.h = Math.max(1, Math.round(h * scales[i]));
-        gl.bindTexture(gl.TEXTURE_2D, target.tex);
-        if (R.floatTarget) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, target.w, target.h, 0, gl.RGBA, gl.HALF_FLOAT, null);
-        } else {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, target.w, target.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        }
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.tex, 0);
-      }
+    R.glCounts = { textures: 0, framebuffers: 0, buffers: 0 };
+    function mkTex() { var t = gl.createTexture(); R.glCounts.textures++; return t; }
+    function mkFbo() { var f = gl.createFramebuffer(); R.glCounts.framebuffers++; return f; }
+    function mkBuf() { var b = gl.createBuffer(); R.glCounts.buffers++; return b; }
+
+    R.allocLdr = function (w, h) {
+      gl.bindTexture(gl.TEXTURE_2D, R.ldrTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.ldrFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.ldrTex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      R.glCounts = { textures: 4 + R.postTargets.length, framebuffers: 1 + R.postTargets.length, buffers: 2 };
     };
 
     R.allocTarget = function (w, h) {
@@ -529,13 +535,27 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.fboTex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      R.allocPostTargets(w, h);
+      R.allocLdr(w, h);
     };
 
     R.resize = function (w, h) {
+      if (w === R.w && h === R.h && canvas.width === w && canvas.height === h) return;
+      var now = C.now();
+      if (R._lastResize && now - R._lastResize < 50 && w !== canvas.width && h !== canvas.height) {
+        R._pendingResize = [w, h];
+        return;
+      }
+      R._lastResize = now;
+      R._pendingResize = null;
       canvas.width = w; canvas.height = h;
       R.allocTarget(w, h);
       if (R.scene) R.applySky(R.scene);
+    };
+    R.flushResize = function () {
+      if (R._pendingResize) {
+        var s = R._pendingResize; R._pendingResize = null;
+        R.resize(s[0], s[1]);
+      }
     };
 
     R.applySky = function (scene) {
@@ -731,54 +751,74 @@
 
       gl2.drawArraysInstanced(gl2.TRIANGLE_STRIP, 0, 4, R.count);
 
-      // --- post pass
-      gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+      // --- composite pass: HDR scene -> LDR texture
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.ldrFbo);
       gl2.viewport(0, 0, R.w, R.h);
       gl2.disable(gl2.BLEND);
-      gl2.useProgram(R.progPost);
+      gl2.useProgram(R.progComposite);
       gl2.bindVertexArray(R.vaoPost);
 
       gl2.activeTexture(gl2.TEXTURE0);
       gl2.bindTexture(gl2.TEXTURE_2D, R.fboTex);
-      gl2.uniform1i(R.uPost.uScene, 0);
-      gl2.uniform2f(R.uPost.uRes, R.w, R.h);
-      gl2.uniform3fv(R.uPost.uSkyTop, R.skyTop);
-      gl2.uniform3fv(R.uPost.uSkyHor, R.skyHor);
-      gl2.uniform3fv(R.uPost.uSkyBot, R.skyBot);
-      gl2.uniform3fv(R.uPost.uSunCol, R.sunCol);
-      gl2.uniform2f(R.uPost.uSunPos, R.sunPos[0], R.sunPos[1]);
-      gl2.uniform1f(R.uPost.uSunDisc, R.sunDisc);
-      gl2.uniform3fv(R.uPost.uFogColor, R.fog);
-      gl2.uniform3fv(R.uPost.uFogScatterCol, R.fogScatter);
-      gl2.uniform2f(R.uPost.uMoonPos, R.moonPos[0], R.moonPos[1]);
-      gl2.uniform3fv(R.uPost.uMoonCol, R.moonCol);
-      gl2.uniform2f(R.uPost.uMoonPar, R.moonPar[0], R.moonPar[1]);
-      gl2.uniform1f(R.uPost.uSkyYaw, cam.yaw * 0.62);
-      gl2.uniform1f(R.uPost.uSkyTime, time);
-      gl2.uniform1f(R.uPost.uExposure, R.exposure);
-      gl2.uniform1f(R.uPost.uBloom, (R.features.bloom ? R.qBloom : 0) || 0);
-      gl2.uniform1f(R.uPost.uCoverBoost, R.coverBoost);
-      gl2.uniform1i(R.uPost.uViewMode, R.opts.viewMode || 0);
-      gl2.uniform1f(R.uPost.uDither, R.opts.dither);
-      gl2.uniform1f(R.uPost.uPixelArt, R.opts.pixelArt);
-      gl2.uniform1f(R.uPost.uAA, R.opts.aa);
-      gl2.uniform1f(R.uPost.uGrain, R.opts.grain);
-      gl2.uniform3fv(R.uPost.uGradeWB, R.gradeWB);
-      gl2.uniform3fv(R.uPost.uGradeSh, R.gradeSh);
-      gl2.uniform3fv(R.uPost.uGradeHi, R.gradeHi);
-      gl2.uniform1f(R.uPost.uVignette, R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0);
-      gl2.uniform3fv(R.uPost.uPal, R.palette);
+      gl2.uniform1i(R.uComposite.uScene, 0);
+      gl2.uniform2f(R.uComposite.uRes, R.w, R.h);
+      gl2.uniform3fv(R.uComposite.uSkyTop, R.skyTop);
+      gl2.uniform3fv(R.uComposite.uSkyHor, R.skyHor);
+      gl2.uniform3fv(R.uComposite.uSkyBot, R.skyBot);
+      gl2.uniform3fv(R.uComposite.uSunCol, R.sunCol);
+      gl2.uniform2f(R.uComposite.uSunPos, R.sunPos[0], R.sunPos[1]);
+      gl2.uniform1f(R.uComposite.uSunDisc, R.sunDisc);
+      gl2.uniform3fv(R.uComposite.uFogColor, R.fog);
+      gl2.uniform3fv(R.uComposite.uFogScatterCol, R.fogScatter);
+      gl2.uniform2f(R.uComposite.uMoonPos, R.moonPos[0], R.moonPos[1]);
+      gl2.uniform3fv(R.uComposite.uMoonCol, R.moonCol);
+      gl2.uniform2f(R.uComposite.uMoonPar, R.moonPar[0], R.moonPar[1]);
+      gl2.uniform1f(R.uComposite.uSkyYaw, cam.yaw * 0.62);
+      gl2.uniform1f(R.uComposite.uSkyTime, time);
+      gl2.uniform1f(R.uComposite.uExposure, R.exposure);
+      gl2.uniform1f(R.uComposite.uBloom, (R.features.bloom ? R.qBloom : 0) || 0);
+      gl2.uniform1f(R.uComposite.uCoverBoost, R.coverBoost);
+      gl2.uniform1i(R.uComposite.uViewMode, R.opts.viewMode || 0);
+      gl2.uniform3fv(R.uComposite.uGradeWB, R.gradeWB);
+      gl2.uniform3fv(R.uComposite.uGradeSh, R.gradeSh);
+      gl2.uniform3fv(R.uComposite.uGradeHi, R.gradeHi);
+
+      gl2.drawArrays(gl2.TRIANGLE_STRIP, 0, 4);
+
+      // --- final pass: LDR texture -> screen (FXAA / grain / vignette / quant)
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+      gl2.viewport(0, 0, R.w, R.h);
+      gl2.disable(gl2.BLEND);
+      gl2.useProgram(R.progFinal);
+      gl2.bindVertexArray(R.vaoPost);
+
+      gl2.activeTexture(gl2.TEXTURE0);
+      gl2.bindTexture(gl2.TEXTURE_2D, R.ldrTex);
+      gl2.uniform1i(R.uFinal.uLdr, 0);
+      gl2.uniform2f(R.uFinal.uRes, R.w, R.h);
+      gl2.uniform1i(R.uFinal.uViewMode, R.opts.viewMode || 0);
+      gl2.uniform1f(R.uFinal.uDither, R.opts.dither);
+      gl2.uniform1f(R.uFinal.uPixelArt, R.opts.pixelArt);
+      gl2.uniform1f(R.uFinal.uVignette, R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0);
+      gl2.uniform1f(R.uFinal.uAA, R.opts.aa);
+      gl2.uniform1f(R.uFinal.uGrain, R.opts.grain);
+      gl2.uniform3fv(R.uFinal.uPal, R.palette);
 
       gl2.drawArrays(gl2.TRIANGLE_STRIP, 0, 4);
       gl2.bindVertexArray(null);
+      if (R._pendingResize) R.flushResize();
     };
 
     R.diagnose = function () {
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo);
       var st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.ldrFbo);
+      var st2 = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       var err = gl.getError();
       return 'fbo:' + st + (st === gl.FRAMEBUFFER_COMPLETE ? ' ok' : ' INCOMPLETE') +
+        ' ldr:' + st2 + (st2 === gl.FRAMEBUFFER_COMPLETE ? ' ok' : ' INCOMPLETE') +
         ' err:' + err +
         ' attr:' + gl.getProgramParameter(R.progSplat, gl.ACTIVE_ATTRIBUTES) +
         ' uni:' + gl.getProgramParameter(R.progSplat, gl.ACTIVE_UNIFORMS) +
@@ -792,10 +832,13 @@
 
     /* Recreate every GPU-owned resource after context restoration. */
     R.createResources = function () {
+      R.glCounts = { textures: 0, framebuffers: 0, buffers: 0 };
       var ext = gl.getExtension('EXT_color_buffer_float');
       R.floatTarget = !!ext && !R.forceLDR;
       R.progSplat = program(gl, VS_SPLAT, FS_SPLAT);
-      R.progPost = program(gl, VS_POST, FS_POST);
+      R.progComposite = program(gl, VS_POST, FS_COMPOSITE);
+      R.progFinal = program(gl, VS_POST, FS_FINAL);
+      R.progPost = R.progComposite;
       R.uSplat = uniforms(gl, R.progSplat, [
         'uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime',
         'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir',
@@ -803,14 +846,18 @@
         'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient',
         'uSunCol', 'uMatA[0]', 'uMatF[0]', 'uSolidGain', 'uBack', 'uDensity', 'uComp', 'uOriFloor'
       ]);
-      R.uPost = uniforms(gl, R.progPost, [
+      R.uComposite = uniforms(gl, R.progComposite, [
         'uScene', 'uRes', 'uSkyTop', 'uSkyHor', 'uSkyBot', 'uSunCol', 'uSunPos', 'uSunDisc',
         'uFogColor', 'uFogScatterCol', 'uMoonPos', 'uMoonCol', 'uMoonPar', 'uSkyYaw', 'uSkyTime',
-        'uExposure', 'uBloom', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal',
-      'uGradeWB', 'uGradeSh', 'uGradeHi', 'uCoverBoost'
+        'uExposure', 'uBloom', 'uViewMode',
+        'uGradeWB', 'uGradeSh', 'uGradeHi', 'uCoverBoost'
       ]);
+      R.uFinal = uniforms(gl, R.progFinal, [
+        'uLdr', 'uRes', 'uViewMode', 'uDither', 'uPixelArt', 'uVignette', 'uAA', 'uGrain', 'uPal'
+      ]);
+      R.uPost = R.uComposite;
 
-      R.cornerBuf = gl.createBuffer();
+      R.cornerBuf = mkBuf();
       gl.bindBuffer(gl.ARRAY_BUFFER, R.cornerBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       R.cornerLoc = gl.getAttribLocation(R.progSplat, 'aCorner');
@@ -820,10 +867,10 @@
       gl.enableVertexAttribArray(R.cornerLoc);
       gl.vertexAttribPointer(R.cornerLoc, 2, gl.FLOAT, false, 0, 0);
 
-      R.quadBuf = gl.createBuffer();
+      R.quadBuf = mkBuf();
       gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-      R.postLoc = gl.getAttribLocation(R.progPost, 'aPos');
+      R.postLoc = gl.getAttribLocation(R.progComposite, 'aPos');
       R.vaoPost = gl.createVertexArray();
       gl.bindVertexArray(R.vaoPost);
       gl.bindBuffer(gl.ARRAY_BUFFER, R.quadBuf);
@@ -831,24 +878,26 @@
       gl.vertexAttribPointer(R.postLoc, 2, gl.FLOAT, false, 0, 0);
       gl.bindVertexArray(null);
 
-      R.dataTex = gl.createTexture();
+      R.dataTex = mkTex();
       gl.bindTexture(gl.TEXTURE_2D, R.dataTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-      R.orderTex = gl.createTexture();
+      R.orderTex = mkTex();
       gl.bindTexture(gl.TEXTURE_2D, R.orderTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-      R.fbo = gl.createFramebuffer();
-      R.fboTex = gl.createTexture();
+      R.fbo = mkFbo();
+      R.fboTex = mkTex();
+      R.ldrFbo = mkFbo();
+      R.ldrTex = mkTex();
       R.postTargets = null;
-      R.allocPostTargets(R.w, R.h);
+      R.allocTarget(R.w, R.h);
       R.contextLost = false;
     };
 

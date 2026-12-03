@@ -810,17 +810,17 @@
         }
       }
       ok('cloud material ids valid', matsValid);
-      ok('splat programs linked', !!R.progSplat && !!R.progPost);
-      var targetsOk = !!R.postTargets && R.postTargets.length === 4;
+      ok('splat programs linked', !!R.progSplat && !!R.progComposite && !!R.progFinal);
+      var targetsOk = !!R.fbo && !!R.ldrFbo && !!R.fboTex && !!R.ldrTex;
       if (targetsOk) {
-        for (var ti = 0; ti < R.postTargets.length; ti++) {
-          R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.postTargets[ti].fbo);
-          if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
-        }
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.fbo);
+        if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.ldrFbo);
+        if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
         R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null);
       }
       ok('post targets complete', targetsOk);
-      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 8 && R.glCounts.framebuffers === 5 && R.glCounts.buffers === 2);
+      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 4 && R.glCounts.framebuffers === 2 && R.glCounts.buffers === 2);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
