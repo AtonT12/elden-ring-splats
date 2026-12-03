@@ -38,16 +38,12 @@
       B.cap = nc;
     }
 
-    B.push = function (x, y, z, nx, ny, nz, matKey, rScale, aScale, anim, phase) {
-      if (B.count >= B.cap) grow();
-      var i = B.count++, i3 = i * 3;
+    function getMat(matKey) {
       var m = B._matCache[matKey];
       if (!m) {
         var src = B.mats[matKey];
         if (!src) {
-          // Never substitute an arbitrary ground material: Caelid has no
-          // GROUND entry, and a silent fallback made missing points invisible.
-          if (window.ER && ER.ui && ER.ui.debug) ER.ui.debug('unknown material: ' + matKey, true);
+          if (typeof window !== 'undefined' && window.ER && ER.ui && ER.ui.debug) ER.ui.debug('unknown material: ' + matKey, true);
           throw new Error('unknown material: ' + matKey);
         }
         m = B._matCache[matKey] = {
@@ -55,26 +51,39 @@
           c: C.hexLin ? C.hexLin(src.color) : C.hexToRgb(src.color), r: src.r, a: src.a,
           glow: src.glow || 0, noAO: !!src.noAO, vary: src.vary || 0,
           strata: src.strata || 0, bark: src.bark || 0, nJit: src.nJit || 0,
+          dbl: !!src.doubleSided,
+          solid: !!src.solid,
           wear: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wear : 0,
           moss: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].moss : 0,
           erosion: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].erosion : 0,
           wetness: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wetness : 0
         };
       }
+      return m;
+    }
+
+    B.push = function (x, y, z, nx, ny, nz, matKey, rScale, aScale, anim, phase, mixKey, mixT) {
+      if (B.count >= B.cap) grow();
+      var i = B.count++, i3 = i * 3;
+      var m = getMat(matKey), c0 = m.c;
+      if (mixKey && mixT > 0) {
+        var m2 = getMat(mixKey);
+        c0 = [m.c[0] + (m2.c[0] - m.c[0]) * mixT, m.c[1] + (m2.c[1] - m.c[1]) * mixT, m.c[2] + (m2.c[2] - m.c[2]) * mixT];
+      }
 
       // World-space surface micro-normal grain for rock & bark tactility.
       if (m.nJit) {
         var jn = m.nJit;
-        nx += (C.noise2(y * 2.9, x * 2.9, 7) - 0.5) * jn;
-        ny += (C.noise2(z * 2.9, y * 2.9, 13) - 0.5) * jn;
-        nz += (C.noise2(x * 2.9, z * 2.9, 19) - 0.5) * jn;
+        nx += (C.noise2(y * 1.7, x * 1.7, 7) - 0.5) * jn;
+        ny += (C.noise2(z * 1.7, y * 1.7, 13) - 0.5) * jn;
+        nz += (C.noise2(x * 1.7, z * 1.7, 19) - 0.5) * jn;
         var nl = 1 / (Math.hypot(nx, ny, nz) || 1);
         nx *= nl; ny *= nl; nz *= nl;
       }
 
       var L = B.L;
       var key = nx * L[0] + ny * L[1] + nz * L[2];
-      if (key < 0) key = 0;
+      if (key < 0) key = m.dbl ? -key : 0;
 
       var ao = 1;
       if (!m.noAO && B.aoAmt > 0) {
@@ -126,14 +135,14 @@
       // toward the same chalk-white core.
       var g = m.glow * 0.44; if (g > 1) g = 1;
       if (g > 0) {
-        var tgtR = m.c[0] * 2.45 + 0.12;
-        var tgtG = m.c[1] * 1.68 + 0.08;
-        var tgtB = m.c[2] * 1.06 + 0.04;
+        var tgtR = c0[0] * 2.45 + 0.12;
+        var tgtG = c0[1] * 1.68 + 0.08;
+        var tgtB = c0[2] * 1.06 + 0.04;
         lr += (tgtR - lr) * g; lg += (tgtG - lg) * g; lb += (tgtB - lb) * g;
       }
 
       var jit = 0.970 + B.rng() * 0.060;
-      var cr = m.c[0] * lr * jit, cg = m.c[1] * lg * jit, cb = m.c[2] * lb * jit;
+      var cr = c0[0] * lr * jit, cg = c0[1] * lg * jit, cb = c0[2] * lb * jit;
       if (m.vary) {
         var tv = 0.82 + 0.34 * C.noise2(x * 0.23, z * 0.23, B.tintSeed);
         cr *= tv; cg *= tv; cb *= tv;
@@ -195,8 +204,10 @@
       B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
       B.nor[i3] = nx; B.nor[i3 + 1] = ny; B.nor[i3 + 2] = nz;
       B.col[i3] = cr; B.col[i3 + 1] = cg; B.col[i3 + 2] = cb;
-      B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * (0.78 + B.rng() * 0.44);
-      B.alp[i] = m.a * (aScale === undefined ? 1 : aScale) * (0.86 + B.rng() * 0.26);
+      var rJit = m.solid ? (0.90 + B.rng() * 0.20) : (0.78 + B.rng() * 0.44);
+      var aJit = m.solid ? (0.94 + B.rng() * 0.12) : (0.86 + B.rng() * 0.26);
+      B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * rJit;
+      B.alp[i] = m.a * (aScale === undefined ? 1 : aScale) * aJit;
       B.ani[i] = anim || 0;
       B.pha[i] = phase === undefined ? B.rng() * C.TAU : phase;
       B.ao[i] = ao * sh;
