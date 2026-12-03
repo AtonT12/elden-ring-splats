@@ -34,7 +34,8 @@
         moss: clamp(src.moss, 0, 1, 0),
         erosion: clamp(src.erosion, 0, 1, 0),
         solid: !!src.solid,
-        doubleSided: !!src.doubleSided
+        doubleSided: !!src.doubleSided,
+        pass: src.pass === undefined ? undefined : src.pass
       };
       params[i * 4] = rec.roughness;
       params[i * 4 + 1] = rec.metalness;
@@ -51,8 +52,18 @@
     return { byKey: byKey, list: list, ids: ids, params: params, flags: flags, flagsF: flagsF };
   }
 
+  function classifyPoint(rec, alpha, ani) {
+    if (ani !== 0 && ani !== undefined && ani !== null) return 2;
+    if (rec && rec.pass !== undefined && rec.pass !== null) return rec.pass;
+    var key = rec && rec.key ? rec.key : '';
+    if (key.indexOf('FAR') === 0) return 0;
+    if (rec && (rec.solid || rec.doubleSided) && alpha >= 0.7) return 1;
+    return 2;
+  }
+
   ER.materials = {
     MAX_MATERIALS: MAX_MATERIALS,
-    normalize: normalize
+    normalize: normalize,
+    classifyPoint: classifyPoint
   };
 })(window.ER = window.ER || {});

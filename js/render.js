@@ -223,6 +223,92 @@
     'void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }'
   ].join('\n');
 
+  /* B-lite smooth path (?surf=smooth): depth shell + additive accumulate + resolve.
+     Classic path (?surf=classic, default) is untouched and pixel-identical. */
+  var VS_DEPTH = [
+    '#version 300 es',
+    'precision highp float;',
+    'uniform sampler2D uData;',
+    'uniform usampler2D uOrder;',
+    'uniform mat4 uView;',
+    'uniform mat4 uProj;',
+    'uniform vec3 uEye;',
+    'uniform vec2 uFbo;',
+    'uniform float uScale;',
+    'uniform float uMaxPx;',
+    'uniform float uTime;',
+    'uniform float uAnimate;',
+    'uniform float uOriFloor;',
+    'in vec2 aCorner;',
+    'out vec2 vUv;',
+    'out float vDepth;',
+    'out vec2 vDz;',
+    'void main() {',
+    '  ivec2 oc = ivec2(gl_InstanceID & 2047, gl_InstanceID >> 11);',
+    '  int id = int(texelFetch(uOrder, oc, 0).r);',
+    '  int base = id * 4;',
+    '  ivec2 t0 = ivec2(base & 2047, base >> 11);',
+    '  vec4 A = texelFetch(uData, t0, 0);',
+    '  vec4 Dp = texelFetch(uData, t0 + ivec2(3, 0), 0);',
+    '  vec3 p = A.xyz;',
+    '  vec4 vp = uView * vec4(p, 1.0);',
+    '  gl_Position = uProj * vp;',
+    '  float depth = max(-vp.z, 0.05);',
+    '  float focal = uProj[1][1] * 0.5 * uFbo.y;',
+    '  float px = clamp(A.w * focal / depth * uScale, 0.65, uMaxPx);',
+    '  vUv = aCorner;',
+    '  vDepth = depth;',
+    '  vDz = vec2(0.0);',
+    '  vec2 offset = aCorner * px * (2.0 / uFbo);',
+    '  gl_Position.xy += offset * gl_Position.w;',
+    '}'
+  ].join('\n');
+
+  var FS_DEPTH = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'in float vDepth;',
+    'in vec2 vDz;',
+    'uniform float uTol;',
+    'void main() {',
+    '  float r2 = dot(vUv, vUv);',
+    '  float a = exp(-4.35 * r2);',
+    '  if (a < 0.25) discard;',
+    '  gl_FragDepth = vDepth + dot(vDz, vUv) - uTol;',
+    '}'
+  ].join('\n');
+
+  var FS_ACCUM = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'in vec3 vCol;',
+    'in float vAlpha;',
+    'out vec4 outColor;',
+    'void main() {',
+    '  float r2 = dot(vUv, vUv);',
+    '  float w = exp(-4.35 * r2) * vAlpha;',
+    '  if (w < 0.004) discard;',
+    '  outColor = vec4(vCol * w, w);',
+    '}'
+  ].join('\n');
+
+  var FS_RESOLVE = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'uniform sampler2D uAccum;',
+    'out vec4 outColor;',
+    'void main() {',
+    '  vec4 s = texture(uAccum, vUv);',
+    '  float a = clamp(s.a, 0.0, 8.0);',
+    '  vec3 col = a > 1e-4 ? s.rgb / max(a, 1e-4) : vec3(0.0);',
+    '  float cover = 1.0 - exp(-2.2 * a);',
+    '  outColor = vec4(col * cover, cover);',
+    '}'
+  ].join('\n');
+
   var FS_COMPOSITE = [
     '#version 300 es',
     'precision highp float;',
@@ -473,7 +559,7 @@
       features: { dof: 1, bloom: 1 },
       qDof: 1.15, qBloom: 0.08,
       density: 1, coverBoost: 1,
-      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1, solidGain: 1.6, back: 1, dens: 1, comp: 1, oriFloor: 0.5, coverBoost: 1.5 },
+      opts: { pixelArt: 0, splatView: 0, dither: 0.6, animate: 1, fade: 1, dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1, solidGain: 1.6, back: 1, dens: 1, comp: 1, oriFloor: 0.5, coverBoost: 1.5, surf: 'classic' },
       renderer: (function () {
         var dbg = gl.getExtension('WEBGL_debug_renderer_info');
         return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'webgl2';
@@ -683,10 +769,104 @@
       return R.sortMs;
     };
 
+    R.ensureSmooth = function () {
+      if (R._smoothReady) return true;
+      if (!R.floatTarget || R.isSoftware) return false;
+      try {
+        R.progDepth = R.progDepth || program(gl, VS_DEPTH, FS_DEPTH);
+        R.progAccum = R.progAccum || program(gl, VS_SPLAT, FS_ACCUM);
+        R.progResolve = R.progResolve || program(gl, VS_POST, FS_RESOLVE);
+        R.uDepth = R.uDepth || uniforms(gl, R.progDepth, ['uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime', 'uAnimate', 'uTol']);
+        R.uAccum = R.uAccum || uniforms(gl, R.progAccum, ['uData', 'uOrder', 'uView', 'uProj', 'uEye', 'uFbo', 'uScale', 'uMaxPx', 'uTime', 'uAnimate', 'uFade', 'uSplatView', 'uViewMode', 'uFogColor', 'uFogScatterCol', 'uSunDir', 'uFogDensity', 'uFogStart', 'uRim', 'uRimCol', 'uFocus', 'uDof', 'uFogHeightBase', 'uFogHeightDensity', 'uFogHeightFalloff', 'uFogHeightStrength', 'uOrient', 'uSunCol', 'uMatA[0]']);
+        R.uResolve = R.uResolve || uniforms(gl, R.progResolve, ['uAccum']);
+        if (!R.depthTex) {
+          R.depthTex = mkTex();
+          gl.bindTexture(gl.TEXTURE_2D, R.depthTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, R.w, R.h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          R.depthFbo = mkFbo();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, R.depthFbo);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, R.depthTex, 0);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          R.accumTex = mkTex();
+          gl.bindTexture(gl.TEXTURE_2D, R.accumTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, R.w, R.h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          R.accumFbo = mkFbo();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, R.accumFbo);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.accumTex, 0);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+        R._smoothReady = true;
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    R.drawSmooth = function (cam, time, aspect) {
+      var gl2 = gl;
+      // order-independent: additive accumulation is commutative, so reuse the
+      // current (sorted) order texture without an extra surface-only sort.
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.fbo);
+      gl2.viewport(0, 0, R.w, R.h);
+      gl2.clearColor(0, 0, 0, 0);
+      gl2.clear(gl2.COLOR_BUFFER_BIT | gl2.DEPTH_BUFFER_BIT);
+      gl2.disable(gl2.BLEND);
+      gl2.enable(gl2.DEPTH_TEST);
+      gl2.depthFunc(gl2.LEQUAL);
+      gl2.depthMask(true);
+      gl2.useProgram(R.progDepth);
+      gl2.bindVertexArray(R.vaoSplat);
+      gl2.activeTexture(gl2.TEXTURE0);
+      gl2.bindTexture(gl2.TEXTURE_2D, R.dataTex);
+      gl2.uniform1i(R.uDepth.uData, 0);
+      gl2.activeTexture(gl2.TEXTURE1);
+      gl2.bindTexture(gl2.TEXTURE_2D, R.orderTex);
+      gl2.uniform1i(R.uDepth.uOrder, 1);
+      gl2.uniformMatrix4fv(R.uDepth.uView, false, cam.view());
+      gl2.uniformMatrix4fv(R.uDepth.uProj, false, cam.proj(aspect));
+      gl2.uniform3fv(R.uDepth.uEye, cam.eye());
+      gl2.uniform2f(R.uDepth.uFbo, R.w, R.h);
+      gl2.uniform1f(R.uDepth.uScale, R.splatScale);
+      gl2.uniform1f(R.uDepth.uMaxPx, R.maxPx);
+      gl2.uniform1f(R.uDepth.uTime, time);
+      gl2.uniform1f(R.uDepth.uAnimate, R.opts.animate);
+      gl2.uniform1f(R.uDepth.uTol, 0.02);
+      gl2.drawArraysInstanced(gl2.TRIANGLE_STRIP, 0, 4, R.count);
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.accumFbo);
+      gl2.viewport(0, 0, R.w, R.h);
+      gl2.clearColor(0, 0, 0, 0);
+      gl2.clear(gl2.COLOR_BUFFER_BIT);
+      gl2.enable(gl2.BLEND);
+      gl2.blendFunc(gl2.ONE, gl2.ONE);
+      gl2.depthMask(false);
+      gl2.useProgram(R.progAccum);
+      gl2.drawArraysInstanced(gl2.TRIANGLE_STRIP, 0, 4, R.count);
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.fbo);
+      gl2.disable(gl2.DEPTH_TEST);
+      gl2.enable(gl2.BLEND);
+      gl2.blendFuncSeparate(gl2.ONE, gl2.ONE_MINUS_SRC_ALPHA, gl2.ONE, gl2.ONE_MINUS_SRC_ALPHA);
+      gl2.useProgram(R.progResolve);
+      gl2.bindVertexArray(R.vaoPost);
+      gl2.activeTexture(gl2.TEXTURE0);
+      gl2.bindTexture(gl2.TEXTURE_2D, R.accumTex);
+      gl2.uniform1i(R.uResolve.uAccum, 0);
+      gl2.drawArrays(gl2.TRIANGLE_STRIP, 0, 4);
+      gl2.depthMask(true);
+    };
+
     R.draw = function (cam, time, aspect) {
       if (R.contextLost || !R.count || !R.scene) return;
+      var useSmooth = (R.opts.surf || 'classic') === 'smooth' && R.ensureSmooth();
+      if (useSmooth) {
+        R.drawSmooth(cam, time, aspect);
+      }
       var gl2 = gl;
-      // --- splat pass
+      if (!useSmooth) {
+      // --- splat pass (classic)
       gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.fbo);
       gl2.viewport(0, 0, R.w, R.h);
       gl2.clearColor(0, 0, 0, 0);
@@ -750,7 +930,9 @@
       gl2.uniform1f(R.uSplat.uOrient, R.opts.orient);
 
       gl2.drawArraysInstanced(gl2.TRIANGLE_STRIP, 0, 4, R.count);
+      }
 
+      R.coverBoost = (R.opts.surf === 'smooth' && useSmooth) ? 1.0 : R.opts.coverBoost;
       // --- composite pass: HDR scene -> LDR texture
       gl2.bindFramebuffer(gl2.FRAMEBUFFER, R.ldrFbo);
       gl2.viewport(0, 0, R.w, R.h);
@@ -926,8 +1108,7 @@
     };
 
     R.coverBoost = R.opts.coverBoost;
-    R.createResources();
-    ER.render.instance = R;
+    R.createResources();    ER.render.instance = R;
     return R;
   }
 

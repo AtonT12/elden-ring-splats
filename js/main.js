@@ -50,7 +50,8 @@
     dens: qp.get('dens') === '1' ? 1 : qp.get('dens') === '0' ? 0 : null,
     comp: qp.get('comp') === '1' ? 1 : qp.get('comp') === '0' ? 0 : null,
     ofloor: (function () { var v = qFloat('ofloor'); return v === null ? null : C.clamp(v, 0.3, 0.7); })(),
-    cb: (function () { var v = qFloat('cb'); return v === null ? null : C.clamp(v, 1.0, 2.5); })()
+    cb: (function () { var v = qFloat('cb'); return v === null ? null : C.clamp(v, 1.0, 2.5); })(),
+    surf: qp.get('surf') === 'smooth' ? 'smooth' : 'classic'
   };
 
   /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -166,6 +167,7 @@
     if (Q.comp !== null) R.opts.comp = Q.comp;
     if (Q.ofloor !== null) R.opts.oriFloor = Q.ofloor;
     if (Q.cb !== null) R.opts.coverBoost = Q.cb;
+    R.opts.surf = Q.surf;
     R.coverBoost = R.opts.coverBoost;
     if (!Q.orient) R.opts.orient = 0;
     if (!Q.aa) R.opts.aa = 0;
