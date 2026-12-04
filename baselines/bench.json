@@ -1,0 +1,12 @@
+{
+  "capturedAt": "2026-12-03",
+  "quality": 3,
+  "benchFrames": 120,
+  "internal": [1073, 900],
+  "renderer": "ANGLE (Intel, Intel(R) UHD Graphics, D3D11)",
+  "realms": {
+    "erdtree": { "latencyMs": 13.88, "throughputMs": 11.59, "sortMs": 1.83, "genMs": 1428 },
+    "limgrave": { "latencyMs": 10.68, "throughputMs": 8.27, "sortMs": 2.15, "genMs": 931 },
+    "caelid": { "latencyMs": 10.91, "throughputMs": 9.24, "sortMs": 1.77, "genMs": 1165 }
+  }
+}

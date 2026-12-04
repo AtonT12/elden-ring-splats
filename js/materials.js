@@ -33,22 +33,37 @@
         wear: clamp(src.wear, 0, 1, 0),
         moss: clamp(src.moss, 0, 1, 0),
         erosion: clamp(src.erosion, 0, 1, 0),
-        solid: !!src.solid
+        solid: !!src.solid,
+        doubleSided: !!src.doubleSided,
+        pass: src.pass === undefined ? undefined : src.pass
       };
       params[i * 4] = rec.roughness;
       params[i * 4 + 1] = rec.metalness;
       params[i * 4 + 2] = rec.wetness;
       params[i * 4 + 3] = rec.emissive;
       if (rec.solid) flags[i] |= 1;
+      if (rec.doubleSided) flags[i] |= 2;
       byKey[key] = rec;
       ids[key] = i;
       list.push(rec);
     }
-    return { byKey: byKey, list: list, ids: ids, params: params, flags: flags };
+    var flagsF = new Float32Array(MAX_MATERIALS);
+    for (var f = 0; f < MAX_MATERIALS; f++) flagsF[f] = flags[f];
+    return { byKey: byKey, list: list, ids: ids, params: params, flags: flags, flagsF: flagsF };
+  }
+
+  function classifyPoint(rec, alpha, ani) {
+    if (ani !== 0 && ani !== undefined && ani !== null) return 2;
+    if (rec && rec.pass !== undefined && rec.pass !== null) return rec.pass;
+    var key = rec && rec.key ? rec.key : '';
+    if (key.indexOf('FAR') === 0) return 0;
+    if (rec && (rec.solid || rec.doubleSided) && alpha >= 0.7) return 1;
+    return 2;
   }
 
   ER.materials = {
     MAX_MATERIALS: MAX_MATERIALS,
-    normalize: normalize
+    normalize: normalize,
+    classifyPoint: classifyPoint
   };
 })(window.ER = window.ER || {});

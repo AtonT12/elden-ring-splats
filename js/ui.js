@@ -243,7 +243,6 @@
           setToggle(el.tDither, false);
           ER.bus.emit('toggle', { key: 'ditherOn', value: false });
         }
-        ER.bus.emit('param', { key: 'ditherAmount', value: v });
       });
 
     /* ---- toggles ---- */

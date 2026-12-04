@@ -7,6 +7,14 @@
   var G = ER.geometry;
 
   /* ---------- budget splitter ---------- */
+  function ladder(s, steps, w) {
+    var i = 0;
+    while (i + 1 < steps.length && s > steps[i + 1].th) i++;
+    var out = { k: steps[i].k, m: null, t: 0 };
+    if (i > 0 && s < steps[i].th + w) { out.m = steps[i - 1].k; out.t = 0.5 * (1 - (s - steps[i].th) / w); }
+    else if (i + 1 < steps.length && s > steps[i + 1].th - w) { out.m = steps[i + 1].k; out.t = 0.5 * (1 - (steps[i + 1].th - s) / w); }
+    return out;
+  }
   function alloc(sizes, n) {
     var sum = 0, i;
     for (i = 0; i < sizes.length; i++) sum += sizes[i];
@@ -43,8 +51,12 @@
       o = o || {};
       var mat = o.mat || 'ROCK', inflate = o.inflate === undefined ? 1 : o.inflate;
       var jit = o.jit === undefined ? 0 : o.jit;
+      var s = G.lds(rng), uv = [0, 0];
       for (var i = 0; i < n; i++) {
-        dir3(rng, _d);
+        s(uv);
+        var u = 2 * uv[0] - 1, th = uv[1] * TAU;
+        var sq = Math.sqrt(Math.max(0, 1 - u * u));
+        _d[0] = sq * Math.cos(th); _d[1] = u; _d[2] = sq * Math.sin(th);
         var k = inflate * (1 - jit * rng());
         var x = cx + _d[0] * rx * k, y = cy + _d[1] * ry * k, z = cz + _d[2] * rz * k;
         var nx = _d[0] / rx, ny = _d[1] / ry, nz = _d[2] / rz;
@@ -74,21 +86,22 @@
       var aSide = Math.PI * (r0 + r1) * slant;
       var aB = Math.PI * r0 * r0, aT = Math.PI * r1 * r1;
       var sz = caps ? [aSide, aB, aT] : [1, 0, 0];
-      var q = alloc(sz, n);
+      var q = alloc(sz, n), uv = [0, 0];
       var i, t, ang, rr, py, nx, ny, nz;
+      var sSide = G.lds(rng), sBot = G.lds(rng), sTop = G.lds(rng);
       for (i = 0; i < q[0]; i++) {
-        t = rng(); ang = rng() * TAU;
+        sSide(uv); t = uv[0]; ang = uv[1] * TAU;
         rr = r0 + (r1 - r0) * t; py = y0 + t * h;
         nx = Math.cos(ang) * h; nz = Math.sin(ang) * h; ny = r0 - r1;
         var l = 1 / (Math.hypot(nx, ny, nz) || 1);
         push(cx + Math.cos(ang) * rr, py, cz + Math.sin(ang) * rr, nx * l, ny * l, nz * l, mat);
       }
       for (i = 0; i < q[1]; i++) {
-        ang = rng() * TAU; rr = r0 * Math.sqrt(rng());
+        sBot(uv); ang = uv[1] * TAU; rr = r0 * Math.sqrt(uv[0]);
         push(cx + Math.cos(ang) * rr, y0, cz + Math.sin(ang) * rr, 0, -1, 0, mat);
       }
       for (i = 0; i < q[2]; i++) {
-        ang = rng() * TAU; rr = r1 * Math.sqrt(rng());
+        sTop(uv); ang = uv[1] * TAU; rr = r1 * Math.sqrt(uv[0]);
         push(cx + Math.cos(ang) * rr, y1, cz + Math.sin(ang) * rr, 0, 1, 0, mat);
       }
     },
@@ -99,16 +112,17 @@
       var mat = o.mat || 'STONE', cap = o.cap !== false;
       var slant = Math.hypot(r, h), aSide = Math.PI * r * slant, aCap = Math.PI * r * r;
       var q = alloc(cap ? [aSide, aCap] : [1, 0], n);
-      var i, t, ang, rr, py, nx, ny, nz, l;
+      var i, t, ang, rr, py, nx, ny, nz, l, uv = [0, 0];
+      var sSide = G.lds(rng), sCap = G.lds(rng);
       for (i = 0; i < q[0]; i++) {
-        t = Math.sqrt(rng()); ang = rng() * TAU;
+        sSide(uv); t = Math.sqrt(uv[0]); ang = uv[1] * TAU;
         rr = r * (1 - t); py = y0 + t * h;
         nx = Math.cos(ang) * h; nz = Math.sin(ang) * h; ny = r;
         l = 1 / (Math.hypot(nx, ny, nz) || 1);
         push(cx + Math.cos(ang) * rr, py, cz + Math.sin(ang) * rr, nx * l, ny * l, nz * l, mat);
       }
       for (i = 0; i < q[1]; i++) {
-        ang = rng() * TAU; rr = r * Math.sqrt(rng());
+        sCap(uv); ang = uv[1] * TAU; rr = r * Math.sqrt(uv[0]);
         push(cx + Math.cos(ang) * rr, y0, cz + Math.sin(ang) * rr, 0, -1, 0, mat);
       }
     },
@@ -162,11 +176,13 @@
       var mat = o.mat || 'STONE';
       var hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
       var w = [hx * hy, hx * hy, hx * hz, hx * hz, hy * hz, hy * hz];
-      var q = alloc(w, n), i, k;
+      var q = alloc(w, n), i, k, uv = [0, 0], Sf = [];
+      for (k = 0; k < 6; k++) Sf[k] = G.lds(rng);
       var ca = Math.cos(yaw), sa = Math.sin(yaw);
       for (k = 0; k < 6; k++) {
         for (i = 0; i < q[k]; i++) {
-          var a = rng() * 2 - 1, b = rng() * 2 - 1;
+          Sf[k](uv);
+          var a = uv[0] * 2 - 1, b = uv[1] * 2 - 1;
           var lx, ly, lz, nx, ny, nz;
           if (k < 2) {            // +z / -z
             lx = a * hx; ly = b * hy; lz = k ? -hz : hz;
@@ -184,57 +200,35 @@
       }
     },
 
-    /* heightfield over a disc; jittered grid, exact count */
+    /* heightfield over a disc; R2 low-discrepancy with rejection, exact count */
     heightfield: function (rng, n, R, hfn, push, o) {
       o = o || {};
-      var mat = o.mat || 'GROUND';
-      var edge = o.edge || null;
-      var cover = edge ? 0.84 : 1;
-      var cell = Math.sqrt(Math.PI * R * R * cover * cover / Math.max(1, n)) * 1.03;
-      var side = Math.ceil((2 * R) / cell) + 1;
-      var made = 0, i, j, e = 0.06;
-      var nx, ny, nz, l, gx, gz;
-      var candidates = [];
-
-      // Collect the complete valid grid before spending the quota. Breaking
-      // row-major order would cut a straight missing edge across the island
-      // whenever the quota is smaller than the raw candidate count.
-      for (j = 0; j < side; j++) {
-        for (i = 0; i < side; i++) {
-          var x = -R + (i + rng()) * cell;
-          var z = -R + (j + rng()) * cell;
-          var lim = edge ? R * edge(Math.atan2(z, x)) : R;
-          if (x * x + z * z > lim * lim) continue;
-          candidates.push(x, z);
-        }
-      }
-
-      function emitAt(x, z) {
-        gx = (hfn(x + e, z) - hfn(x - e, z)) / (2 * e);
-        gz = (hfn(x, z + e) - hfn(x, z - e)) / (2 * e);
-        nx = -gx; ny = 1; nz = -gz;
-        l = 1 / Math.hypot(nx, ny, nz);
-        var py = hfn(x, z);
-        push(x, py, z, nx * l, ny * l, nz * l,
-          o.matFn ? o.matFn(x, py, z, nx * l, ny * l, nz * l) : mat);
+      var mat = o.mat || 'GROUND', edge = o.edge || null, e = 0.06;
+      var slopeW = o.slopeDensity === undefined ? 0.6 : o.slopeDensity;
+      var next = G.lds(rng), uv = [0, 0], made = 0, k = 0, maxK = n * 12 + 256;
+      var st = o.stats || (o.stats = {}); st.draws = 0; st.fallback = 0;
+      function emit(x, z, py, gx, gz) {
+        var l = 1 / Math.hypot(gx, 1, gz), nx = -gx * l, nz = -gz * l;
+        var mm = o.matFn ? o.matFn(x, py, z, nx, l, nz) : mat;
+        if (typeof mm === 'string') push(x, py, z, nx, l, nz, mm);
+        else push(x, py, z, nx, l, nz, mm.k, 1, 1, 0, undefined, mm.m, mm.t);
         made++;
       }
-
-      var candCount = candidates.length / 2;
-      if (candCount >= n) {
-        for (i = 0; i < n; i++) {
-          var pick = Math.min(candCount - 1, Math.floor(i * candCount / n));
-          emitAt(candidates[pick * 2], candidates[pick * 2 + 1]);
-        }
-      } else {
-        for (i = 0; i < candCount; i++) emitAt(candidates[i * 2], candidates[i * 2 + 1]);
-        // the grid can fall a few cells short at the disc rim — top it up
-        var guard = 0;
-        while (made < n && guard++ < n * 4) {
-          var a = rng() * TAU, rr = Math.sqrt(rng());
-          var lim2 = edge ? R * edge(a) : R;
-          emitAt(Math.cos(a) * rr * lim2, Math.sin(a) * rr * lim2);
-        }
+      while (made < n && k++ < maxK) {
+        next(uv); st.draws++;
+        var x = (uv[0] * 2 - 1) * R, z = (uv[1] * 2 - 1) * R;
+        var lim = edge ? R * edge(Math.atan2(z, x)) : R;
+        if (x * x + z * z > lim * lim) continue;
+        var gx = (hfn(x + e, z) - hfn(x - e, z)) / (2 * e), gz = (hfn(x, z + e) - hfn(x, z - e)) / (2 * e);
+        var area = Math.min(3, Math.sqrt(1 + gx * gx + gz * gz));
+        if (slopeW > 0 && rng() > Math.pow(area / 3, slopeW)) continue;
+        emit(x, z, hfn(x, z), gx, gz);
+      }
+      while (made < n) {
+        st.fallback++;
+        var a = rng() * TAU, rr = Math.sqrt(rng()), lm = edge ? R * edge(a) : R;
+        var fx = Math.cos(a) * rr * lm, fz = Math.sin(a) * rr * lm;
+        emit(fx, fz, hfn(fx, fz), (hfn(fx + e, fz) - hfn(fx - e, fz)) / (2 * e), (hfn(fx, fz + e) - hfn(fx, fz - e)) / (2 * e));
       }
       return made;
     },
@@ -244,10 +238,12 @@
       o = o || {};
       var mat = o.mat || 'CLIFF';
       var edge = o.edge || null;
-      var i, th, t, rr, y;
+      var i, th, t, rr, y, uv = [0, 0];
+      var s = G.lds(rng);
       for (i = 0; i < n; i++) {
-        th = rng() * TAU;
-        t = Math.pow(rng(), 0.52);
+        s(uv);
+        th = uv[0] * TAU;
+        t = Math.pow(uv[1], 0.52);
         var re = edge ? R * edge(th) : R;
         var top = topFn(Math.cos(th) * re, Math.sin(th) * re);
         y = C.lerp(yBot, top, t);
@@ -315,11 +311,17 @@
       o = o || {};
       var mat = o.mat || 'CLOTH';
       var ca = Math.cos(yaw), sa = Math.sin(yaw);
+      var s = G.lds(rng), uv = [0, 0];
       for (var i = 0; i < n; i++) {
-        var u = rng() * 2 - 1, v = rng();
+        s(uv);
+        var u = uv[0] * 2 - 1, v = uv[1];
         var sag = 0.12 * w * (1 - v) * Math.sin(u * 3.1);
-        push(cx + u * w * 0.5 * ca + sag * sa, cy - v * h, cz - u * w * 0.5 * sa + sag * ca,
-             0, 1, 0, mat);
+        var px = cx + u * w * 0.5 * ca + sag * sa, py = cy - v * h, pz = cz - u * w * 0.5 * sa + sag * ca;
+        var slope = 0.744 * (1 - v) * Math.cos(u * 3.1);
+        var dsy = 0.12 * w * Math.sin(u * 3.1) / h;
+        var nx = sa - slope * ca, nz = ca + slope * sa, ny = -dsy;
+        var nl = 1 / (Math.hypot(nx, ny, nz) || 1);
+        push(px, py, pz, nx * nl, ny * nl, nz * nl, mat);
       }
     }
   };
@@ -372,12 +374,16 @@
     };
 
     var terrainMat = function (x, y, z, nx, ny, nz) {
-      var slope = 1 - ny;
-      var grain = C.noise2(x * 0.52 + 1.3, z * 0.52 - 2.1, 301);
-      if (slope > 0.44 || grain > 0.83) return 'STONE_DK';
-      if (slope > 0.28 || grain < 0.18) return 'CLIFF';
+      var le = 0.45;
+      var gxl = (ground(x + le, z) - ground(x - le, z)) / (2 * le);
+      var gzl = (ground(x, z + le) - ground(x, z - le)) / (2 * le);
+      var nyL = 1 / Math.hypot(gxl, 1, gzl);
+      var s = 1 - nyL;
+      var grain = C.noise2(x * 0.3 + 1.3, z * 0.3 - 2.1, 301);
       if (y > 2.0 && grain > 0.62) return 'STONE';
-      return 'GROUND';
+      if (grain > 0.83) return 'STONE_DK';
+      if (grain < 0.18) return 'CLIFF';
+      return ladder(s, [{ k: 'GROUND' }, { th: 0.28, k: 'CLIFF' }, { th: 0.44, k: 'STONE_DK' }], 0.04);
     };
 
     var cliffMat = function (y, th, t) {
@@ -680,21 +686,21 @@
                 '#6b4a3c', '#82694a', '#9e875e', '#c1a66e', '#dcc283', '#f2dda3',
                 '#fff1c7', '#7a8490', '#4d5868', '#a9664c'],
       mats: {
-        GROUND: { color: '#705c40', r: 0.165, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52, moss: 0.18, wear: 0.25 },
-        PATH: { color: '#9a8566', r: 0.135, a: 0.97, vary: 1, strata: 0.22, nJit: 0.38 },
-        MOSS: { color: '#586044', r: 0.135, a: 0.72, vary: 1, nJit: 0.34 },
-        CLIFF: { color: '#53403a', r: 0.165, a: 0.98, vary: 1, strata: 0.85, nJit: 0.42, erosion: 0.30 },
-        BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.82, erosion: 0.35, moss: 0.06, roughness: 0.90 },
-        BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.78, roughness: 0.93 },
-        STONE: { color: '#cfc2a6', r: 0.148, a: 0.98, vary: 1, strata: 0.5, nJit: 0.28, wear: 0.45, erosion: 0.25, moss: 0.08 },
-        STONE_DK: { color: '#948369', r: 0.150, a: 0.98, strata: 0.65, nJit: 0.30, wear: 0.30, erosion: 0.40 },
-        GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35, roughness: 0.38, metalness: 0.35 },
+        GROUND: { color: '#705c40', r: 0.165, a: 0.98, vary: 1, strata: 0.45, nJit: 0.30, moss: 0.18, wear: 0.25, solid: true },
+        PATH: { color: '#9a8566', r: 0.135, a: 0.97, vary: 1, strata: 0.22, nJit: 0.22, solid: true },
+        MOSS: { color: '#586044', r: 0.135, a: 0.72, vary: 1, nJit: 0.20 },
+        CLIFF: { color: '#53403a', r: 0.165, a: 0.98, vary: 1, strata: 0.85, nJit: 0.24, erosion: 0.30, solid: true },
+        BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.48, erosion: 0.35, moss: 0.06, roughness: 0.90, solid: true },
+        BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.45, roughness: 0.93, solid: true },
+        STONE: { color: '#cfc2a6', r: 0.148, a: 0.98, vary: 1, strata: 0.5, nJit: 0.16, wear: 0.45, erosion: 0.25, moss: 0.08, solid: true },
+        STONE_DK: { color: '#948369', r: 0.150, a: 0.98, strata: 0.65, nJit: 0.17, wear: 0.30, erosion: 0.40, solid: true },
+        GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35, roughness: 0.38, metalness: 0.35, solid: true },
         CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16, roughness: 0.65 },
         LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12, roughness: 0.55 },
         MOTE: { color: '#fff2c8', r: 0.040, a: 0.36, glow: 1.50 },
         MIST: { color: '#cba67c', r: 2.3, a: 0.028, noAO: true },
-        CLOTH: { color: '#8f322f', r: 0.075, a: 0.94, roughness: 0.88 },
-        BANNER: { color: '#7e2b2a', r: 0.075, a: 0.94 },
+        CLOTH: { color: '#8f322f', r: 0.075, a: 0.94, roughness: 0.88, doubleSided: true },
+        BANNER: { color: '#7e2b2a', r: 0.075, a: 0.94, doubleSided: true },
         WINDOW: { color: '#ffdc9c', r: 0.052, a: 0.62, glow: 1.65 },
         FAR: { color: '#5c4756', r: 0.92, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#3f3040', r: 1.25, a: 0.36, noAO: true }
@@ -970,7 +976,7 @@
             for (var i = 0; i < 5; i++) {
               var a = 0.5 + i * 1.2, R = 8.0;
               var x = Math.cos(a) * R, z = Math.sin(a) * R;
-              gen.cloth(rng, Math.round(n / 5), x, ground(x, z) + 3.6, z, 0.7, 1.9, -a, b.push, { mat: 'CLOTH' });
+              gen.cloth(rng, Math.round(n / 5), x, ground(x, z) + 3.6, z, 0.7, 1.9, Math.PI / 2 - a, b.push, { mat: 'CLOTH' });
             }
           } }
       ],
@@ -1021,12 +1027,15 @@
     };
 
     var terrainMat = function (x, y, z, nx, ny, nz) {
-      var slope = 1 - ny;
-      var grain = C.noise2(x * 0.63 - 2.7, z * 0.63 + 4.2, 313);
-      if (slope > 0.48 || grain > 0.86) return 'STONE_DK';
-      if (slope > 0.30) return 'CLIFF';
+      var le = 0.45;
+      var gxl = (ground(x + le, z) - ground(x - le, z)) / (2 * le);
+      var gzl = (ground(x, z + le) - ground(x, z - le)) / (2 * le);
+      var nyL = 1 / Math.hypot(gxl, 1, gzl);
+      var s = 1 - nyL;
+      var grain = C.noise2(x * 0.3 - 2.7, z * 0.3 + 4.2, 313);
+      if (grain > 0.86) return 'STONE_DK';
       if (grain > 0.74) return 'STONE_DK';
-      return 'GROUND';
+      return ladder(s, [{ k: 'GROUND' }, { th: 0.30, k: 'CLIFF' }, { th: 0.48, k: 'STONE_DK' }], 0.04);
     };
 
     var cliffMat = function (y, th, t) {
@@ -1153,23 +1162,23 @@
                 '#385150', '#4a615a', '#5f7468', '#7b8a78', '#97a08a', '#b3b8a0',
                 '#d2d4bd', '#eef0dc', '#2f3f4e', '#c98a4a'],
       mats: {
-        GROUND: { color: '#5f6f4b', r: 0.160, a: 0.98, vary: 1, nJit: 0.52, moss: 0.22, wear: 0.15, roughness: 0.94, wetness: 0.42 },
-        CLIFF: { color: '#3f4d48', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.36, erosion: 0.30, roughness: 0.88, wetness: 0.35 },
-        STONE: { color: '#b4b3a2', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, wear: 0.35, moss: 0.18, roughness: 0.86, wetness: 0.25 },
-        STONE_DK: { color: '#565d56', r: 0.142, a: 0.98, strata: 0.65, nJit: 0.24, wear: 0.25, erosion: 0.25, roughness: 0.90, wetness: 0.30 },
-        WET_STONE: { color: '#7e8b86', r: 0.136, a: 0.98, strata: 0.35, nJit: 0.18, wear: 0.28, moss: 0.24, roughness: 0.42, wetness: 0.85 },
-        ROOF: { color: '#2f3b3e', r: 0.125, a: 0.97, roughness: 0.38, wetness: 0.80 },
-        TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45 },
-        PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.22, roughness: 0.90, wetness: 0.45 },
-        PINE_HI: { color: '#3c5643', r: 0.108, a: 0.90, nJit: 0.18, roughness: 0.82, wetness: 0.55 },
+        GROUND: { color: '#5f6f4b', r: 0.160, a: 0.98, vary: 1, nJit: 0.30, moss: 0.22, wear: 0.15, roughness: 0.94, wetness: 0.42, solid: true },
+        CLIFF: { color: '#3f4d48', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.21, erosion: 0.30, roughness: 0.88, wetness: 0.35, solid: true },
+        STONE: { color: '#b4b3a2', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, wear: 0.35, moss: 0.18, roughness: 0.86, wetness: 0.25, solid: true },
+        STONE_DK: { color: '#565d56', r: 0.142, a: 0.98, strata: 0.65, nJit: 0.14, wear: 0.25, erosion: 0.25, roughness: 0.90, wetness: 0.30, solid: true },
+        WET_STONE: { color: '#7e8b86', r: 0.136, a: 0.98, strata: 0.35, nJit: 0.10, wear: 0.28, moss: 0.24, roughness: 0.42, wetness: 0.85, solid: true },
+        ROOF: { color: '#2f3b3e', r: 0.125, a: 0.97, roughness: 0.38, wetness: 0.80, solid: true },
+        TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45, solid: true },
+        PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.13, roughness: 0.90, wetness: 0.45 },
+        PINE_HI: { color: '#3c5643', r: 0.108, a: 0.90, nJit: 0.10, roughness: 0.82, wetness: 0.55 },
         WATER: { color: '#6b8c91', r: 0.115, a: 0.55, wetness: 1.0, roughness: 0.16 },
         RAIN: { color: '#bdd3da', r: 0.025, a: 0.32, roughness: 0.10, wetness: 1.0 },
-        CLOTH: { color: '#822f37', r: 0.072, a: 0.93, roughness: 0.90, wetness: 0.55 },
+        CLOTH: { color: '#822f37', r: 0.072, a: 0.93, roughness: 0.90, wetness: 0.55, doubleSided: true },
         WINDOW: { color: '#ffd693', r: 0.052, a: 0.62, glow: 2.1, roughness: 0.35 },
         MOON: { color: '#e8efe4', r: 1.9, a: 0.055, glow: 1.35, roughness: 0.40 },
         MIST: { color: '#8ea29f', r: 2.5, a: 0.032, noAO: true },
-        MUD: { color: '#4a4438', r: 0.142, a: 0.98, vary: 1, nJit: 0.26, wetness: 0.72, roughness: 0.58 },
-        WET_GRASS: { color: '#3f5a44', r: 0.055, a: 0.90, nJit: 0.14, wetness: 0.60, roughness: 0.80 },
+        MUD: { color: '#4a4438', r: 0.142, a: 0.98, vary: 1, nJit: 0.15, wetness: 0.72, roughness: 0.58, solid: true },
+        WET_GRASS: { color: '#3f5a44', r: 0.055, a: 0.90, nJit: 0.08, wetness: 0.60, roughness: 0.80 },
         FAR: { color: '#3f5558', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#2a3c40', r: 1.28, a: 0.36, noAO: true }
       },
@@ -1558,17 +1567,19 @@
     };
 
     var terrainMat = function (x, y, z, nx, ny, nz) {
-      var slope = 1 - ny;
-      var grain = C.noise2(x * 0.57 + 3.8, z * 0.57 - 1.4, 331);
+      var le = 0.45;
+      var gxl = (ground(x + le, z) - ground(x - le, z)) / (2 * le);
+      var gzl = (ground(x, z + le) - ground(x, z - le)) / (2 * le);
+      var nyL = 1 / Math.hypot(gxl, 1, gzl);
+      var s = 1 - nyL;
+      var grain = C.noise2(x * 0.3 + 3.8, z * 0.3 - 1.4, 331);
       var ash = C.noise2(x * 0.21 - 2.6, z * 0.21 + 7.1, 127);
-      if (slope > 0.50) return 'RUST';
-      if (slope > 0.31) return 'CLIFF';
       if (grain > 0.92) return 'BONE';
       if (grain > 0.72) return 'PALE';
       if (ash > 0.64) return 'SOIL';
       if (grain < 0.07) return 'CHAR';
       if (grain < 0.20) return 'RUST';
-      return 'CRUST';
+      return ladder(s, [{ k: 'CRUST' }, { th: 0.31, k: 'CLIFF' }, { th: 0.50, k: 'RUST' }], 0.04);
     };
 
     var cliffMat = function (y, th, t) {
@@ -1705,21 +1716,21 @@
                 '#6d2817', '#86361d', '#a44724', '#bf5a2c', '#d97a3a', '#e8a15a',
                 '#cbb493', '#efe0c4', '#5a1a14', '#8e2a1c'],
       mats: {
-        CRUST: { color: '#3a2a24', r: 0.160, a: 0.98, vary: 1, strata: 0.45, nJit: 0.52, erosion: 0.35, wear: 0.20, roughness: 0.94, wetness: 0.12 },
-        CLIFF: { color: '#3a241f', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.34, erosion: 0.30, roughness: 0.90, wetness: 0.14 },
-        ROT_BARK: { color: '#2d231f', r: 0.105, a: 0.96, bark: 0.85, nJit: 0.68, erosion: 0.50, moss: 0.05, roughness: 0.90, wetness: 0.25 },
+        CRUST: { color: '#3a2a24', r: 0.160, a: 0.98, vary: 1, strata: 0.45, nJit: 0.30, erosion: 0.35, wear: 0.20, roughness: 0.94, wetness: 0.12, solid: true },
+        CLIFF: { color: '#3a241f', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.20, erosion: 0.30, roughness: 0.90, wetness: 0.14, solid: true },
+        ROT_BARK: { color: '#2d231f', r: 0.105, a: 0.96, bark: 0.85, nJit: 0.39, erosion: 0.50, moss: 0.05, roughness: 0.90, wetness: 0.25, solid: true },
         ASH: { color: '#6d6258', r: 0.078, a: 0.45, roughness: 0.90, wetness: 0.0 },
-        BONE: { color: '#8f8069', r: 0.098, a: 0.95, nJit: 0.18, wear: 0.35, roughness: 0.82, wetness: 0.15 },
+        BONE: { color: '#8f8069', r: 0.098, a: 0.95, nJit: 0.10, wear: 0.35, roughness: 0.82, wetness: 0.15, solid: true },
         SCARLET: { color: '#c84229', r: 0.125, a: 0.76, glow: 0.90, roughness: 0.68, wetness: 0.35 },
         SCARLET_HI: { color: '#e06a3d', r: 0.090, a: 0.82, glow: 1.15, roughness: 0.58, wetness: 0.30 },
         EMBER: { color: '#e67d3d', r: 0.048, a: 0.66, glow: 1.50, roughness: 0.30, wetness: 0.0 },
-        RUST: { color: '#684434', r: 0.128, a: 0.96, strata: 0.6, nJit: 0.22, erosion: 0.45, wear: 0.20, roughness: 0.88, wetness: 0.18 },
-        STONE: { color: '#7b6f5e', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.22, erosion: 0.30, wear: 0.30, roughness: 0.86, wetness: 0.12 },
+        RUST: { color: '#684434', r: 0.128, a: 0.96, strata: 0.6, nJit: 0.13, erosion: 0.45, wear: 0.20, roughness: 0.88, wetness: 0.18, solid: true },
+        STONE: { color: '#7b6f5e', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, erosion: 0.30, wear: 0.30, roughness: 0.86, wetness: 0.12, solid: true },
         GLOW: { color: '#ffb070', r: 0.05, a: 0.65, glow: 1.60, roughness: 0.35 },
-        SOIL: { color: '#4a372f', r: 0.148, a: 0.97, vary: 1, nJit: 0.42, roughness: 0.96, wetness: 0.10 },
-        PALE: { color: '#6e604e', r: 0.148, a: 0.97, vary: 1, nJit: 0.24, roughness: 0.92, wetness: 0.08 },
+        SOIL: { color: '#4a372f', r: 0.148, a: 0.97, vary: 1, nJit: 0.24, roughness: 0.96, wetness: 0.10, solid: true },
+        PALE: { color: '#6e604e', r: 0.148, a: 0.97, vary: 1, nJit: 0.14, roughness: 0.92, wetness: 0.08, solid: true },
         ROT: { color: '#7a251d', r: 0.135, a: 0.70, roughness: 0.42, wetness: 0.92 },
-        CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.38, roughness: 0.97, wetness: 0.04 },
+        CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.22, roughness: 0.97, wetness: 0.04, solid: true },
         HAZE: { color: '#6e2a20', r: 2.0, a: 0.022, noAO: true },
         FAR: { color: '#5c2a24', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#3f1a18', r: 1.28, a: 0.36, noAO: true }

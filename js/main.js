@@ -5,16 +5,16 @@
 
   var qp = new URLSearchParams(location.search);
   function qInt(name, fallback, lo, hi) {
-    if (qp.get(name) === null) return fallback;
-    var n = parseInt(qp.get(name), 10);
-    if (!isFinite(n)) n = fallback;
-    return C.clamp(n, lo, hi);
+    return C.parseIntStrict(qp.get(name), fallback, lo, hi);
   }
   function qNum(name, fallback, lo, hi) {
     if (qp.get(name) === null) return fallback;
     var n = parseFloat(qp.get(name));
     if (!isFinite(n)) n = fallback;
     return C.clamp(n, lo, hi);
+  }
+  function qFloat(name) {
+    return C.parseNumStrict(qp.get(name));
   }
   var Q = {
     realm: qp.get('realm'),
@@ -42,9 +42,24 @@
     grade: qp.get('grade') !== '0',
     far: qp.get('far') !== '0',
     terrain: qp.get('terrain') !== '0',
-    yaw: qp.get('yaw') ? parseFloat(qp.get('yaw')) : null,
-    pitch: qp.get('pitch') ? parseFloat(qp.get('pitch')) : null,
-    dist: qp.get('dist') ? parseFloat(qp.get('dist')) : null
+    yaw: qFloat('yaw'),
+    pitch: qFloat('pitch'),
+    dist: (function () { var d = qFloat('dist'); return (d !== null && d > 0) ? d : null; })(),
+    gain: (function () { var v = qFloat('gain'); return v === null ? null : C.clamp(v, 0.5, 2.5); })(),
+    back: qp.get('back') === '1' ? 1 : qp.get('back') === '0' ? 0 : null,
+    dens: qp.get('dens') === '1' ? 1 : qp.get('dens') === '0' ? 0 : null,
+    comp: qp.get('comp') === '1' ? 1 : qp.get('comp') === '0' ? 0 : null,
+    ofloor: (function () { var v = qFloat('ofloor'); return v === null ? null : C.clamp(v, 0.3, 0.7); })(),
+    cb: (function () { var v = qFloat('cb'); return v === null ? null : C.clamp(v, 1.0, 2.5); })(),
+    surf: qp.get('surf') === 'smooth' ? 'smooth' : 'classic'
+  };
+
+  /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
+     metric. Keep this in sync with baselines/roi.json. */
+  var COVER_ROI = {
+    erdtree: [0.20, 0.28, 0.80, 0.48],
+    limgrave: [0.20, 0.28, 0.80, 0.48],
+    caelid: [0.20, 0.28, 0.80, 0.48]
   };
 
   var app = {
@@ -131,7 +146,7 @@
       initialQuality = window.innerWidth >= 1100 ? 3 : 2;
     }
     R.setQuality(initialQuality);
-    R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : 0;
+    R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : Q.view === 'cover' ? 4 : 0;
     var startPixel = qp.get('pa') === '1';
     var startDitherAmount = qNum('dith', 0.6, 0, 1);
     var startDither = startPixel && startDitherAmount > 0;
@@ -144,8 +159,16 @@
     R.opts.pixelArt = startPixel ? 1 : 0;
     R.opts.dither = startDither ? startDitherAmount : 0;
     if (qp.get('fade')) R.opts.fade = qNum('fade', 1, 0, 1);
-    if (!Q.dof) R.opts.dof = 0;
-    if (!Q.bloom) R.opts.bloom = 0;
+    if (!Q.dof) R.features.dof = 0;
+    if (!Q.bloom) R.features.bloom = 0;
+    if (Q.gain !== null) R.opts.solidGain = Q.gain;
+    if (Q.back !== null) R.opts.back = Q.back;
+    if (Q.dens !== null) R.opts.dens = Q.dens;
+    if (Q.comp !== null) R.opts.comp = Q.comp;
+    if (Q.ofloor !== null) R.opts.oriFloor = Q.ofloor;
+    if (Q.cb !== null) R.opts.coverBoost = Q.cb;
+    R.opts.surf = Q.surf;
+    R.coverBoost = R.opts.coverBoost;
     if (!Q.orient) R.opts.orient = 0;
     if (!Q.aa) R.opts.aa = 0;
     if (!Q.grain) R.opts.grain = 0;
@@ -416,6 +439,26 @@
   }
 
   /* ---------------- deterministic benchmark ---------------- */
+  function benchBatch(n) {
+    var gl = R.gl, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), q = null;
+    gl.finish();
+    if (ext) { q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); }
+    var t0 = C.now();
+    for (var i = 0; i < n; i++) R.draw(cam, 0, R.w / R.h);
+    var cpuMs = (C.now() - t0) / n;
+    if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+    // A single readback forces the driver to finish all queued frames; on
+    // ANGLE/D3D11 gl.finish() alone can return before the GPU has drained.
+    var sync = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sync);
+    gl.finish();
+    var throughputMs = (C.now() - t0) / n, gpuMs = null;
+    if (q && !gl.getParameter(ext.GPU_DISJOINT_EXT) && gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) {
+      gpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6 / n;
+    }
+    return { throughputMs: throughputMs, cpuMs: cpuMs, gpuMs: gpuMs };
+  }
+
   function runBench() {
     app.autoQuality = false;
     app.paused = true;
@@ -423,16 +466,16 @@
     cam.auto = false;
     cam.paused = true;
     R.opts.animate = 0;
-    R.sort(cam);
+    R.sort(cam, 0);
     R.gl.finish();
 
     var sortN = Math.max(8, Math.round(Q.benchFrames / 8));
     var tSort = C.now();
-    for (var s = 0; s < sortN; s++) R.sort(cam);
+    for (var s = 0; s < sortN; s++) R.sort(cam, 0);
     R.gl.finish();
     var sortMs = (C.now() - tSort) / sortN;
 
-    R.sort(cam);
+    R.sort(cam, 0);
     R.gl.finish();
     var pixel = new Uint8Array(4);
     var gl = R.gl;
@@ -443,23 +486,57 @@
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     }
     gl.finish();
-    var frameMs = (C.now() - tDraw) / Q.benchFrames;
+    var latencyMs = (C.now() - tDraw) / Q.benchFrames;
+    var batch = benchBatch(Q.benchFrames);
     var result = {
       realm: app.realm,
       count: R.count,
       frames: Q.benchFrames,
       quality: R.quality,
       internal: [R.w, R.h],
-      frameMs: frameMs,
-      fps: 1000 / Math.max(frameMs, 0.0001),
+      frameMs: latencyMs,
+      latency: latencyMs,
+      throughputMs: batch.throughputMs,
+      cpuMs: batch.cpuMs,
+      gpuMs: batch.gpuMs,
+      fps: 1000 / Math.max(latencyMs, 0.0001),
+      fpsThroughput: 1000 / Math.max(batch.throughputMs, 0.0001),
       sortMs: sortMs,
       genMs: app.genMs,
       renderer: R.renderer,
       hdr: R.floatTarget
     };
     window.__bench = result;
-    document.title = 'BENCH ' + result.fps.toFixed(1) + ' FPS / ' + frameMs.toFixed(2) + ' ms';
+    document.title = 'BENCH ' + result.fpsThroughput.toFixed(1) + ' FPS / ' +
+      batch.throughputMs.toFixed(2) + ' ms (latency ' + latencyMs.toFixed(2) + ' ms)';
     ER.ui.debug(JSON.stringify(result, null, 2), Q.debug || true);
+  }
+
+  /* ---------------- coverage metric ---------------- */
+
+  function coverStats(roi) {
+    var gl = R.gl, prev = R.opts.viewMode, prevAnim = R.opts.animate, prevFade = R.opts.fade;
+    try {
+      R.opts.viewMode = 4; R.opts.animate = 0; R.opts.fade = 1;
+      R.sort(cam, 0); R.draw(cam, 0, R.w / R.h);
+      var x = Math.floor(roi[0] * R.w), y = Math.floor(roi[1] * R.h);
+      var w = Math.max(1, Math.floor((roi[2] - roi[0]) * R.w));
+      var h = Math.max(1, Math.floor((roi[3] - roi[1]) * R.h));
+      var buf = new Uint8Array(w * h * 4), n = w * h;
+      // readPixels must stay in this same synchronous task as the R.draw()
+      // above: without preserveDrawingBuffer the default framebuffer is
+      // cleared once presented, so moving either call to another frame/task
+      // would silently read back black.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      var hist = new Uint32Array(256), sum = 0, i;
+      for (i = 0; i < buf.length; i += 4) { hist[buf[i]]++; sum += buf[i]; }
+      var below = function (t) { var c = 0; for (var k = 0; k < t; k++) c += hist[k]; return c / n; };
+      var pct = function (p) { var c = 0, k = 0; for (; k < 256; k++) { c += hist[k]; if (c >= p * n) break; } return k / 255; };
+      return { hole: below(13), thin: below(230), mean: sum / n / 255, p05: pct(0.05), p50: pct(0.5) };
+    } finally {
+      R.opts.viewMode = prev; R.opts.animate = prevAnim; R.opts.fade = prevFade;
+    }
   }
 
   /* ---------------- layout ---------------- */
@@ -574,11 +651,32 @@
   }
   function wakeLoop() {
     if (app.state !== 'ready') return;
+    app.lowFor = 0; app.highFor = 0;
     if (softTimer) {
       clearTimeout(softTimer);
       softTimer = 0;
     }
     if (!rafId) rafId = requestAnimationFrame(loop);
+  }
+
+  function nextFrameDelay(s) {
+    return C.nextFrameDelay(s);
+  }
+
+  /* Live state -> nextFrameDelay inputs, kept as one named mapping so the
+     pause/wake wiring stays unit-testable. Paused freezes ALL ambient
+     motion: `animating` and `auto` are both gated on !app.paused, so an
+     idle-paused scene reaches delay -1 and the rAF loop actually stops
+     instead of busy-spinning at display rate. */
+  function frameDelayInputs(a, c, r) {
+    return {
+      animating: !a.paused && r.opts.animate > 0.5,
+      auto: c.auto && !a.paused,
+      tween: !!c.tween,
+      vYaw: c.vYaw, vPitch: c.vPitch, distDelta: c.tDist - c.dist,
+      dirtySort: a.dirtySort, needsDraw: a.needsDraw, forceDraw: a.forceDraw,
+      isSoftware: r.isSoftware
+    };
   }
 
   function loop(t) {
@@ -590,7 +688,8 @@
       scheduleLoop(R.isSoftware ? 320 : 0);
       return;
     }
-    var dt = Math.min(R.isSoftware ? 0.35 : 0.05, (now - lastT) / 1000);
+    var rawDt = (now - lastT) / 1000;
+    var dt = Math.min(R.isSoftware ? 0.35 : 0.05, rawDt);
     lastT = now;
 
     var animating = !app.paused && R.opts.animate > 0.5;
@@ -603,13 +702,16 @@
       // While orbiting, sort at a bounded rate. Once motion stops, a pending
       // dirty flag forces one final exact ordering before the frame is drawn.
       if ((app.dirtySort && !moved) || now - lastSort >= interval) {
-        R.sort(cam);
+        R.sort(cam, app.time);
         lastSort = now;
         app.dirtySort = false;
       }
     }
 
     var wantDraw = animating || moved || app.dirtySort || justResized || !app.paused || app.forceDraw;
+    if ((moved || animating || app.dirtySort || justResized || app.needsDraw || app.forceDraw) && R.accumReset) {
+      R.accumReset();
+    }
     var tDraw0 = C.now();
     if (wantDraw) {
       R.draw(cam, app.time, R.w / R.h);
@@ -627,7 +729,7 @@
     }
 
     // Ignore the first long frame after a tab switch or build pause.
-    if (dt < 0.5) {
+    if (rawDt < 0.25) {
       var measuredMs = R.isSoftware ? Math.max(16.7, drawCpuMs + R.sortMs) : dt * 1000;
       app.frameMs = app.frameMs * 0.9 + measuredMs * 0.1;
       app.fps = 1000 / Math.max(0.1, app.frameMs);
@@ -642,14 +744,13 @@
       autoQuality(now);
     }
 
-    if (R.isSoftware) {
-      var active = !!cam.tween || Math.abs(cam.vYaw) > 1e-4 || Math.abs(cam.vPitch) > 1e-4 ||
-                   Math.abs(cam.tDist - cam.dist) > 1e-2 || app.dirtySort || app.needsDraw;
-      if (active) scheduleLoop(110);
-      else if (!app.paused && (animating || cam.auto)) scheduleLoop(420);
-    } else {
-      scheduleLoop(0);
+    var delay = nextFrameDelay(frameDelayInputs(app, cam, R));
+    if (delay < 0 && R.accumK !== undefined && R.accumK < 16 && !R.isSoftware && !animating && !app.paused) {
+      delay = 0;
+      app.needsDraw = true;
+      wantDraw = true;
     }
+    if (delay >= 0) scheduleLoop(delay);
   }
 
   function autoQuality(now) {
@@ -682,7 +783,7 @@
 
   /* ---------------- selftest ---------------- */
   function selftest() {
-    var pass = 0, fail = 0, lines = [];
+    var pass = 0, fail = 0, lines = [], coverLine = '';
     function ok(name, cond) {
       if (cond) { pass++; } else { fail++; lines.push('FAIL ' + name); }
     }
@@ -738,17 +839,17 @@
         }
       }
       ok('cloud material ids valid', matsValid);
-      ok('splat programs linked', !!R.progSplat && !!R.progPost);
-      var targetsOk = !!R.postTargets && R.postTargets.length === 4;
+      ok('splat programs linked', !!R.progSplat && !!R.progComposite && !!R.progFinal);
+      var targetsOk = !!R.fbo && !!R.ldrFbo && !!R.fboTex && !!R.ldrTex;
       if (targetsOk) {
-        for (var ti = 0; ti < R.postTargets.length; ti++) {
-          R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.postTargets[ti].fbo);
-          if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
-        }
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.fbo);
+        if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
+        R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, R.ldrFbo);
+        if (R.gl.checkFramebufferStatus(R.gl.FRAMEBUFFER) !== R.gl.FRAMEBUFFER_COMPLETE) targetsOk = false;
         R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null);
       }
       ok('post targets complete', targetsOk);
-      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 8 && R.glCounts.framebuffers === 5 && R.glCounts.buffers === 2);
+      ok('GL resource counts stable', !!R.glCounts && R.glCounts.textures === 5 && R.glCounts.framebuffers === 3 && R.glCounts.buffers === 2);
       var cloud = R.cloud;
       ok('cloud count exact', cloud.count === app.count && R.count === app.count);
       ok('cloud hash present', /^[0-9A-F]{8}$/.test(cloud.hash || ''));
@@ -763,15 +864,16 @@
         return isFinite(cloud.pos[tail * 3 + 2]) && isFinite(cloud.alp[tail]);
       })());
 
+      R.sort(cam, 0);
       var ord = R.orderArr, n = R.count, mono = true;
-      var p = R.cloud.pos, eye = cam.eye();
+      var eye = cam.eye();
       var fx = cam.target[0] - eye[0], fy = cam.target[1] - eye[1], fz = cam.target[2] - eye[2];
       var fl = 1 / Math.hypot(fx, fy, fz);
       fx *= fl; fy *= fl; fz *= fl;
       var prev = 1e9, i, d;
       for (i = 0; i < n; i += 97) {
-        var o = ord[i] * 3;
-        d = (p[o] - eye[0]) * fx + (p[o + 1] - eye[1]) * fy + (p[o + 2] - eye[2]) * fz;
+        var sp = ER.sample.sortPosition(R.cloud, ord[i], 0, false);
+        d = (sp[0] - eye[0]) * fx + (sp[1] - eye[1]) * fy + (sp[2] - eye[2]) * fz;
         // Points behind the camera share the near clamp bucket and are never
         // visible; only visible depth ordering is part of the rendering contract.
         if (d < 0) continue;
@@ -785,16 +887,28 @@
         for (k = 0; k < n; k++) if (!seen[k]) return false;
         return true;
       })());
+
+      var cov = coverStats(COVER_ROI[app.realm]);
+      window.__cover = {};
+      window.__cover[app.realm] = cov;
+      ok('coverage metric sane', cov.mean > 0 && cov.mean <= 1 &&
+        cov.hole >= 0 && cov.hole <= 1 && cov.thin >= cov.hole && cov.thin <= 1);
+      coverLine = '\ncover ' + app.realm +
+        ' hole=' + (cov.hole * 100).toFixed(1) + '%' +
+        ' thin=' + (cov.thin * 100).toFixed(1) + '%' +
+        ' mean=' + (cov.mean * 100).toFixed(1) + '%';
+      R.draw(cam, 0, R.w / R.h);
+      ok('coverBoost uploaded', Math.abs(R.gl.getUniform(R.progPost, R.uPost.uCoverBoost) - R.coverBoost) < 1e-6);
     }
 
     var txt = 'SELFTEST  PASS ' + pass + '  FAIL ' + fail +
       (fail ? '\n' + lines.join('\n') : '\nall checks green') +
-      '\nrenderer ' + (R ? R.renderer : 'n/a');
+      '\nrenderer ' + (R ? R.renderer : 'n/a') + coverLine;
     ER.ui.debug(txt, true);
     document.title = 'SELFTEST ' + pass + '/' + (pass + fail);
   }
 
-  ER.app = { boot: boot, app: app, selftest: selftest };
+  ER.app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI };
   if (Q.selftest) {
     window.addEventListener('load', function () {
       var tries = 0;

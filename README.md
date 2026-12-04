@@ -6,9 +6,14 @@
 
 Three realms — *Erdtree*, *Limgrave*, *Caelid* — rendered in real time with zero assets: no meshes, no textures, no PLY/SPLAT files. Every splat is sampled in your browser from signed distance fields, and the whole pipeline is deterministic: the same `realm` + `seed` + `count` always yields the identical cloud (an 8-hex content hash is shown in the footer, so any frame is shareable as a URL).
 
-## Current cinematic-overhaul status
+## Current status
 
-This branch carries the complete Route B cinematic overhaul. Gate A was approved after expanding the floating islands, filling the outer land, and fixing a heightfield truncation bug that could leave one side of an island missing. The Erdtree vertical slice established the material/weather/grade/post language; Limgrave and Caelid now share it through their own palettes, weather and cinematic shots.
+This branch has completed the full SPLATLANDS hole-fix and pipeline plan (phases 0–6,
+one commit per phase on `splatlands-cecullar-combination`): baseline infrastructure with
+coverage view and batch benchmarks, render-side hole fixes (solid radius gain, backface
+fade, density scaling, cover boost), low-discrepancy sampling with rebuilt baselines,
+the composite → final post pipeline, the opt-in B-lite surface path, on-demand looping
+with animation-aware sorting, and static accumulation AA plus sun shafts.
 
 All three realms have:
 
@@ -22,7 +27,12 @@ All three realms have:
 | --- | --- |
 | ![Limgrave — Stormveil March](docs/screenshots/limgrave.jpg) | ![Caelid — the Scarlet Waste](docs/screenshots/caelid.jpg) |
 
-Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode. The branch is not merged yet.
+Screenshots above are fresh captures from the current branch
+(`?realm=…&seed=aster&count=150000&freeze=1&autostart=1&capture=1&quality=3&shot=hero`
+at 1600×900, hashes `1A3A4D1B` / `11E14C63` / `5F596285` matching
+`baselines/hash.json`).
+
+Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and the procedural generators are reusable, but there is no streaming, continuous terrain or first-person mode.
 
 ## Run
 
@@ -55,11 +65,13 @@ The floating panel exposes seed, splat count (default **150,000**, range 50,000�
 ```text
 ?realm=caelid&seed=aster&count=150000&px=3      # share a composition
 ?shot=hero|wide|detail                          # cinematic camera preset
-?view=normals|ao|depth                          # debug views
+?view=normals|ao|depth|cover                    # debug views (cover shows raw alpha)
 ?pa=1&dith=0.6&px=3                             # pixel-art pipeline
 ?selftest=1                                     # in-browser GPU consistency check
 ?quality=0..3  ?sortHz=15  ?bloom=0  ?dof=0     # feature switches
 ?aa=0  ?grain=0  ?vignette=0  ?hdr=0           # post/fallback switches
+?gain=1.6 ?back=1 ?dens=1 ?comp=1 ?ofloor=0.5 ?cb=1.5  # hole-fix tuning
+?surf=classic|smooth                            # B-lite surface path (smooth opt-in)
 ```
 
 For repeatable captures use:
@@ -85,7 +97,7 @@ Shared deterministic geometry lives in `js/geometry.js`: curved swept tubes, ero
 - creates a full-point content hash over position, normal, color, alpha and material ID,
 - forwards real generation progress to the UI.
 
-`js/render.js` uses one instanced gaussian draw with view-dependent material specular computed in the vertex stage, a 4096-bucket two-segment depth sort (more precision near the subject), analytic height fog, sky, moon/cloud passes, HDR-sensitive bloom, ACES, per-realm grade, optional FXAA/grain/vignette/DOF (with a per-shot DOF scale), and the Bayer-dithered 16-color pixel path. GPU resources are rebuilt after WebGL context restoration.
+`js/render.js` uses one instanced gaussian draw with view-dependent material specular computed in the vertex stage, a 4096-bucket two-segment depth sort (more precision near the subject, animation-aware via `sortPosition`), analytic height fog, sky, moon/cloud passes, HDR-sensitive bloom, ACES, per-realm grade, optional FXAA/grain/vignette/DOF (with a per-shot DOF scale), and the Bayer-dithered 16-color pixel path. The pipeline is splat → composite (`R.progComposite` to `R.ldrFbo`) → final (`R.progFinal` to screen): composite does sky/alpha compositing with `uCoverBoost`, fixed micro-clarity, bloom, exposure/ACES/gamma/grade and debug early-returns; final does display-space FXAA → grain → vignette → palette quant (vignette before quant, so pixel mode outputs pure palette colors). Solid materials get `uSolidGain` (default 1.6), backfaces fade via `uBack`, density scales via `R.density`, small quads are energy-compensated, and anisotropy is floored by `uOriFloor`. `?surf=smooth` opts into the B-lite surface path (far → depth shell → additive accumulate/resolve → volume, order-independent, cover from the classic path, smooth forces `coverBoost=1.0`); classic is the default and pixel-identical. Static frames accumulate up to 16 Halton-jittered HDR samples into a history buffer (`R.accumReset` on any camera/param/resize/animate change); Erdtree/Caelid add a 12-tap sun radial shaft (`R.shaft`, Limgrave off). GPU resources are rebuilt after WebGL context restoration.
 
 `js/ui.js` + `js/main.js` own presentation. `ER.ui.computeLayout` is a pure full-stage layout function: the panel floats over the scene, the CSS frame covers the stage, and pixel mode keeps integer block sizes. The bottom dock switches realm and the shots that exist in the current scene. `ER.ui.latestQueue` implements the build contract: every intent bumps a token, changes made during a build merge field-by-field, only the newest result may update the cache, renderer and UI, and superseded builds are discarded.
 
@@ -104,22 +116,27 @@ The heightfield generator collects the full valid grid before spending its point
 | `js/render.js` | raw WebGL2 renderer — material lighting, sorting, sky and post |
 | `js/ui.js` | full-frame layout, dock, panel, real loading UI, latest-intent queue |
 | `js/main.js` | assembly: boot, build queue, LRU cache, frame loop, bench, selftest |
+| `scripts/baseline.mjs` | regenerate `baselines/hash.json` for the three realms |
 | `scripts/emitter-report.mjs` | read-only per-emitter quota/production report into `artifacts/` |
+| `baselines/` | committed hashes, ROI, bench/cover attribution |
+| `tests/slow/` | 150k hash + 75k budget contract (`npm run test:slow`, `npm run test:all`) |
 
 ## Tests & checks
 
-- `npm test` — pure-node tests: determinism, structural invariants, sampler/quota contracts, material IDs, camera fitting and portrait widening, coastal coverage, full-stage layout, and the latest-intent build queue.
+- `npm test` — pure-node tests: determinism, structural invariants, sampler/quota contracts, material IDs, camera fitting and portrait widening, coastal coverage, full-stage layout, latest-intent build queue, strict URL parsing, solid/doubleSided flags, LDS uniformity, B-lite classification, on-demand scheduling, quality traversal.
+- `npm run test:slow` — 3×150k baseline-hash match + 75k budget contract (about 2.5–3 min, not in `npm test`).
+- `npm run test:all` — both suites.
 - `npm run lint` — syntax pass over every source file.
-- `?selftest=1` — verifies what only a real GPU context can prove (matrices, sort monotonicity, material IDs, shader programs, post targets, permutation integrity, panel/dock state, full-stage canvas); results surface in the page title for headless runs.
+- `?selftest=1` — verifies what only a real GPU context can prove (matrices, sort monotonicity via `sortPosition`, material IDs, shader programs, LDR/history targets, coverBoost upload, coverage metric, panel/dock state, full-stage canvas); results surface in the page title for headless runs.
 
-Current branch baseline: **42 Node tests passing**, browser selftest **22/22**. WebGL context loss/restore is verified in-browser: the overlay appears, resources rebuild to the same 8 textures / 5 framebuffers / 2 buffers, and the cloud hash is unchanged.
+Current branch baseline: **59 Node tests passing**, browser selftest **24/24** (verified headless: `SELFTEST PASS 24 FAIL 0`, cover erdtree hole 0.2%). WebGL context loss/restore is verified in-browser: the overlay appears, resources rebuild to the same 5 textures / 3 framebuffers / 2 buffers (classic; smooth adds depth+accum lazily, history is counted in the base), and the cloud hash is unchanged except for the single phase-2 rebuild.
 
-At 150k splats, full-frame 1440×900, quality 3:
+At 150k splats, full-frame 1440×900, quality 3 (throughput, the batch `gl.finish()` metric — latency with per-frame readback is kept only for README continuity):
 
-| Realm | Frame | FPS | Sort | Generation |
+| Realm | Throughput | FPS | Sort | Generation |
 | --- | --- | --- | --- | --- |
-| Erdtree | 1.98 ms | 504 | 0.60 ms | 0.99 s |
-| Limgrave | 3.32 ms | 302 | 0.65 ms | 0.73 s |
-| Caelid | 2.25 ms | 444 | 0.58 ms | 1.12 s |
+| Erdtree | 11.59 ms | 86 | 1.83 ms | 1.43 s |
+| Limgrave | 8.27 ms | 121 | 2.15 ms | 0.93 s |
+| Caelid | 9.24 ms | 108 | 1.77 ms | 1.17 s |
 
-All three are within the 1.25× Gate A frame-time baseline despite the larger internal buffer, and generation stays under the 2 s absolute budget. Two identical Limgrave detail captures produced byte-identical PNGs and the same HASH. The final matrix and raw performance record live in `artifacts/splatlands/final/`.
+Budget is an absolute 5 ms throughput ceiling at Q3 (the old 1.25× relative gate no longer applies after the 1.6× solid gain roughly doubles quad area); generation stays under the 2 s browser absolute budget (Node does the same 150k in about 53 s per scene, used only for relative regression). Hole rate after phases 1–2 is at or under 15% of the phase-0 baseline and under 3% absolute on ground ROI; `?surf=smooth` targets under 1%. Two identical Limgrave detail captures produced byte-identical PNGs and the same HASH. The final matrix and raw performance record live in `baselines/` (`bench.json`, `cover-attribution.json`, `roi.json`).

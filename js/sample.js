@@ -38,16 +38,12 @@
       B.cap = nc;
     }
 
-    B.push = function (x, y, z, nx, ny, nz, matKey, rScale, aScale, anim, phase) {
-      if (B.count >= B.cap) grow();
-      var i = B.count++, i3 = i * 3;
+    function getMat(matKey) {
       var m = B._matCache[matKey];
       if (!m) {
         var src = B.mats[matKey];
         if (!src) {
-          // Never substitute an arbitrary ground material: Caelid has no
-          // GROUND entry, and a silent fallback made missing points invisible.
-          if (window.ER && ER.ui && ER.ui.debug) ER.ui.debug('unknown material: ' + matKey, true);
+          if (typeof window !== 'undefined' && window.ER && ER.ui && ER.ui.debug) ER.ui.debug('unknown material: ' + matKey, true);
           throw new Error('unknown material: ' + matKey);
         }
         m = B._matCache[matKey] = {
@@ -55,26 +51,39 @@
           c: C.hexLin ? C.hexLin(src.color) : C.hexToRgb(src.color), r: src.r, a: src.a,
           glow: src.glow || 0, noAO: !!src.noAO, vary: src.vary || 0,
           strata: src.strata || 0, bark: src.bark || 0, nJit: src.nJit || 0,
+          dbl: !!src.doubleSided,
+          solid: !!src.solid,
           wear: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wear : 0,
           moss: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].moss : 0,
           erosion: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].erosion : 0,
           wetness: B.matTable.byKey[matKey] ? B.matTable.byKey[matKey].wetness : 0
         };
       }
+      return m;
+    }
+
+    B.push = function (x, y, z, nx, ny, nz, matKey, rScale, aScale, anim, phase, mixKey, mixT) {
+      if (B.count >= B.cap) grow();
+      var i = B.count++, i3 = i * 3;
+      var m = getMat(matKey), c0 = m.c;
+      if (mixKey && mixT > 0) {
+        var m2 = getMat(mixKey);
+        c0 = [m.c[0] + (m2.c[0] - m.c[0]) * mixT, m.c[1] + (m2.c[1] - m.c[1]) * mixT, m.c[2] + (m2.c[2] - m.c[2]) * mixT];
+      }
 
       // World-space surface micro-normal grain for rock & bark tactility.
       if (m.nJit) {
         var jn = m.nJit;
-        nx += (C.noise2(y * 2.9, x * 2.9, 7) - 0.5) * jn;
-        ny += (C.noise2(z * 2.9, y * 2.9, 13) - 0.5) * jn;
-        nz += (C.noise2(x * 2.9, z * 2.9, 19) - 0.5) * jn;
+        nx += (C.noise2(y * 1.7, x * 1.7, 7) - 0.5) * jn;
+        ny += (C.noise2(z * 1.7, y * 1.7, 13) - 0.5) * jn;
+        nz += (C.noise2(x * 1.7, z * 1.7, 19) - 0.5) * jn;
         var nl = 1 / (Math.hypot(nx, ny, nz) || 1);
         nx *= nl; ny *= nl; nz *= nl;
       }
 
       var L = B.L;
       var key = nx * L[0] + ny * L[1] + nz * L[2];
-      if (key < 0) key = 0;
+      if (key < 0) key = m.dbl ? -key : 0;
 
       var ao = 1;
       if (!m.noAO && B.aoAmt > 0) {
@@ -126,14 +135,14 @@
       // toward the same chalk-white core.
       var g = m.glow * 0.44; if (g > 1) g = 1;
       if (g > 0) {
-        var tgtR = m.c[0] * 2.45 + 0.12;
-        var tgtG = m.c[1] * 1.68 + 0.08;
-        var tgtB = m.c[2] * 1.06 + 0.04;
+        var tgtR = c0[0] * 2.45 + 0.12;
+        var tgtG = c0[1] * 1.68 + 0.08;
+        var tgtB = c0[2] * 1.06 + 0.04;
         lr += (tgtR - lr) * g; lg += (tgtG - lg) * g; lb += (tgtB - lb) * g;
       }
 
       var jit = 0.970 + B.rng() * 0.060;
-      var cr = m.c[0] * lr * jit, cg = m.c[1] * lg * jit, cb = m.c[2] * lb * jit;
+      var cr = c0[0] * lr * jit, cg = c0[1] * lg * jit, cb = c0[2] * lb * jit;
       if (m.vary) {
         var tv = 0.82 + 0.34 * C.noise2(x * 0.23, z * 0.23, B.tintSeed);
         cr *= tv; cg *= tv; cb *= tv;
@@ -195,8 +204,10 @@
       B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
       B.nor[i3] = nx; B.nor[i3 + 1] = ny; B.nor[i3 + 2] = nz;
       B.col[i3] = cr; B.col[i3 + 1] = cg; B.col[i3 + 2] = cb;
-      B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * (0.78 + B.rng() * 0.44);
-      B.alp[i] = m.a * (aScale === undefined ? 1 : aScale) * (0.86 + B.rng() * 0.26);
+      var rJit = m.solid ? (0.90 + B.rng() * 0.20) : (0.78 + B.rng() * 0.44);
+      var aJit = m.solid ? (0.94 + B.rng() * 0.12) : (0.86 + B.rng() * 0.26);
+      B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * rJit;
+      B.alp[i] = m.a * (aScale === undefined ? 1 : aScale) * aJit;
       B.ani[i] = anim || 0;
       B.pha[i] = phase === undefined ? B.rng() * C.TAU : phase;
       B.ao[i] = ao * sh;
@@ -278,6 +289,29 @@
     return out;
   }
 
+  function sortPosition(cloud, i, time, animate) {
+    var x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
+    if (!animate) return [x, y, z];
+    var mode = Math.round(cloud.ani[i] || 0), ph = cloud.pha[i] || 0;
+    function fract(v) { return v - Math.floor(v); }
+    function mod(a, b) { return a - b * Math.floor(a / b); }
+    if (mode === 1) {
+      y += fract(time * 0.045 + ph * 0.159) * 5.0 - 1.0;
+      x += Math.sin(time * 0.5 + ph) * 0.16;
+      z += Math.cos(time * 0.43 + ph * 1.7) * 0.16;
+    } else if (mode === 2) {
+      y = mod(x * 0 + y - time * 11.0 + ph * 4.0, 16.0);
+    } else if (mode === 3) {
+      y -= mod(time * 0.55 + ph * 1.3, 2.2);
+      x += Math.sin(time * 0.7 + ph) * 0.22;
+    } else if (mode === 4) {
+      x += Math.sin(time * 1.7 + y * 2.0 + ph) * 0.07;
+    } else if (mode === 5) {
+      y += Math.sin(time * 0.8 + ph) * 0.14;
+    }
+    return [x, y, z];
+  }
+
   function hashCloud(B) {
     var h = 0x811c9dc5, n = B.count, i;
     function quant(v, scale) {
@@ -296,6 +330,15 @@
       h ^= quant(B.col[i * 3 + 2], 10000); h = Math.imul(h, 0x01000193);
       h ^= quant(B.alp[i], 10000); h = Math.imul(h, 0x01000193);
       if (B.mat) { h ^= B.mat[i] | 0; h = Math.imul(h, 0x01000193); }
+    }
+    return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  }
+
+  function digestRad(B) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < B.count; i++) {
+      h ^= Math.round(B.rad[i] * 10000) | 0;
+      h = Math.imul(h, 0x01000193);
     }
     return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
   }
@@ -407,11 +450,12 @@
       if (B.count > target) B.count = target;
 
       B.hash = hashCloud(B);
+      B.radHash = digestRad(B);
       if (onProgress) onProgress(1, scene.emit.length, scene.emit.length);
       return B;
     }
     return step();
   }
 
-  ER.sample = { build: build, quotas: quotas };
+  ER.sample = { build: build, quotas: quotas, sortPosition: sortPosition };
 })(window.ER = window.ER || {});
