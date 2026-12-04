@@ -523,6 +523,10 @@
       var w = Math.max(1, Math.floor((roi[2] - roi[0]) * R.w));
       var h = Math.max(1, Math.floor((roi[3] - roi[1]) * R.h));
       var buf = new Uint8Array(w * h * 4), n = w * h;
+      // readPixels must stay in this same synchronous task as the R.draw()
+      // above: without preserveDrawingBuffer the default framebuffer is
+      // cleared once presented, so moving either call to another frame/task
+      // would silently read back black.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       var hist = new Uint32Array(256), sum = 0, i;
@@ -659,6 +663,22 @@
     return C.nextFrameDelay(s);
   }
 
+  /* Live state -> nextFrameDelay inputs, kept as one named mapping so the
+     pause/wake wiring stays unit-testable. Paused freezes ALL ambient
+     motion: `animating` and `auto` are both gated on !app.paused, so an
+     idle-paused scene reaches delay -1 and the rAF loop actually stops
+     instead of busy-spinning at display rate. */
+  function frameDelayInputs(a, c, r) {
+    return {
+      animating: !a.paused && r.opts.animate > 0.5,
+      auto: c.auto && !a.paused,
+      tween: !!c.tween,
+      vYaw: c.vYaw, vPitch: c.vPitch, distDelta: c.tDist - c.dist,
+      dirtySort: a.dirtySort, needsDraw: a.needsDraw, forceDraw: a.forceDraw,
+      isSoftware: r.isSoftware
+    };
+  }
+
   function loop(t) {
     rafId = 0;
     if (app.state !== 'ready' || !R.count || !R.scene) return;
@@ -724,12 +744,7 @@
       autoQuality(now);
     }
 
-    var delay = nextFrameDelay({
-      animating: animating, auto: cam.auto, tween: !!cam.tween,
-      vYaw: cam.vYaw, vPitch: cam.vPitch, distDelta: cam.tDist - cam.dist,
-      dirtySort: app.dirtySort, needsDraw: app.needsDraw, forceDraw: app.forceDraw,
-      isSoftware: R.isSoftware
-    });
+    var delay = nextFrameDelay(frameDelayInputs(app, cam, R));
     if (delay < 0 && R.accumK !== undefined && R.accumK < 16 && !R.isSoftware && !animating && !app.paused) {
       delay = 0;
       app.needsDraw = true;
@@ -893,7 +908,7 @@
     document.title = 'SELFTEST ' + pass + '/' + (pass + fail);
   }
 
-  ER.app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, COVER_ROI: COVER_ROI };
+  ER.app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI };
   if (Q.selftest) {
     window.addEventListener('load', function () {
       var tries = 0;
