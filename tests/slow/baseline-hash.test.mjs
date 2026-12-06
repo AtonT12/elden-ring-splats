@@ -20,7 +20,7 @@ test('committed baseline hashes match the deterministic cloud output', () => {
 
 test('the baseline file matches a fresh 150k build', async () => {
   const { loadEngine } = await import('../_engine.mjs');
-  const ER = loadEngine();
+  const ER = await loadEngine();
   const data = JSON.parse(fs.readFileSync('baselines/hash.json', 'utf8'));
   for (const id of ['erdtree', 'limgrave', 'caelid']) {
     const c = await ER.sample.build(ER.sdf.scenes[id], 'aster', 150000);

@@ -1,0 +1,429 @@
+/* M0 probe + M1.3 coverage harness.
+   Renders a real cloud with the new splat material and reports everything the
+   plan's M0 list asks for. Results land on window.__probe. */
+import * as THREE from 'three/webgpu';
+import { Fn, instanceIndex, mrt, textureStore, texture3D, uniform, vec3, vec4, float, uv, screenUV } from 'three/tsl';
+import { build } from '../src/gen/sample.js';
+import { sdf } from '../src/art/sdf/index.js';
+import { camera as camMod } from '../src/camera/camera.js';
+import { materials } from '../src/art/materials.js';
+import { createSplatBuffers, fillSplatBuffers, enableWebGLBuffers } from '../src/render/splat/splatBuffers.js';
+import { createSplatUniforms, setMaterialUniforms } from '../src/render/splat/splatUniforms.js';
+import { createSplatNodes } from '../src/render/splat/splatNodes.js';
+import { createSplatGeometry, createSplatMaterial } from '../src/render/splat/splatMaterial.js';
+import { createSorter } from '../src/render/splat/sort.js';
+import { animCPU } from '../src/gen/anim.js';
+
+const q = new URLSearchParams(location.search);
+const num = (k, d) => (q.get(k) === null ? d : parseFloat(q.get(k)));
+const realm = q.get('realm') || 'erdtree';
+const count = num('count', 150000);
+const W = 1600, H = 900;
+const ROI = [0.20, 0.28, 0.80, 0.48];
+
+const probe = { steps: {}, errors: [] };
+window.__probe = probe;
+const logEl = document.getElementById('log');
+function log(...a) {
+  const line = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+  probe.steps.log = (probe.steps.log || []).concat(line);
+  logEl.textContent += line + '\n';
+}
+const ONLY = q.get('only') ? q.get('only').split(',') : null;
+async function step(name, fn) {
+  if (ONLY && !ONLY.includes(name) && name !== 'cloud' && name !== 'renderer' && name !== 'adapter') {
+    probe.steps[name] = 'skipped';
+    return;
+  }
+  try {
+    const r = await fn();
+    probe.steps[name] = r === undefined ? 'ok' : r;
+    log('ok  ', name, r === undefined ? '' : r);
+  } catch (err) {
+    probe.errors.push(name + ': ' + (err && err.message || err));
+    probe.steps[name] = 'FAILED: ' + (err && err.message || err);
+    log('FAIL', name, String(err && err.message || err));
+  }
+}
+
+/* ---------- adapter / backend ---------- */
+await step('adapter', async () => {
+  if (!navigator.gpu) return { webgpu: false };
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) return { webgpu: true, adapter: null };
+  const info = adapter.info || {};
+  return {
+    webgpu: true,
+    vendor: info.vendor, architecture: info.architecture, description: info.description,
+    isFallbackAdapter: adapter.isFallbackAdapter === true,
+    maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
+    maxTextureDimension3D: adapter.limits.maxTextureDimension3D
+  };
+});
+
+/* ---------- renderer ---------- */
+const canvas = document.getElementById('c');
+const forceWebGL = q.get('backend') === 'webgl';
+const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, alpha: false, forceWebGL });
+await renderer.init();
+await step('renderer', async () => ({
+  backend: renderer.backend && renderer.backend.isWebGLBackend === true ? 'webgl2' : 'webgpu',
+  vertexTextureUnits: renderer.backend && renderer.backend.gl
+    ? renderer.backend.gl.getParameter(renderer.backend.gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) : null
+}));
+
+/* ---------- cloud ---------- */
+const scene = sdf.scenes[realm];
+let cloud;
+if (q.get('synthetic') === '1') {
+  /* one splat facing the camera, for backend-vs-backend material comparison */
+  const preset0 = camMod.resolveShot(scene, q.get('shot') || 'hero', W / H);
+  const cp0 = Math.cos(preset0.pitch), sp0 = Math.sin(preset0.pitch);
+  const eye0 = [
+    preset0.target[0] + preset0.dist * cp0 * Math.sin(preset0.yaw),
+    preset0.target[1] + preset0.dist * sp0,
+    preset0.target[2] + preset0.dist * cp0 * Math.cos(preset0.yaw)
+  ];
+  const n = num('scount', 1);
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3), rad = new Float32Array(n), alp = new Float32Array(n);
+  const ani = new Float32Array(n), pha = new Float32Array(n), ao = new Float32Array(n);
+  const ori = new Float32Array(n), mat = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    if (q.get('sgrid') === '1') {
+      const gx = (i % 200) - 100, gy = Math.floor(i / 200) - Math.floor(n / 400);
+      pos[i * 3] = preset0.target[0] + gx * 0.12;
+      pos[i * 3 + 1] = preset0.target[1] + gy * 0.12;
+      pos[i * 3 + 2] = preset0.target[2];
+    } else {
+      pos[i * 3] = preset0.target[0];
+      pos[i * 3 + 1] = preset0.target[1];
+      pos[i * 3 + 2] = preset0.target[2];
+    }
+    const dx = eye0[0] - pos[i * 3], dy = eye0[1] - pos[i * 3 + 1], dz = eye0[2] - pos[i * 3 + 2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    nor[i * 3] = dx / l; nor[i * 3 + 1] = dy / l; nor[i * 3 + 2] = dz / l;
+    col[i * 3] = 1; col[i * 3 + 1] = 1; col[i * 3 + 2] = 1;
+    rad[i] = num('srad', 2.0);
+    alp[i] = num('salp', 0.5);
+    ao[i] = 1;
+    ori[i] = num('sori', 0.92);
+  }
+  cloud = { count: n, pos, nor, col, rad, alp, ani, pha, ao, ori, mat, hash: 'SYNTH', radHash: 'SYNTH' };
+} else {
+  cloud = await build(scene, 'aster', count, null, {});
+}
+await step('cloud', async () => ({ count: cloud.count, hash: cloud.hash, radHash: cloud.radHash }));
+
+const table = materials.normalize(scene.mats);
+const buffers = createSplatBuffers(cloud.count);
+fillSplatBuffers(buffers, cloud);
+const u = createSplatUniforms();
+setMaterialUniforms(u, table);
+
+/* legacy defaults for the main coverage gate */
+u.uMaxPx.value = num('maxPx', 42);
+u.uSolidGain.value = num('gain', 1.6);
+u.uSigma.value = num('sigma', 0.339);
+u.uKernelCutoff.value = num('cutoff', 2.5);
+u.uKernel2D.value = num('kernel2d', 0.3);
+u.uCovMode.value = q.get('cov') === 'physical' ? 1 : 0;
+u.uOrient.value = q.get('orient') === '0' ? 0 : 1;
+u.uOriFloor.value = num('ofloor', 0.5);
+u.uComp.value = 1;
+u.uBack.value = 1;
+u.uDensity.value = Math.min(1.8, Math.max(0.6, Math.sqrt(150000 / cloud.count)));
+u.uAnimate.value = 0;
+u.uFade.value = 1;
+u.uSunDir.value.set(scene.light[0], scene.light[1], scene.light[2]);
+
+const sorter = createSorter({ count: cloud.count, buffers });
+sorter.setCloud(cloud);
+if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuffers(buffers);
+const nodes = createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u });
+const geometry = createSplatGeometry(cloud.count);
+const material = createSplatMaterial(nodes);
+const mesh = new THREE.Mesh(geometry, material);
+mesh.frustumCulled = false;
+const threeScene = new THREE.Scene();
+threeScene.add(mesh);
+
+/* ---------- camera from the legacy preset ---------- */
+const preset = camMod.resolveShot(scene, q.get('shot') || 'hero', W / H);
+const cp = Math.cos(preset.pitch), sp = Math.sin(preset.pitch);
+const cam = new THREE.PerspectiveCamera(camMod.FOV * 180 / Math.PI, W / H, camMod.NEAR, camMod.FAR);
+cam.position.set(
+  preset.target[0] + preset.dist * cp * Math.sin(preset.yaw),
+  preset.target[1] + preset.dist * sp,
+  preset.target[2] + preset.dist * cp * Math.cos(preset.yaw)
+);
+cam.lookAt(preset.target[0], preset.target[1], preset.target[2]);
+cam.updateMatrixWorld();
+
+/* focus distance + DOF as the legacy gate uses them */
+const anchor = scene.anchors && scene.anchors[preset.focus];
+if (anchor) {
+  u.uFocus.value = Math.hypot(anchor[0] - cam.position.x, anchor[1] - cam.position.y, anchor[2] - cam.position.z);
+}
+u.uDof.value = num('dof', 1.5) * (preset.dof === undefined ? 1 : preset.dof);
+
+/* ---------- sort + first frame ---------- */
+const rt = new THREE.RenderTarget(W, H, {
+  type: q.get('rt') === 'byte' ? THREE.UnsignedByteType : THREE.HalfFloatType,
+  depthBuffer: q.get('nodepth') !== '1',
+  samples: q.get('samples') === null ? 0 : Number(q.get('samples'))
+});
+const readAlpha = (b, k) => (rt.texture.type === THREE.UnsignedByteType
+  ? b[k] / 255
+  : THREE.DataUtils.fromHalfFloat(b[k]));
+renderer.setClearColor(0x000000, 0);
+
+await step('warmup', async () => {
+  /* The first render is what uploads the storage buffers to the GPU, and on
+     the WebGL backend the pipeline must be compiled before the measured
+     render or the draw silently produces nothing. */
+  try { await renderer.compileAsync(threeScene, cam); } catch (e) { /* optional */ }
+  for (let i = 0; i < 2; i++) {
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(threeScene, cam);
+  }
+  return 'ok';
+});
+
+await step('sort', async () => {
+  if (q.get('nosort') === '1') {
+    const arr = sorter.sort.orderAttribute.array;
+    for (let i = 0; i < arr.length; i++) arr[i] = i;
+    sorter.sort.orderAttribute.needsUpdate = true;
+    return 'identity (nosort)';
+  }
+  const t0 = performance.now();
+  sorter.update(renderer, cam, { force: true, now: 0, animating: false, time: 0 });
+  return { ms: +(performance.now() - t0).toFixed(2) };
+});
+
+async function renderAndMeasure() {
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(threeScene, cam);
+  const x = Math.floor(ROI[0] * W), y = Math.floor(ROI[1] * H);
+  const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
+  const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
+  const buf = await renderer.readRenderTargetPixelsAsync(rt, x, y, w, h);
+  const n = w * h;
+  const hist = new Uint32Array(256);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i += 4) {
+    const a = Math.min(1, Math.max(0, readAlpha(buf, i + 3)));
+    const v = Math.round(a * 255);
+    hist[v]++;
+    sum += v;
+  }
+  const below = (t) => { let c = 0; for (let k = 0; k < t; k++) c += hist[k]; return c / n; };
+  return { hole: below(13), thin: below(230), mean: sum / n / 255 };
+}
+
+await step('synth', async () => {
+  if (q.get('synthetic') !== '1') return 'skipped';
+  /* read the RT at the projected splat centre */
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(threeScene, cam);
+  const p = new THREE.Vector3(cloud.pos[0], cloud.pos[1], cloud.pos[2]).project(cam);
+  const px = Math.round((p.x * 0.5 + 0.5) * W), py = Math.round((p.y * 0.5 + 0.5) * H);
+  const b = await renderer.readRenderTargetPixelsAsync(rt, px, py, 1, 1);
+  return {
+    pixel: [px, py],
+    rgba: [0, 1, 2, 3].map((k) => +readAlpha(b, k).toFixed(4)),
+    roi: await (async () => {
+      const x0 = Math.floor(ROI[0] * W), y0 = Math.floor(ROI[1] * H);
+      const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
+      const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
+      const rb = await renderer.readRenderTargetPixelsAsync(rt, x0, y0, w, h);
+      const stride = rb.length / h;
+      const i = Math.round((py - y0) * stride + (px - x0) * 4 + 3);
+      return {
+        len: rb.length, expected: w * h * 4, stride, w, h,
+        alphaAtCentre: +THREE.DataUtils.fromHalfFloat(rb[i]).toFixed(4)
+      };
+    })()
+  };
+});
+
+await step('shader', async () => {
+  const info = await renderer.debug.getShaderAsync(threeScene, cam, mesh);
+  const frag = (info && info.fragmentShader) || '';
+  const vert = (info && info.vertexShader) || '';
+  return {
+    vertexHead: vert.split('\n').slice(0, 24).join('\n'),
+    fragmentHead: frag.split('\n').slice(0, 24).join('\n'),
+    vertexLen: vert.length,
+    fragmentLen: frag.length
+  };
+});
+
+await step('coverage', async () => {
+  const t0 = performance.now();
+  const cov = await renderAndMeasure();
+  return { ...cov, ms: +(performance.now() - t0).toFixed(1), internal: [W, H], maxPx: u.uMaxPx.value };
+});
+
+/* ---------- order readback + sort error ---------- */
+await step('order', async () => {
+  const arr = await renderer.getArrayBufferAsync(sorter.sort.orderAttribute);
+  const order = new Uint32Array(arr);
+  const seen = new Uint8Array(cloud.count);
+  for (let i = 0; i < cloud.count; i++) seen[order[i]] = 1;
+  let missing = 0;
+  for (let i = 0; i < cloud.count; i++) if (!seen[i]) missing++;
+  return { length: order.length, missing };
+});
+
+await step('sortError', async () => {
+  const arr = await renderer.getArrayBufferAsync(sorter.sort.orderAttribute);
+  const order = new Uint32Array(arr);
+  const e = cam.matrixWorldInverse.elements;
+  const depthOf = (i) => {
+    const i3 = i * 3;
+    return -(e[2] * cloud.pos[i3] + e[6] * cloud.pos[i3 + 1] + e[10] * cloud.pos[i3 + 2] + e[14]);
+  };
+  let identity = 0;
+  for (let i = 0; i < order.length; i++) if (order[i] === i) identity++;
+  // bin monotonicity along the read-back order (same bin function as the CPU path)
+  const binNear = sorter.depthRange.value.x;
+  const binRange = Math.max(sorter.depthRange.value.y - binNear, 1e-4);
+  const binScale = (4096 - 1) / binRange;
+  const binOf = (i) => {
+    const i3 = i * 3;
+    const d = -(e[2] * cloud.pos[i3] + e[6] * cloud.pos[i3 + 1] + e[10] * cloud.pos[i3 + 2] + e[14]);
+    const b = Math.min(4095, Math.max(0, Math.floor((d - binNear) * binScale)));
+    return 4095 - b;
+  };
+  let binInversions = 0;
+  const binsUsed = new Set();
+  let prevBin = binOf(order[0]);
+  binsUsed.add(prevBin);
+  for (let i = 1; i < order.length; i++) {
+    const b = binOf(order[i]);
+    binsUsed.add(b);
+    if (b < prevBin) binInversions++;
+    prevBin = b;
+  }
+  // exact CPU order (far first) for comparison
+  const idx = new Uint32Array(cloud.count);
+  for (let i = 0; i < cloud.count; i++) idx[i] = i;
+  const depths = new Float32Array(cloud.count);
+  for (let i = 0; i < cloud.count; i++) depths[i] = depthOf(i);
+  const sorted = Array.from(idx).sort((a, b) => depths[b] - depths[a]);
+  let exactMatches = 0;
+  for (let i = 0; i < order.length; i++) if (order[i] === sorted[i]) exactMatches++;
+  let inversions = 0, maxInv = 0, prev = depthOf(order[0]);
+  for (let i = 1; i < order.length; i++) {
+    const d = depthOf(order[i]);
+    if (d > prev + 1e-4) { inversions++; maxInv = Math.max(maxInv, d - prev); }
+    prev = d;
+  }
+  const range = sorter.depthRange.value;
+  return {
+    inversions, maxInv: +maxInv.toFixed(4),
+    identityMatches: identity,
+    exactMatches,
+    binInversions,
+    binsUsed: binsUsed.size,
+    binSize: +((range.y - range.x) / 4096).toFixed(4),
+    range: [+range.x.toFixed(2), +range.y.toFixed(2)]
+  };
+});
+
+/* ---------- MRT: do all attachments share the blend? ---------- */
+await step('mrtBlend', async () => {
+  const mrtRT = new THREE.RenderTarget(64, 64, { type: THREE.HalfFloatType, count: 2 });
+  const quad = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.NodeMaterial()
+  );
+  quad.material.colorNode = vec4(1, 0, 0, 0.5);
+  quad.material.mrtNode = mrt({ output: vec4(1, 0, 0, 0.5), aux: vec4(0, 1, 0, 0.5) });
+  quad.material.transparent = true;
+  quad.material.depthTest = false;
+  quad.material.depthWrite = false;
+  const s2 = new THREE.Scene();
+  s2.add(quad);
+  const c2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  renderer.setRenderTarget(mrtRT);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.render(s2, c2);
+  const read = async (idx) => {
+    const b = await renderer.readRenderTargetPixelsAsync(mrtRT, 32, 32, 1, 1, idx);
+    return [0, 1, 2, 3].map((k) => +THREE.DataUtils.fromHalfFloat(b[k]).toFixed(3));
+  };
+  return { output: await read(0), aux: await read(1) };
+});
+
+await step('mrtAdditive', async () => {
+  const mrtRT = new THREE.RenderTarget(64, 64, { type: THREE.HalfFloatType, count: 2 });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.NodeMaterial());
+  quad.material.colorNode = vec4(0.4, 0, 0, 0.4);
+  quad.material.mrtNode = mrt({ output: vec4(0.4, 0, 0, 0.4), aux: vec4(0, 0.4, 0, 0.4) });
+  quad.material.transparent = true;
+  quad.material.blending = THREE.AdditiveBlending;
+  quad.material.depthTest = false;
+  quad.material.depthWrite = false;
+  const s2 = new THREE.Scene();
+  s2.add(quad);
+  const c2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  renderer.setRenderTarget(mrtRT);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.render(s2, c2);
+  const b = await renderer.readRenderTargetPixelsAsync(mrtRT, 32, 32, 1, 1, 0);
+  return { output: [0, 1, 2, 3].map((k) => +THREE.DataUtils.fromHalfFloat(b[k]).toFixed(3)) };
+});
+
+/* ---------- Storage3DTexture ---------- */
+await step('storage3D', async () => {
+  if (renderer.backend && renderer.backend.isWebGLBackend === true) return 'skipped (webgl backend)';
+  const tex = new THREE.Storage3DTexture(8, 8, 8);
+  tex.type = THREE.FloatType;
+  const write = Fn(() => {
+    textureStore(tex, instanceIndex, vec4(1, 0.5, 0.25, 1));
+  })().compute(8 * 8 * 8);
+  renderer.compute(write);
+  const sample = texture3D(tex, vec3(uv().x, uv().y, 0.5));
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.NodeMaterial());
+  quad.material.colorNode = vec4(sample.rgb, 1);
+  quad.material.depthTest = false;
+  const s2 = new THREE.Scene();
+  s2.add(quad);
+  const c2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const rt2 = new THREE.RenderTarget(8, 8, { type: THREE.HalfFloatType });
+  renderer.setRenderTarget(rt2);
+  renderer.clear();
+  renderer.render(s2, c2);
+  const b = await renderer.readRenderTargetPixelsAsync(rt2, 4, 4, 1, 1);
+  return [0, 1, 2].map((k) => +THREE.DataUtils.fromHalfFloat(b[k]).toFixed(3));
+});
+
+/* ---------- frame timing ---------- */
+await step('frameMs', async () => {
+  const N = 20;
+  const t0 = performance.now();
+  for (let i = 0; i < N; i++) {
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(threeScene, cam);
+  }
+  const b = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1);
+  return { ms: +((performance.now() - t0) / N).toFixed(2) };
+});
+
+/* ---------- present to the canvas for eyeballing ---------- */
+renderer.setRenderTarget(null);
+renderer.setClearColor(0x0c0a12, 1);
+renderer.clear();
+renderer.render(threeScene, cam);
+
+document.body.setAttribute('data-state', 'ready');
+log('done');

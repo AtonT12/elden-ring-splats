@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { loadEngine } from '../tests/_engine.mjs';
 
-const ER = loadEngine();
+const ER = await loadEngine();
 const out = {};
 for (const id of ['erdtree', 'limgrave', 'caelid']) {
   const c = await ER.sample.build(ER.sdf.scenes[id], 'aster', 150000);

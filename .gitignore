@@ -1,7 +1,9 @@
 /.serena
 /.superpowers/
 /.playwright-mcp/
+/.trae-html-share-packages/
 /artifacts/
 /node_modules/
 .DS_Store
 npm-debug.log*
+debug.log

@@ -1,0 +1,225 @@
+/* splatNodes.js — the TSL vertex/fragment pair. This is the direct port of the
+   legacy VS_SPLAT / FS_SPLAT (js/render.js L15-219) with the ellipse model
+   replaced by a real 3D covariance and a windowed kernel. */
+import {
+  Fn, If, Discard, select, varyingProperty,
+  instanceIndex, positionGeometry, cameraPosition, cameraProjectionMatrix,
+  cameraViewport, highpModelViewMatrix,
+  vec2, vec3, vec4, float, int,
+  dot, exp, sqrt, min, max, atan, cos, sin, mix, clamp, pow, fract, normalize, smoothstep,
+  EPSILON
+} from 'three/tsl';
+import { animCenterNode } from '../../gen/animNode.js';
+import { covarianceFromNormal } from './covariance.js';
+import { kernelAlphaNode } from './kernel.js';
+
+export function createSplatNodes({ buffers, orderRead, u }) {
+  const vUv = varyingProperty('vec2', 'vSplatUv');
+  const vCol = varyingProperty('vec3', 'vSplatCol');
+  const vAlpha = varyingProperty('float', 'vSplatAlpha');
+
+  const vertexNode = Fn(() => {
+    const idx = orderRead.element(instanceIndex).toVar('splatIndex');
+    const A = buffers.centerRead.element(idx).toVar('splatCenter');
+    const N4 = buffers.normalRead.element(idx).toVar('splatNormal');
+    const Bc = buffers.colorRead.element(idx).toVar('splatColor');
+    const Dp = buffers.extraRead.element(idx).toVar('splatExtra');
+
+    /* ---- animated centre ---- */
+    const p = animCenterNode(A.xyz, N4.w, Dp.x, u.uTime, u.uAnimate).toVar('p');
+
+    const viewCenter4 = highpModelViewMatrix.mul(vec4(p, 1)).toVar('viewCenter4');
+    const viewCenter = viewCenter4.xyz.toVar('viewCenter');
+    const centerClip = cameraProjectionMatrix.mul(viewCenter4).toVar('centerClip');
+    const depth = max(viewCenter.z.negate(), 0.05).toVar('depth');
+    const focal = cameraViewport.zw.mul(0.5)
+      .mul(vec2(cameraProjectionMatrix[0].x, cameraProjectionMatrix[1].y)).toVar('focal');
+
+    /* ---- material flags ---- */
+    const mid = int(clamp(Dp.w, 0, 31).add(0.5)).toVar('matId');
+    const solid = u.uSolid.element(mid).greaterThan(0.5).toVar('solid');
+    const dbl = u.uDbl.element(mid).greaterThan(0.5).toVar('doubleSided');
+    const backOn = u.uBack.greaterThan(0.5).toVar('backOn');
+
+    /* ---- normal, facing, backface handling ---- */
+    const N = normalize(N4.xyz).toVar('N');
+    const viewDir = normalize(p.sub(cameraPosition)).toVar('viewDir');
+    const facing = dot(N, viewDir).negate().toVar('facing');
+    const flip = dbl.and(backOn).and(facing.lessThan(0)).toVar('flip');
+    const Nf = select(flip, N.negate(), N).toVar('Nf');
+    const facingF = select(flip, facing.negate(), facing).toVar('facingF');
+    const backFade = select(solid.and(backOn), smoothstep(-0.18, 0.08, facingF), float(1)).toVar('backFade');
+
+    /* ---- footprint: legacy px clamp + energy compensation ---- */
+    const rawPx = A.w.mul(focal.y).div(depth).mul(u.uScale).mul(u.uDensity)
+      .mul(select(solid, u.uSolidGain, float(1))).toVar('rawPx');
+    const halfPx = clamp(rawPx, 0.65, u.uMaxPx).toVar('halfPx');
+    const areaK = select(u.uComp.greaterThan(0.5),
+      clamp(rawPx.mul(rawPx).div(halfPx.mul(halfPx)), 0.15, 1.0), float(1)).toVar('areaK');
+
+    /* ---- 3D covariance -> view space -> 2D screen covariance ---- */
+    const cov = covarianceFromNormal(Nf, A.w, Dp.z, u);
+    const m = highpModelViewMatrix;
+    const r0 = vec3(m[0].x, m[1].x, m[2].x).toVar('r0');
+    const r1 = vec3(m[0].y, m[1].y, m[2].y).toVar('r1');
+    const r2 = vec3(m[0].z, m[1].z, m[2].z).toVar('r2');
+
+    const cov0 = vec3(cov.c00, cov.c01, cov.c02).toVar('cov0');
+    const cov1 = vec3(cov.c01, cov.c11, cov.c12).toVar('cov1');
+    const cov2 = vec3(cov.c02, cov.c12, cov.c22).toVar('cov2');
+
+    const vc0 = vec3(dot(r0, cov0), dot(r0, cov1), dot(r0, cov2)).toVar('vc0');
+    const vc1 = vec3(dot(r1, cov0), dot(r1, cov1), dot(r1, cov2)).toVar('vc1');
+    const vc2 = vec3(dot(r2, cov0), dot(r2, cov1), dot(r2, cov2)).toVar('vc2');
+
+    const c00 = dot(vc0, r0).toVar('vC00');
+    const c01 = dot(vc0, r1).toVar('vC01');
+    const c02 = dot(vc0, r2).toVar('vC02');
+    const c11 = dot(vc1, r1).toVar('vC11');
+    const c12 = dot(vc1, r2).toVar('vC12');
+    const c22 = dot(vc2, r2).toVar('vC22');
+
+    const z = min(viewCenter.z, -0.01).toVar('z');
+    const invZ = float(1).div(z).toVar('invZ');
+    const invZ2 = invZ.mul(invZ).toVar('invZ2');
+
+    const j00 = focal.x.negate().mul(invZ).toVar('j00');
+    const j11 = focal.y.negate().mul(invZ).toVar('j11');
+    const j02 = focal.x.mul(viewCenter.x).mul(invZ2).toVar('j02');
+    const j12 = focal.y.mul(viewCenter.y).mul(invZ2).toVar('j12');
+
+    const aBase = j00.mul(j00).mul(c00)
+      .add(j00.mul(j02).mul(c02).mul(2))
+      .add(j02.mul(j02).mul(c22)).toVar('cov2dABase');
+    const bBase = j00.mul(j11).mul(c01)
+      .add(j00.mul(j12).mul(c02))
+      .add(j02.mul(j11).mul(c12))
+      .add(j02.mul(j12).mul(c22)).toVar('cov2dBBase');
+    const cBase = j11.mul(j11).mul(c11)
+      .add(j11.mul(j12).mul(c12).mul(2))
+      .add(j12.mul(j12).mul(c22)).toVar('cov2dCBase');
+
+    /* ---- covMode: areaPreserve normalises the projected area back to the
+       facing-camera value (what the legacy ratio/major pair did); physical
+       leaves the projection alone. ---- */
+    const detBase = max(aBase.mul(cBase).sub(bBase.mul(bBase)), EPSILON).toVar('detBase');
+    const targetArea = u.uSigma.mul(halfPx).pow2().toVar('targetArea');
+    const curArea = sqrt(detBase).toVar('curArea');
+    const covScale = select(u.uCovMode.lessThan(0.5),
+      clamp(targetArea.div(curArea), 1.0, 8.0), float(1)).toVar('covScale');
+
+    const a = aBase.mul(covScale).add(u.uKernel2D).toVar('cov2dA');
+    const b = bBase.mul(covScale).toVar('cov2dB');
+    const c = cBase.mul(covScale).add(u.uKernel2D).toVar('cov2dC');
+    const det = max(a.mul(c).sub(b.mul(b)), EPSILON).toVar('det');
+    const alphaScale = sqrt(max(detBase.mul(covScale.mul(covScale)).div(det), 0)).toVar('alphaScale');
+
+    /* ---- eigen decomposition -> quad axes (σ in pixels) ---- */
+    const halfTrace = a.add(c).mul(0.5).toVar('halfTrace');
+    const radius = sqrt(max(a.sub(c).mul(0.5).pow2().add(b.mul(b)), EPSILON)).toVar('radius');
+    const lambda1 = max(halfTrace.add(radius), EPSILON).toVar('lambda1');
+    const lambda2 = max(halfTrace.sub(radius), EPSILON).toVar('lambda2');
+    const axis1 = vec2(1, 0).toVar('axis1');
+    If(radius.greaterThan(0.00001), () => {
+      const angle = atan(b.mul(2), a.sub(c)).mul(0.5).toVar('angle');
+      axis1.assign(vec2(cos(angle), sin(angle)));
+    });
+    const axis2 = vec2(axis1.y.negate(), axis1.x).toVar('axis2');
+
+    const sigmaMax = u.uSigma.mul(u.uMaxPx).toVar('sigmaMax');
+    const s1 = min(sqrt(lambda1), sigmaMax).toVar('sigma1');
+    const s2 = min(sqrt(lambda2), sigmaMax).toVar('sigma2');
+
+    /* ---- focal-band DOF ---- */
+    const focalDist = depth.sub(u.uFocus).abs().toVar('focalDist');
+    const coc = clamp(smoothstep(u.uFocus.mul(0.14), u.uFocus.mul(0.85), focalDist).mul(u.uDof), 0, 1).toVar('coc');
+    const s1d = s1.mul(float(1).add(coc.mul(1.15))).toVar('sigma1Dof');
+    const s2d = s2.mul(float(1).add(coc.mul(0.42))).toVar('sigma2Dof');
+
+    /* ---- quad expansion (quad corners are ±1; half-extent = cutoff·σ) ---- */
+    const offsetPx = axis1.mul(positionGeometry.x).mul(s1d)
+      .add(axis2.mul(positionGeometry.y).mul(s2d))
+      .mul(u.uKernelCutoff).toVar('offsetPx');
+    const offsetNdc = offsetPx.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
+    const clip = centerClip.add(vec4(offsetNdc.mul(centerClip.w), 0, 0)).toVar('clip');
+
+    /* sub-pixel jitter for the static accumulation */
+    clip.x.addAssign(u.uJit.x.mul(2).div(cameraViewport.z).mul(clip.w));
+    clip.y.addAssign(u.uJit.y.mul(2).div(cameraViewport.w).mul(clip.w));
+
+    const clipLimit = centerClip.w.mul(1.4).toVar('clipLimit');
+    If(viewCenter.z.greaterThanEqual(-0.01)
+      .or(centerClip.z.lessThan(centerClip.w.negate()))
+      .or(centerClip.z.greaterThan(centerClip.w))
+      .or(centerClip.x.lessThan(clipLimit.negate()))
+      .or(centerClip.x.greaterThan(clipLimit))
+      .or(centerClip.y.lessThan(clipLimit.negate()))
+      .or(centerClip.y.greaterThan(clipLimit)), () => {
+      clip.assign(vec4(2, 2, 2, 1));
+    });
+
+    /* ---- analytic exponential height fog ---- */
+    const depthFog = max(depth.sub(u.uFogStart), 0).mul(u.uFogDensity).toVar('depthFog');
+    const dy = p.y.sub(cameraPosition.y).toVar('dy');
+    const h0 = u.uFogHeightDensity
+      .mul(exp(u.uFogHeightFalloff.negate().mul(max(cameraPosition.y.sub(u.uFogHeightBase), 0)))).toVar('h0');
+    const heightFog = select(dy.abs().greaterThan(0.20),
+      h0.mul(depth).mul(float(1).sub(exp(u.uFogHeightFalloff.negate().mul(dy))))
+        .div(u.uFogHeightFalloff.mul(dy)),
+      h0.mul(depth)).toVar('heightFog');
+    const vFog = clamp(float(1).sub(exp(depthFog.add(max(heightFog, 0).mul(u.uFogHeightStrength)).negate())), 0, 1)
+      .toVar('vFog');
+
+    /* ---- colour: rim + fog + GGX ---- */
+    const sunInscatter = pow(max(dot(viewDir, u.uSunDir), 0), 4).toVar('sunInscatter');
+    const fogCol = mix(u.uFogColor, u.uFogScatterCol, sunInscatter.mul(0.58)).toVar('fogCol');
+    const sunMask = float(0.35).add(float(0.65).mul(max(dot(Nf, u.uSunDir), 0))).toVar('sunMask');
+    const rim = pow(float(1).sub(dot(Nf, viewDir).abs()), 2.8).mul(sunMask).toVar('rim');
+    const col = Bc.rgb.add(u.uRimCol.mul(rim).mul(u.uRim)).toVar('col');
+    col.assign(mix(col, fogCol, vFog));
+
+    const V = viewDir.negate().toVar('V');
+    const H = normalize(u.uSunDir.add(V)).toVar('H');
+    const mat = u.uMatA.element(mid).toVar('mat');
+    const rough0 = clamp(mat.x, 0.08, 1.0).toVar('rough0');
+    const rough = mix(rough0, rough0.mul(0.34), mat.z).toVar('rough');
+    const a2 = rough.pow(4).toVar('a2');
+    const NoH = max(dot(Nf, H), 0).toVar('NoH');
+    const NoV = max(dot(Nf, V), 0.001).toVar('NoV');
+    const NoL = max(dot(Nf, u.uSunDir), 0).toVar('NoL');
+    const dGGX = a2.div(max(float(3.14159).mul(pow(NoH.mul(NoH).mul(a2.sub(1)).add(1), 2)), 1e-5)).toVar('dGGX');
+    const vis = float(0.5).div(max(mix(NoV.mul(NoL).mul(2), NoV.add(NoL), rough), 1e-4)).toVar('vis');
+    const fres = float(0.04).add(float(0.96).mul(pow(float(1).sub(max(dot(Nf, V), 0)), 5))).toVar('fres');
+    const specTint = mix(vec3(1), Bc.rgb, mat.y).mul(float(0.04).add(float(0.72).mul(mat.y))).toVar('specTint');
+    col.addAssign(u.uSunCol.mul(specTint).mul(dGGX.mul(vis).mul(fres).mul(NoL)));
+    col.mulAssign(float(1).sub(mat.z.mul(0.08)));
+
+    /* ---- debug views ---- */
+    If(u.uViewMode.equal(1), () => {
+      col.assign(Nf.mul(0.5).add(0.5));
+    }).ElseIf(u.uViewMode.equal(2), () => {
+      col.assign(vec3(Dp.y));
+    }).ElseIf(u.uViewMode.equal(3), () => {
+      col.assign(vec3(fract(depth.mul(0.08))));
+    });
+
+    vUv.assign(positionGeometry.xy.mul(u.uKernelCutoff));
+    vCol.assign(col);
+    vAlpha.assign(Bc.a.mul(u.uFade).mul(backFade).mul(areaK).mul(alphaScale)
+      .div(float(1).add(coc.mul(1.35))));
+
+    return clip;
+  })();
+
+  const fragmentNode = Fn(() => {
+    const r2 = dot(vUv, vUv).toVar('r2');
+    const c = u.uKernelCutoff;
+    const k = kernelAlphaNode(r2, c);
+    const hard = float(1).sub(smoothstep(0.72, 1.0, r2.div(c.mul(c))));
+    const a = select(u.uSplatView.equal(1), hard, k).mul(vAlpha).toVar('alpha');
+    If(a.lessThan(0.010), () => { Discard(); });
+    return vec4(vCol, a);
+  })();
+
+  return { vertexNode, fragmentNode, varyings: { vUv, vCol, vAlpha } };
+}

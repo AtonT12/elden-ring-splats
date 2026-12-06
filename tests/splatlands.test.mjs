@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadEngine } from './_engine.mjs';
 
-const ER = loadEngine();
+const ER = await loadEngine();
 
 test('core noise, terrace, and deterministic PRNG behave accurately', () => {
   const C = ER.core;

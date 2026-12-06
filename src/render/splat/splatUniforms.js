@@ -1,0 +1,78 @@
+/* splatUniforms.js — every per-frame / per-scene uniform the splat material
+   reads. Kept in one place so the renderer facade can drive it without
+   touching the node graph. */
+import { Vector2, Vector3, Matrix4 } from 'three/webgpu';
+import { uniform, uniformArray } from 'three/tsl';
+import { SIGMA, CUTOFF_DEFAULT, KERNEL_2D_DEFAULT } from './kernel.js';
+
+export const MAX_MATERIALS = 32;
+
+export function createSplatUniforms() {
+  return {
+    /* time / animation */
+    uTime: uniform(0),
+    uAnimate: uniform(1),
+    uFade: uniform(1),
+
+    /* footprint */
+    uScale: uniform(1),
+    uDensity: uniform(1),
+    uSolidGain: uniform(1.6),
+    uBack: uniform(1),
+    uComp: uniform(1),
+    uOrient: uniform(1),
+    uOriFloor: uniform(0.5),
+    uSigma: uniform(SIGMA),
+    uMaxPx: uniform(42),
+    uKernelCutoff: uniform(CUTOFF_DEFAULT),
+    uKernel2D: uniform(KERNEL_2D_DEFAULT),
+    uCovMode: uniform(0),          // 0 = areaPreserve, 1 = physical
+
+    /* depth of field (focal band, per-splat) */
+    uFocus: uniform(40),
+    uDof: uniform(0),
+
+    /* debug */
+    uSplatView: uniform(0),
+    uViewMode: uniform(0),
+    uJit: uniform(new Vector2(0, 0)),
+
+    /* light */
+    uSunDir: uniform(new Vector3(0, 1, 0)),
+    uSunCol: uniform(new Vector3(1, 1, 1)),
+    uRimCol: uniform(new Vector3(1, 1, 1)),
+    uRim: uniform(0.14),
+
+    /* fog */
+    uFogColor: uniform(new Vector3(0.2, 0.2, 0.25)),
+    uFogScatterCol: uniform(new Vector3(0.5, 0.4, 0.3)),
+    uFogDensity: uniform(0.008),
+    uFogStart: uniform(15),
+    uFogHeightBase: uniform(0),
+    uFogHeightDensity: uniform(0.008),
+    uFogHeightFalloff: uniform(0.24),
+    uFogHeightStrength: uniform(0.8),
+
+    /* material table */
+    uMatA: uniformArray(new Float32Array(MAX_MATERIALS * 4), 'vec4'),
+    uSolid: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    uDbl: uniformArray(new Float32Array(MAX_MATERIALS), 'float')
+  };
+}
+
+/* Copy a normalized material table (materials.normalize output) into the
+   uniform arrays. */
+export function setMaterialUniforms(u, table) {
+  const a = u.uMatA.array, s = u.uSolid.array, d = u.uDbl.array;
+  a.fill(0); s.fill(0); d.fill(0);
+  if (!table) return;
+  const n = Math.min(MAX_MATERIALS, table.list.length);
+  for (let i = 0; i < n; i++) {
+    a[i * 4] = table.params[i * 4];
+    a[i * 4 + 1] = table.params[i * 4 + 1];
+    a[i * 4 + 2] = table.params[i * 4 + 2];
+    a[i * 4 + 3] = table.params[i * 4 + 3];
+    s[i] = table.flags[i] & 1 ? 1 : 0;
+    d[i] = table.flags[i] & 2 ? 1 : 0;
+  }
+}
