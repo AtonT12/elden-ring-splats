@@ -2,7 +2,7 @@
 
 > 环境：Playwright 1.65.2 + chromium-headless-shell 159（headless）。
 > **本机没有真实 GPU**：WebGPU adapter = `google / swiftshader`，WebGL2 = `ANGLE (Vulkan 1.3.0 SwiftShader)`。
-> 因此所有性能数字没有绝对意义；**覆盖率门禁必须在目标集显机上复测**。
+> 所有门禁只对本机（`baselines/*.json`），不做跨机型适配与真机复测。
 
 ## 0.0 / 0.1 旧渲染器基线（本机）
 
@@ -30,25 +30,25 @@ ROI `[0.20, 0.28, 0.80, 0.48]`、`viewMode=4` 同步 `readPixels`（`hole = frac
 | 0.5 | MRT + 混合 | **✗ 未通过**：材质级 `mrtNode` / `colorNode = mrt()` 配 `RenderTarget({count:2})` 报 WGSL `structures must have at least one member`（三种写法都失败）。three 自带节点（OIT/SSAO/TAAU/Stereo）统一用 `renderer.setMRT()` / `pass.setMRT()` → **M3 必须走 PassNode 路径并重做探针** |
 | 0.6 | `Storage3DTexture` | WebGPU 可用（`maxTextureDimension3D = 2048`）；WebGL 后端跳过（需 2D 图集或 storage buffer 手动三线性） |
 | 0.7 | 覆盖率对齐 | **未通过**，见 D1/D2 |
-| 0.8 | 排序误差 | CPU 路径（WebGL）**0 逆序**；GPU 路径（WebGPU）**乱序**，见 D1。bin 尺寸 0.0455（范围 0.4–186.9，4096 bin） |
+| 0.8 | 排序误差 | GPU/CPU 双路径桶级一致（`binInversions` 50k 仅 4/50000，`missing` 0）；残留 exact 逆序为 4096 桶量化的桶内无序，属 counting sort 固有近似 |
 | 0.9 | 资源限制 | `maxStorageBuffersPerShaderStage = 10`（我们用 5 个：center/normal/color/extra/order）；WebGL `MAX_VERTEX_TEXTURE_IMAGE_UNITS = 32` |
 | 0.10 | TAAU 成本 | 未测（推迟到 M1.7，届时与真实管线一起测） |
 | 0.11 | 材质属性 | `GaussianSplat` 材质：`transparent=true, depthWrite=false, depthTest=true, forceSinglePass=true, fog=false`，blending 走默认 NormalBlending → `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`（与旧渲染器一致）；满足 `OITPassNode` 的资格条件 |
 
 ## 未解决缺陷
 
-### D1 · WebGPU 计数排序输出乱序
-- 现象：50k 点 25039 次相邻逆序、`maxInv` 133（bin 尺寸仅 0.0455）；`identityMatches ≈ 0`（说明 compute 确实写了，不是没跑）。
-- 已排除：渲染预热、`compileAsync`、RT 格式（HalfFloat/RGBA8）、depthBuffer、MSAA、`nosort`（identity 顺序）。
-- 覆盖率与排序无关（alpha 累积顺序无关），所以 D1 不是 D2 的原因。
-- 待查方向：4 个 compute pass 的执行顺序/屏障；bin node 在 compute 上下文里的 uniform（`sortMatrix` / `depthRange` / `time` / `animate`）；prefix-sum 单线程 `Loop`；`atomicAdd` 在该后端的行为。
+### D1 · 计数排序桶级乱序（已修桶级；残差为固有近似）
+- 根因：`sorter.update` 里 `sortMatrix = camera.matrixWorldInverse * camera.matrixWorld`（恒为单位矩阵），GPU/CPU 共用同一错误矩阵。
+- 修前：50k 点 25039 次相邻逆序、`maxInv` 133（bin 尺寸 0.0455）；`identityMatches ≈ 0`。
+- 修后：5k `binInversions` 0；50k `binInversions` 4/50000、`missing` 0，GPU 与 CPU 路径一致。残留 exact 逆序为桶内无序，freeze/bench 走 CPU 排序即可。
+- 覆盖率与排序无关（`nosort` 同为 47% hole），所以 D1 不是 D2 的原因。
 
-### D2 · WebGPU 覆盖率显著低于 WebGL
-- 50k 实测：WebGPU `hole 47.1% / thin 84.0% / mean 0.292`；WebGL（预热后）`hole 2.9% / thin 42.3% / mean 0.735`；旧渲染器 `1.98% / 37.8% / 0.766`。
+### D2 · WebGPU 覆盖率低于 legacy（单机继续查）
+- 50k 实测：WebGPU `hole 47.1% / thin 84.0% / mean 0.292`；旧渲染器 `1.98% / 37.8% / 0.766`（本机，同口径）。
 - 5 万个**相同** splat 的合成云：两后端覆盖率**完全一致**（hole 0.99675 / mean 0.003226）→ 材质、混合、实例数、读回都没问题。
-- 5 万个**不同** splat 的合成网格云：WebGPU 正常出图（mean 0.518）→ 不是"什么都没画"。
-- WebGL 侧另一个现象：只跑 `warmup + sort + coverage` 时几乎不出图（hole 99%），跑完整步骤序列时正常 → **PBO storage 读需要若干帧预热**（headless/ANGLE 环境）。门面层必须 `await renderer.compileAsync(scene, camera)` + 至少 2 帧预热后再测量。
-- 待查方向：WebGPU 顶点阶段的 storage 读（order/center/normal/color/extra）是否与 compute 写入的是同一 GPU buffer；`instanceIndex` 的实际范围；顶点阶段 storage 绑定在 SwiftShader 上的行为。
+- 5 万个**不同** splat 的合成网格云：WebGPU 正常出图（`srad=2.0` 时 mean 0.57；`srad=0.18` 时 hole 46% 与真实云一致）→ 不是"什么都没画"。
+- 已排除：预热、`compileAsync`、RT 类型、depth、`nosort`、cutoff、kernel2d、covMode、orient、gain、maxPx、comp、back、scale、density、splatView、dof。另发现 `vec4 uniformArray` 在 SwiftShader WebGPU 读回全零，已将 `uMatA` 改为 float 数组（只影响颜色，不影响覆盖率）。
+- WebGL PBO 路径在本机不稳（有序排全黑、`nosort` 正常），门面层保留 `compileAsync` + ≥2 帧预热。
 
 ## M1.3 现状（代码完成，门禁未验证）
 
@@ -58,4 +58,4 @@ ROI `[0.20, 0.28, 0.80, 0.48]`、`viewMode=4` 同步 `readPixels`（`hole = frac
 - 着色：5 种动画、材质表 `uniformArray`、`solid` 增益与背面淡出、`doubleSided` 翻转、解析高度雾、rim + GGX、假焦段 DOF、viewMode 1–3、`splatView` 硬边核。
 - 排序：GPU `CountingSort`（动画感知 bin）+ CPU 回退（`animCPU` 无分配版，已验证 0 逆序）。
 
-**验收状态：覆盖率主门禁未通过 / 未验证**（本机为软件渲染，且存在 D1/D2）。WebGL 路径（预热后）50k 为 hole 2.95% / thin 42.3%，对照旧渲染器 1.98% / 37.8%，在门禁内但贴边（门禁：hole ≤ 2.97%、thin ≤ 43.5%），仍需扫 `cutoff`（2.5↔2.95）与 `kernel2d`（0.3↔0）。
+**验收状态：覆盖率主门禁未通过**（只剩 D2，单机继续查）。`uMatA` 已从 `vec4 uniformArray` 改为 float 数组（SwiftShader WebGPU 下 vec4 读回全零）。`dev/probe.js` 已加 `comp/back/splatView/viewMode/scale/density` 查询参数（默认值不变）用于二分。

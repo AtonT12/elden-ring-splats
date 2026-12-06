@@ -40,7 +40,14 @@ export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
     lastSortAt: -1e9,
     radius: 1,
     center: new Vector3(),
+    modelMatrix: new Matrix4(),
     _tmp: [0, 0, 0]
+  };
+
+  /* Mesh world matrix for the view transform. The probe keeps the splat mesh
+     at the origin (identity); call this if the mesh ever moves. */
+  state.setModelMatrix = (m) => {
+    state.modelMatrix.copy(m);
   };
 
   state.setCloud = (cloud) => {
@@ -80,7 +87,7 @@ export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
     const due = animating && (now - state.lastSortAt) >= 1000 / Math.max(4, sortHz);
     if (!force && state.initialized && !movedDir && !movedPos && !due) return false;
 
-    state.sortMatrix.value.multiplyMatrices(camera.matrixWorldInverse, camera.matrixWorld);
+    state.sortMatrix.value.multiplyMatrices(camera.matrixWorldInverse, state.modelMatrix);
     state.updateRange(camera);
     state.time.value = time;
     state.animate.value = animating ? 1 : 0;

@@ -180,9 +180,14 @@ export function createSplatNodes({ buffers, orderRead, u }) {
 
     const V = viewDir.negate().toVar('V');
     const H = normalize(u.uSunDir.add(V)).toVar('H');
-    const mat = u.uMatA.element(mid).toVar('mat');
-    const rough0 = clamp(mat.x, 0.08, 1.0).toVar('rough0');
-    const rough = mix(rough0, rough0.mul(0.34), mat.z).toVar('rough');
+    /* uMatA is a float array (4 per material) because vec4 uniformArray reads
+       back as zero on the SwiftShader WebGPU backend (see dev/uatest). */
+    const matBase = mid.mul(4).toVar('matBase');
+    const matR = u.uMatA.element(matBase).toVar('matR');
+    const matG = u.uMatA.element(matBase.add(1)).toVar('matG');
+    const matB = u.uMatA.element(matBase.add(2)).toVar('matB');
+    const rough0 = clamp(matR, 0.08, 1.0).toVar('rough0');
+    const rough = mix(rough0, rough0.mul(0.34), matB).toVar('rough');
     const a2 = rough.pow(4).toVar('a2');
     const NoH = max(dot(Nf, H), 0).toVar('NoH');
     const NoV = max(dot(Nf, V), 0.001).toVar('NoV');
@@ -190,9 +195,9 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     const dGGX = a2.div(max(float(3.14159).mul(pow(NoH.mul(NoH).mul(a2.sub(1)).add(1), 2)), 1e-5)).toVar('dGGX');
     const vis = float(0.5).div(max(mix(NoV.mul(NoL).mul(2), NoV.add(NoL), rough), 1e-4)).toVar('vis');
     const fres = float(0.04).add(float(0.96).mul(pow(float(1).sub(max(dot(Nf, V), 0)), 5))).toVar('fres');
-    const specTint = mix(vec3(1), Bc.rgb, mat.y).mul(float(0.04).add(float(0.72).mul(mat.y))).toVar('specTint');
+    const specTint = mix(vec3(1), Bc.rgb, matG).mul(float(0.04).add(float(0.72).mul(matG))).toVar('specTint');
     col.addAssign(u.uSunCol.mul(specTint).mul(dGGX.mul(vis).mul(fres).mul(NoL)));
-    col.mulAssign(float(1).sub(mat.z.mul(0.08)));
+    col.mulAssign(float(1).sub(matB.mul(0.08)));
 
     /* ---- debug views ---- */
     If(u.uViewMode.equal(1), () => {

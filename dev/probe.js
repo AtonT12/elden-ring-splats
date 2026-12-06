@@ -130,9 +130,14 @@ u.uKernel2D.value = num('kernel2d', 0.3);
 u.uCovMode.value = q.get('cov') === 'physical' ? 1 : 0;
 u.uOrient.value = q.get('orient') === '0' ? 0 : 1;
 u.uOriFloor.value = num('ofloor', 0.5);
-u.uComp.value = 1;
-u.uBack.value = 1;
-u.uDensity.value = Math.min(1.8, Math.max(0.6, Math.sqrt(150000 / cloud.count)));
+u.uComp.value = q.get('comp') === '0' ? 0 : 1;
+u.uBack.value = q.get('back') === '0' ? 0 : 1;
+u.uSplatView.value = num('splatView', 0);
+u.uViewMode.value = num('viewMode', 0);
+u.uScale.value = num('scale', 1);
+u.uDensity.value = q.get('density') === null
+  ? Math.min(1.8, Math.max(0.6, Math.sqrt(150000 / cloud.count)))
+  : num('density', 1);
 u.uAnimate.value = 0;
 u.uFade.value = 1;
 u.uSunDir.value.set(scene.light[0], scene.light[1], scene.light[2]);

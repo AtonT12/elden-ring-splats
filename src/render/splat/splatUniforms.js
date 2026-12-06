@@ -53,8 +53,8 @@ export function createSplatUniforms() {
     uFogHeightFalloff: uniform(0.24),
     uFogHeightStrength: uniform(0.8),
 
-    /* material table */
-    uMatA: uniformArray(new Float32Array(MAX_MATERIALS * 4), 'vec4'),
+    /* material table (float array, 4 per material; see uMatA note above) */
+    uMatA: uniformArray(new Float32Array(MAX_MATERIALS * 4), 'float'),
     uSolid: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
     uDbl: uniformArray(new Float32Array(MAX_MATERIALS), 'float')
   };

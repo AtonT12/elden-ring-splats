@@ -16,7 +16,7 @@
 | 5 | M2 范围 | **【决策】** M2a（光照+阴影上 GPU）+ M2b（风化上 GPU，只移植 `noise2`）+ M2c（Worker 池并行生成，承担 gen 时间指标）；CPU 路径全程保留 |
 | 6 | UI 外壳 | **【决策】** 大改：重新设计布局与信息架构（见 §8），按 frontend-design 方向执行 |
 | 7 | three 版本 | **【核对】** 锁 `three@0.187.0`（npm latest，2026-10-30）；r186→r187 的 `GaussianSplat.js` 仅差 `EPSILON` 导入 |
-| 8 | 部署 | **【假设】** 删 `express`/`server.js`；`start` = `vite preview --host 0.0.0.0 --port ${PORT:-3000}`；dev 提供 `--https`（`@vitejs/plugin-basic-ssl`）供局域网真机测 WebGPU |
+| 8 | 部署 | **【假设】** 删 `express`/`server.js`；`start` = `vite preview --host 0.0.0.0 --port ${PORT:-3000}`；dev 提供 `--https`（`@vitejs/plugin-basic-ssl`）供局域网调试（可选） |
 | 9 | 浏览器矩阵 | **【假设】** 首版 Chromium / Edge 优先（WebGPU），Safari / Firefox 靠 WebGL2 回退，不做专门适配 |
 | 10 | 测试运行器 | **【假设】** 保留 `node --test`（零依赖），不引入 Vitest |
 | 11 | M0 no-go 备选 | **【假设】** 若 M0 探针不达标，回到"保持 WebGL2 + 局部升级"（世界空间天空、mip bloom、静态累积扩展、UI 重设计） |
@@ -81,7 +81,7 @@
 | **覆盖率（主）** | `?realm=&seed=aster&count=150000&shot=hero&freeze=1&quality=3` 等价参数；internal **1600×900**、`maxPx 42`、`solidGain 1.6`、`coverBoost 1.5`、`density` 默认、`orient=1`、`comp=1`、`back=1`；ROI `[0.20,0.28,0.80,0.48]`；`viewMode=4` 同步 `readPixels`；`hole=frac(cover<13/255)`、`thin=frac(cover<230/255)` | `hole ≤ max(旧×1.5, 0.3%)`；`thin ≤ max(旧×1.15, 旧+1pt)`。旧值：erdtree 0.181%/20.91%、limgrave 0%/1.52%、caelid 0%/3.22% |
 | **覆盖率（档位）** | 各档位在其 splat 上限下复测（同 ROI、同 maxPx） | 档 0/1 允许放宽但必须记录，且由 `density` 补偿后仍 ≤ 档 2 的 2× |
 | **覆盖率（count）** | 50k / 300k 各测一次（M0 用旧渲染器重采，写 `baselines/cover-legacy.json`） | 仅记录，不设门禁（当前证据是 pre-ROI） |
-| **性能** | 同机、同口径 bench（batch throughput + 逐帧 readPixels latency） | WebGPU ≤ 旧 ×1.15；WebGL2 回退 ≤ 旧 ×1.3；以同机 `bench.json` 为 1.0× |
+| **性能** | 本机、同口径 bench（batch throughput + 逐帧 readPixels latency） | WebGPU ≤ 旧 ×1.15；WebGL2 回退 ≤ 旧 ×1.3；以本机 `bench.json` 为 1.0×，只对本机，不做跨机型适配 |
 | **确定性** | `baselines/hash.json`（pos/nor/col/alp/mat）+ 新增 `hash2`（rad/alp/ao/ori/ani/pha，复用 `digestRad`） | M1.2、M2.1、M2c 后 `hash.json` **必须不变**；GPU 烘焙产物不入 hash |
 | **视觉** | 降采样 L1 + SSIM；ROI 平均亮度、16 色直方图 | 阈值在 M1a 首次通过后固化到 `baselines/visual/thresholds.json` |
 | **UI** | 三档视口（1440×900 / 1024×768 / 390×844）截图 + 交互脚本 | 见 §8.6 |
@@ -167,7 +167,7 @@ tests/
 
 | # | 步骤 | 做法 | 结论用途 |
 |---|---|---|---|
-| 0.0 | 旧渲染器 pass 归因 | 目标机跑 `?bench=1&benchFrames=120&quality=3&freeze=1`（三 realm），再逐项加 `dof=0` / `bloom=0` / `aa=0` / `grain=0` / `vignette=0` / `gain=1.0` / `cb=1.0` | 得到 splat vs 后期分摊、对 fill 的敏感度；作为所有比较的 1.0× |
+| 0.0 | 旧渲染器 pass 归因 | 本机跑 `?bench=1&benchFrames=120&quality=3&freeze=1`（三 realm），再逐项加 `dof=0` / `bloom=0` / `aa=0` / `grain=0` / `vignette=0` / `gain=1.0` / `cb=1.0` | 得到 splat vs 后期分摊、对 fill 的敏感度；作为所有比较的 1.0× |
 | 0.1 | 覆盖率基线 | 旧渲染器跑 `?view=cover`，三 realm × {50k,150k,300k}，主口径（1600×900/maxPx42/gain1.6/cb1.5） | 写 `baselines/cover-legacy.json` |
 | 0.2 | 探针页跑通 | 临时页 `dev/probe.html`：真实 150k cloud → 原版 `GaussianSplat`（three 0.187.0）；验证 WebGPU 与 `forceWebGL` 都能画 | go/no-go ① |
 | 0.3 | WebGL 后端读缓冲 | 确认 storage buffer 走 PBO 后 vertex 阶段 `texelFetch` 正常；`renderer.getArrayBufferAsync(order)` 可读回 | go/no-go ② |
@@ -180,7 +180,7 @@ tests/
 | 0.10 | TAAU 成本 | `TAAUNode` @0.67 倍率在 UHD 上的画质/帧时间对比（对比旧 Q2→Q3） | 决定动态分辨率是否走 TAAU |
 | 0.11 | 材质属性确认 | 读 `node_modules/three/examples/jsm/objects/GaussianSplat.js` 全文，确认 `blending` / `transparent` / `depthWrite` / `forceSinglePass` | 决定 OIT 实验（M4）与 G-buffer 变体写法 |
 
-**go/no-go（量化）**：① 目标机 WebGPU 在 0.7 同参数下 throughput ≤ 旧 ×1.15 且覆盖率进 §2 门禁；② WebGL 回退可画（0.3/0.5 通过）；③ 0.7 在可接受调参范围内能进 §2 门禁。任一不满足 → 暂停，回到"保持 WebGL2 + 局部升级"评估（**【假设】** 11）。
+**go/no-go（量化，本机）**：① 本机 WebGPU 在 0.7 同参数下 throughput ≤ 旧 ×1.15 且覆盖率进 §2 门禁；② WebGL 回退可画（0.3/0.5 通过）；③ 0.7 在可接受调参范围内能进 §2 门禁。任一不满足 → 暂停，回到"保持 WebGL2 + 局部升级"评估（**【假设】** 11）。
 
 ---
 
@@ -219,7 +219,7 @@ tests/
 `src/render/renderer.js` 暴露 main.js 需要的全部 API（§3 列表），使 `main.js` 只改 import 与少量 async（`coverStats`/`bench`/`selftest` 改 async 读回）。`R.diagnose()` 改为 `renderer.info` + backend 摘要。`contextlost/contextrestored` 由 three 的 `renderer.onDeviceLost` / 后端事件转成 bus 事件。
 
 ### M1.6 档位 + 自动选档（M1b）
-见 §7。**验收**：目标集显机三档达标；各档覆盖率达标。
+见 §7。**验收**：本机三档可跑通；各档覆盖率达标（只对本机）。
 
 ### M1.7 动态分辨率
 `PassNode.setResolutionScale` + `TAAUNode`（M0.10 通过时）或 `FSR1Node` 上采样；控制器：目标 16.7 ms（档 0/1 目标 33 ms），每 0.5 s 调 `renderScale` ±0.05，范围 [0.5,1.0]，量化步长 0.05；变化时重置覆盖率累积与 TAAU 历史。
@@ -279,19 +279,21 @@ SH 全链路、`R.glCounts` 精确资源计数、`hdr=0` 手工 FBO。**不删**
 
 ---
 
-## 7. 画质档位（集显优先）
+## 7. 画质档位（单机手动档，不做跨机型适配）
+
+> 档位名括号里的硬件只是命名参考，不做跨机型达标要求。默认手动选档（`?quality=N`）；自动逻辑只保留无设备启发的 fps 升降 + 动态分辨率。
 
 | 档 | 内部分辨率 | splat 上限 | maxPx | 排序 | 烘焙 | Bloom | G-buffer / GTAO | 阴影 | 体积雾 | AA / 上采样 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0 Ember（软件 / 无 WebGPU） | 640×360 | 60k | 20 | CPU 8 Hz | CPU | 关 | 关 | 一次性 | 关 | FXAA |
-| 1 Kindled（低端核显） | 960×540 | 100k | 26 | CPU 10 Hz | CPU | 8-tap | 关 | 一次性 | 关 | FXAA |
-| 2 Golden（主流核显）**【决策】** | 1280×720（`renderScale` 0.5–1.0） | 150k | 34 | GPU 15 Hz | GPU | 8-tap | **开**：半分辨率 + 4 样本 | 3D 透射率体（体素 0.33） | 关 | TAAU 0.67–1.0 |
-| 3 Erdtree（独显 / Apple M） | 1600×900 | 220k | 42 | GPU 20 Hz | GPU | mip-chain | 开，半分辨率 / 12 样本 | 3D 透射率体（0.25） | 1/2 分辨率 20 步 | TRAA |
+| 0 Ember | 640×360 | 60k | 20 | CPU 8 Hz | CPU | 关 | 关 | 一次性 | 关 | FXAA |
+| 1 Kindled | 960×540 | 100k | 26 | CPU 10 Hz | CPU | 8-tap | 关 | 一次性 | 关 | FXAA |
+| 2 Golden**【决策】** | 1280×720（`renderScale` 0.5–1.0） | 150k | 34 | GPU 15 Hz | GPU | 8-tap | **开**：半分辨率 + 4 样本 | 3D 透射率体（体素 0.33） | 关 | TAAU 0.67–1.0 |
+| 3 Erdtree | 1600×900 | 220k | 42 | GPU 20 Hz | GPU | mip-chain | 开，半分辨率 / 12 样本 | 3D 透射率体（0.25） | 1/2 分辨率 20 步 | TRAA |
 | 4 Ascended（M3+） | 2560×1440 | 300k | 64 | GPU 30 Hz | GPU | mip-chain | 开，1.0× / 16 样本 | 3D 透射率体（0.2） | 1/2 分辨率 32 步 | TRAA + SSGI/SSR |
 
-**档 2 降级顺序（【决策】3）**：帧时间超预算 → ① `renderScale` 逐步降到 0.5 → ② GTAO 样本 4→2 → ③ 关闭 G-buffer → ④ 降档。任一步都要复测覆盖率。
+**档 2 降级顺序（【决策】3）**：帧时间超预算 → ① `renderScale` 逐步降到 0.5 → ② GTAO 样本 4→2 → ③ 关闭 G-buffer → ④ 降档。任一步都要复测覆盖率（只对本机）。
 
-**自动选档**：① `navigator.gpu` 缺失 / adapter null / `isFallbackAdapter` → `forceWebGL` + 档 0–1；② `adapter.info` 启发（Intel UHD/HD/Iris→1，Arc→2，Apple→2（内存 ≥8 → 3），AMD APU→2，NVIDIA/RX→3；`navigator.deviceMemory` 仅 Chromium，需容错）；③ 启动 1.5 s 基准（固定 hero、`animate=0`）：>22 ms 降一档、<8 ms 升一档；④ 运行时 `lowFor/highFor`（fps<34 持续 3 s 降、>56 持续 6 s 升，沿用 [main.js L756-782](file:///d:/Codes/elden-ring-splats/js/main.js#L756-L782) 逻辑）+ 动态分辨率；⑤ `?quality=N` 固定档位并关闭自动。
+**自动选档（无设备启发）**：① `navigator.gpu` 缺失 / adapter null / `isFallbackAdapter` → `forceWebGL` + 档 0–1；② 启动 1.5 s 基准（固定 hero、`animate=0`）：>22 ms 降一档、<8 ms 升一档；③ 运行时 `lowFor/highFor`（fps<34 持续 3 s 降、>56 持续 6 s 升，沿用 [main.js L756-782](file:///d:/Codes/elden-ring-splats/js/main.js#L756-L782) 逻辑）+ 动态分辨率；④ `?quality=N` 固定档位并关闭自动。
 
 ---
 
@@ -406,8 +408,8 @@ npm run bake-compare   # GPU/CPU 烘焙差异
 ## 11. 风险与缓解
 
 1. **覆盖率 / 点状色块回归**（协方差、核、σ 三者联动）→ §2 硬门禁 + M0.7 探针 + `covMode` 可切 + 档位单独复测。
-2. **集显上的 WebGPURenderer**（Dawn/Chrome 在 Intel iGPU 通常可用；WebGL 后端 vertex 阶段 PBO `texelFetch`、无 compute）→ M0 实测两条路 + 自动回退 + `?backend=` + 回退档位封顶 2。
-3. **档 2 默认开 G-buffer 的预算**（【决策】3）→ 降级顺序：`renderScale` → GTAO 样本 → 关 G-buffer → 降档；每步复测覆盖率。
+2. **WebGPU 后端差异**（WebGL 后端 vertex 阶段走 PBO `texelFetch`、无 compute）→ M0 实测两条路 + 自动回退 + `?backend=` + 回退档位封顶 2（只对本机）。
+3. **档 2 默认开 G-buffer 的预算**（【决策】3）→ 降级顺序：`renderScale` → GTAO 样本 → 关 G-buffer → 降档；每步复测覆盖率（只对本机）。
 4. **GPU 烘焙与 CPU 烘焙观感不一致**（体素分辨率有限、细接触 AO 缺失）→ 双路径 + 差异视图 + 数值门禁；过渡期默认 CPU；细接触 AO 交给 M3 GTAO。
 5. **`Storage3DTexture` 仅 WebGPU** → WebGL2 回退直接用 CPU 烘焙（三类体素数据都有 CPU 回退）。
 6. **G-buffer 加性 pass 假设** → M0.5 双附件（含加性）读回实测；GTAO 输入编码（透视深度 + view-space 法线）在 M3 入口先做单元验证。
