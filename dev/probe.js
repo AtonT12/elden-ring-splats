@@ -12,6 +12,7 @@ import { createSplatUniforms, setMaterialUniforms } from '../src/render/splat/sp
 import { createSplatNodes } from '../src/render/splat/splatNodes.js';
 import { createSplatGeometry, createSplatMaterial } from '../src/render/splat/splatMaterial.js';
 import { createSorter } from '../src/render/splat/sort.js';
+import { createCompositeUniforms, setCompositeUniforms, compositeColorNode } from '../src/render/post/composite.js';
 import { animCPU } from '../src/gen/anim.js';
 import { skyParams } from '../src/render/sky/skyParams.js';
 import { createSkyUniforms, setSkyUniforms, skyRayFromNdc, skyColorNode } from '../src/render/sky/skyNode.js';
@@ -427,6 +428,75 @@ await step('coverage', async () => {
 });
 
 /* ---------- order readback + sort error ---------- */
+await step('chainShot', async () => {
+  if (q.get('chain') !== 'full') return 'skipped';
+  cam.updateMatrixWorld();
+  sorter.update(renderer, cam, { force: true, now: 0, animating: false, time: 0 });
+  const params = skyParams(scene);
+  const tanH = Math.tan(camMod.FOV / 2), aspect = W / H;
+  const fwd = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2).negate();
+  const yaw = Math.atan2(-fwd.x, -fwd.z);
+  const su = createSkyUniforms();
+  setSkyUniforms(su, params, { quat: cam.quaternion, tanH, aspect, yaw, time: 0 });
+  const cu = createCompositeUniforms();
+  setCompositeUniforms(cu, params, {
+    coverBoost: num('cb', 1.5), bloom: num('bloom', 0.14),
+    w: W, h: H, viewMode: num('viewMode', 0)
+  });
+  /* splat pass into the main RT (same as coverage) */
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(threeScene, cam);
+  /* composite quad over the splat RT */
+  const vNdc = varyingProperty('vec2', 'vChainNdc');
+  const compMat = new THREE.NodeMaterial();
+  compMat.vertexNode = Fn(() => {
+    vNdc.assign(positionGeometry.xy);
+    return vec4(positionGeometry, 1);
+  })();
+  compMat.fragmentNode = Fn(() => {
+    const ndc = vNdc.toVar('chainNdc');
+    const uv = ndc.mul(0.5).add(0.5).toVar('chainUv');
+    const ray = skyRayFromNdc(su, ndc);
+    return compositeColorNode(cu, su, rt.texture, uv, ray);
+  })();
+  compMat.depthTest = false;
+  compMat.depthWrite = false;
+  const compGeo = new THREE.BufferGeometry();
+  compGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const compMesh = new THREE.Mesh(compGeo, compMat);
+  compMesh.frustumCulled = false;
+  const compScene = new THREE.Scene();
+  compScene.add(compMesh);
+  const compOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const compRT = new THREE.RenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false });
+  try { await renderer.compileAsync(compScene, compOrtho); } catch (e) { /* optional */ }
+  renderer.setRenderTarget(compRT);
+  renderer.clear();
+  renderer.render(compScene, compOrtho);
+  /* stats over the composited frame */
+  const buf = await renderer.readRenderTargetPixelsAsync(compRT, 0, 0, W, H);
+  let sr = 0, sg = 0, sb = 0;
+  const hist = new Uint32Array(16);
+  const n = W * H;
+  for (let i = 0, p = 0; i < buf.length; i += 4, p++) {
+    const r = Math.min(1, Math.max(0, readAlpha(buf, i)));
+    const g = Math.min(1, Math.max(0, readAlpha(buf, i + 1)));
+    const b = Math.min(1, Math.max(0, readAlpha(buf, i + 2)));
+    sr += r; sg += g; sb += b;
+    hist[Math.min(15, Math.floor((0.299 * r + 0.587 * g + 0.114 * b) * 16))]++;
+  }
+  /* present for eyeballing */
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(0x000000, 1);
+  renderer.clear();
+  renderer.render(compScene, compOrtho);
+  return {
+    mean: [+((sr / n).toFixed(4)), +((sg / n).toFixed(4)), +((sb / n).toFixed(4))],
+    hist16: Array.from(hist)
+  };
+});
+
 await step('order', async () => {
   const arr = await renderer.getArrayBufferAsync(sorter.sort.orderAttribute);
   const order = new Uint32Array(arr);
@@ -577,13 +647,13 @@ await step('frameMs', async () => {
 });
 
 /* ---------- present to the canvas for eyeballing ---------- */
-if (q.get('chain') !== 'sky') {
+if (q.get('chain') !== 'sky' && q.get('chain') !== 'full') {
   renderer.setRenderTarget(null);
   renderer.setClearColor(0x0c0a12, 1);
   renderer.clear();
   renderer.render(threeScene, cam);
 }
-/* chain=sky presents inside the skyShot step; nothing to do here. */
+/* chain=sky/full present inside their steps; nothing to do here. */
 
 document.body.setAttribute('data-state', 'ready');
 log('done');
