@@ -148,6 +148,14 @@ if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuf
 const nodes = createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u });
 const geometry = createSplatGeometry(cloud.count);
 const material = createSplatMaterial(nodes);
+if (q.get('blend') === 'legacy') {
+  material.blending = THREE.CustomBlending;
+  material.blendSrc = THREE.SrcAlphaFactor;
+  material.blendDst = THREE.OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = THREE.OneFactor;
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  material.needsUpdate = true;
+}
 const mesh = new THREE.Mesh(geometry, material);
 mesh.frustumCulled = false;
 const threeScene = new THREE.Scene();
@@ -208,25 +216,56 @@ await step('sort', async () => {
   return { ms: +(performance.now() - t0).toFixed(2) };
 });
 
+function halton(i, b) {
+  let f = 0, inv = 1 / b, cur = inv;
+  while (i > 0) { f += (i % b) * cur; i = Math.floor(i / b); cur *= inv; }
+  return f;
+}
+
 async function renderAndMeasure() {
-  renderer.setRenderTarget(rt);
-  renderer.clear();
-  renderer.render(threeScene, cam);
+  const accum = q.get('accum') === '16';
   const x = Math.floor(ROI[0] * W), y = Math.floor(ROI[1] * H);
   const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
   const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
-  const buf = await renderer.readRenderTargetPixelsAsync(rt, x, y, w, h);
   const n = w * h;
+  if (!accum) {
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(threeScene, cam);
+    const buf = await renderer.readRenderTargetPixelsAsync(rt, x, y, w, h);
+    const hist = new Uint32Array(256);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i += 4) {
+      const a = Math.min(1, Math.max(0, readAlpha(buf, i + 3)));
+      const v = Math.round(a * 255);
+      hist[v]++;
+      sum += v;
+    }
+    const below = (t) => { let c = 0; for (let k = 0; k < t; k++) c += hist[k]; return c / n; };
+    return { hole: below(13), thin: below(230), mean: sum / n / 255 };
+  }
+  // 16-frame Halton accumulation, mirroring legacy historyTex averaging
+  const sumA = new Float32Array(n);
+  for (let k = 0; k < 16; k++) {
+    u.uJit.value.set(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(threeScene, cam);
+    const buf = await renderer.readRenderTargetPixelsAsync(rt, x, y, w, h);
+    for (let i = 0, p = 0; i < buf.length; i += 4, p++) {
+      sumA[p] += Math.min(1, Math.max(0, readAlpha(buf, i + 3)));
+    }
+  }
+  u.uJit.value.set(0, 0);
   const hist = new Uint32Array(256);
   let sum = 0;
-  for (let i = 0; i < buf.length; i += 4) {
-    const a = Math.min(1, Math.max(0, readAlpha(buf, i + 3)));
-    const v = Math.round(a * 255);
+  for (let p = 0; p < n; p++) {
+    const v = Math.round((sumA[p] / 16) * 255);
     hist[v]++;
     sum += v;
   }
   const below = (t) => { let c = 0; for (let k = 0; k < t; k++) c += hist[k]; return c / n; };
-  return { hole: below(13), thin: below(230), mean: sum / n / 255 };
+  return { hole: below(13), thin: below(230), mean: sum / n / 255, accum: 16 };
 }
 
 await step('synth', async () => {
