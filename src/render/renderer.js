@@ -42,6 +42,15 @@ export async function init(canvas, opts = {}) {
   /* Pin: canvas shows the manual-gamma LDR values raw. three converts the
      canvas to sRGB by default, which would double-apply our pow(1/2.2). */
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  /* The post pipeline manages clears explicitly (per-pass clear() calls;
+     accumulation into accumRT must survive across renders). three's default
+     autoClear would wipe accumRT at the start of every add pass. */
+  renderer.autoClear = false;
+  /* Splat/accum clears must be transparent black: opaque clears would paint
+     (0,0,0,1) into sky pixels, sum to alpha 16 in accumRT, and read as full
+     cover (black sky) in composite. three defaults clear alpha to 1 for
+     alpha:false contexts, so pin it here (reset() re-pins it too). */
+  renderer.setClearColor(0x000000, 0);
   await renderer.init();
 
   const isGL = !!(renderer.backend && renderer.backend.isWebGLBackend);
@@ -90,7 +99,10 @@ export async function init(canvas, opts = {}) {
   let pipe = null;
 
   const ensurePipe = () => {
-    if (!pipe) pipe = createPipeline(renderer, R.w, R.h);
+    if (!pipe) {
+      pipe = createPipeline(renderer, R.w, R.h);
+      pipe.reset(); /* fresh RTs are zeroed, but pin the clear color + state */
+    }
     R.pipe = pipe;
     return pipe;
   };

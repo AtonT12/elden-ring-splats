@@ -1,0 +1,86 @@
+/* M1.5 app-level coverage gate: the REAL app (src/main.js via dev/app.html)
+   with the §2 main口径 (internal 1600x900, quality 3, count 150000,
+   seed aster, hero shot, freeze=1) measures ?cover=1 through the facade's
+   accumRT readback, gated vs baselines/cover-legacy.json.
+   Usage: node tests/visual/app-cover.mjs [--realm erdtree] [--counts 50000,150000]
+   150k gates; 50k records vs artifacts/m0/app-cover-legacy.json (warn-only).
+   Also boots ?backend=webgl once (asserts ready + webgl2 backend, no pixels). */
+import fs from 'node:fs';
+import { startServer, launch, openPage, waitReady } from './lib.mjs';
+import { gateCheck } from './gate.mjs';
+
+const argv = process.argv.slice(2);
+const args = {};
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (!a.startsWith('--')) continue;
+  const eq = a.indexOf('=');
+  if (eq >= 0) args[a.slice(2, eq)] = a.slice(eq + 1);
+  else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) { args[a.slice(2)] = argv[++i]; }
+  else args[a.slice(2)] = '1';
+}
+const REALMS = args.realm ? [args.realm] : ['erdtree', 'limgrave', 'caelid'];
+const COUNTS = (args.counts || '50000,150000').split(',').map(Number);
+const gate = JSON.parse(fs.readFileSync('baselines/cover-legacy.json', 'utf8'));
+
+const { server, base } = await startServer();
+const browser = await launch();
+const out = { capturedAt: new Date().toISOString(), cover: {} };
+let failed = 0;
+try {
+  for (const realm of REALMS) {
+    out.cover[realm] = {};
+    for (const count of COUNTS) {
+      const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=3&cover=1`;
+      const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
+      try {
+        await waitReady(page, 240000);
+        await page.waitForFunction((r) => window.__cover && window.__cover[r], realm, { timeout: 240000 });
+        const cov = await page.evaluate((r) => window.__cover[r], realm);
+        out.cover[realm][count] = cov;
+        if (count === 150000) {
+          const { ok, holeLim, thinLim } = gateCheck(cov, gate.realms[realm]);
+          console.log(`${ok ? 'PASS' : 'FAIL'} ${realm} ${count} hole=${cov.hole.toFixed(4)} (lim ${holeLim.toFixed(4)}) thin=${cov.thin.toFixed(4)} (lim ${thinLim.toFixed(4)}) mean=${cov.mean.toFixed(4)}`);
+          if (!ok) failed++;
+        } else {
+          console.log(`INFO ${realm} ${count} hole=${cov.hole.toFixed(4)} thin=${cov.thin.toFixed(4)} mean=${cov.mean.toFixed(4)} (recorded only)`);
+        }
+      } catch (err) {
+        out.cover[realm][count] = { error: String(err && err.message || err) };
+        console.log(`FAIL ${realm} ${count} ${String(err && err.message || err)}`);
+        if (count === 150000) failed++;
+      } finally {
+        await ctx.close();
+      }
+    }
+  }
+  /* WebGL2 fallback smoke: boots and reports webgl2, never asserts pixels
+     (SwiftShader PBO readback is black on first frames — pre-existing). */
+  {
+    const { page, ctx, logs } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&backend=webgl`,
+      { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      const d = await page.evaluate(() => ({
+        backend: window.__app.renderer.diagnose().backend,
+        ready: window.__app.app.ready
+      }));
+      const ok = d.backend === 'webgl2' && d.ready === true;
+      console.log(`${ok ? 'PASS' : 'FAIL'} webgl-smoke backend=${d.backend} ready=${d.ready}`);
+      if (!ok) failed++;
+    } catch (err) {
+      console.log(`FAIL webgl-smoke ${String(err && err.message || err)}`);
+      failed++;
+    } finally {
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+fs.mkdirSync('artifacts/m0', { recursive: true });
+fs.writeFileSync('artifacts/m0/app-cover-check.json', JSON.stringify(out, null, 2) + '\n');
+console.log(failed ? `FAILED (${failed})` : 'ALL PASS');
+process.exit(failed ? 1 : 0);

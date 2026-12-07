@@ -7,6 +7,7 @@
    legacy order of operations (sort then draw). */
 import fs from 'node:fs';
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
+import { gateCheck } from './gate.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
   const m = a.match(/^--([^=]+)=(.*)$/);
@@ -39,10 +40,7 @@ try {
         }
         out.cover[realm][count] = cov;
         if (count === 150000) {
-          const old = gate.realms[realm];
-          const holeLim = Math.max(old.hole * 1.5, 0.003);
-          const thinLim = Math.max(old.thin * 1.15, old.thin + 0.01);
-          const ok = cov.hole <= holeLim && cov.thin <= thinLim;
+          const { ok, holeLim, thinLim } = gateCheck(cov, gate.realms[realm]);
           console.log(`${ok ? 'PASS' : 'FAIL'} ${realm} ${count} hole=${cov.hole.toFixed(4)} (lim ${holeLim.toFixed(4)}) thin=${cov.thin.toFixed(4)} (lim ${thinLim.toFixed(4)}) mean=${cov.mean.toFixed(4)}`);
           if (!ok) failed++;
         } else {

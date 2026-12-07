@@ -15,6 +15,7 @@
     "lint": "node scripts/lint.mjs",
     "visual": "node tests/visual/capture.mjs",
     "cover": "node tests/visual/cover.mjs",
+    "app-cover": "node tests/visual/app-cover.mjs",
     "bake-compare": "node tests/visual/bake-compare.mjs",
     "ui-check": "node tests/visual/ui.mjs"
   },

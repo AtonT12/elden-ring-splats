@@ -914,6 +914,8 @@ async function selftest() {
 }
 
 window.__app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI };
+/* Dev/testing handle: the synced THREE camera the facade draws with. */
+window.__app.syncCam = syncCam;
 if (Q.selftest) {
   window.addEventListener('load', function () {
     var tries = 0;

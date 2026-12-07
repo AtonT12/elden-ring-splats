@@ -111,6 +111,9 @@ export function createPipeline(renderer, W, H) {
     renderer, W, H,
     targets, skyU, compU, finalU,
     accum: createAccumState(),
+    /* Dev/testing handles: the fullscreen pass scenes (blending forensics). */
+    scenes: { add: addScene, comp: compScene, final: finalScene },
+    materials: { add: addMat, comp: compMat, final: finalMat },
     /* Hard reset: drop accumulated light (resize / scene / camera jumps). */
     reset() {
       state.accum.reset();
