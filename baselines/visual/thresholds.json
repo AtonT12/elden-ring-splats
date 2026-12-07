@@ -1,0 +1,33 @@
+{
+  "capturedAt": "2026-12-07T07:18:07.370Z",
+  "note": "M1.4 first pass; eyeball artifacts/m1 PNGs before trusting",
+  "shots": {
+    "erdtree-hero": {
+      "l1": 0.1474
+    },
+    "erdtree-wide": {
+      "l1": 0.1369
+    },
+    "erdtree-detail": {
+      "l1": 0.1706
+    },
+    "limgrave-hero": {
+      "l1": 0.1236
+    },
+    "limgrave-wide": {
+      "l1": 0.1292
+    },
+    "limgrave-detail": {
+      "l1": 0.154
+    },
+    "caelid-hero": {
+      "l1": 0.0766
+    },
+    "caelid-wide": {
+      "l1": 0.0704
+    },
+    "caelid-detail": {
+      "l1": 0.0723
+    }
+  }
+}

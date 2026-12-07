@@ -21,7 +21,8 @@ export function createCompositeUniforms() {
     uGradeHi: uniform(new Vector3(1, 1, 1)),
     uShaft: uniform(0.10),
     uRes: uniform(new Vector2(1600, 900)),
-    uViewModeC: uniform(0)
+    uViewModeC: uniform(0),
+    uAccumScale: uniform(1)
   };
 }
 
@@ -35,6 +36,7 @@ export function setCompositeUniforms(u, p, opts) {
   u.uShaft.value = p.shaft;
   u.uRes.value.set(opts.w, opts.h);
   u.uViewModeC.value = opts.viewMode || 0;
+  u.uAccumScale.value = opts.accumScale === undefined ? 1 : opts.accumScale;
 }
 
 function aces(x) {
@@ -57,7 +59,9 @@ function compositeAt(sc, sky, u) {
    ray = world-space ray, uv = screen uv, splatTex = splat RT texture. */
 export function compositeColorNode(u, skyU, splatTex, uv, ray) {
   return Fn(() => {
-    const sc = texture(splatTex, uv).toVar('compSC');
+    const scRaw = texture(splatTex, uv).toVar('compSCRaw');
+    /* accumRT holds a SUM of frames; scale back to the mean here */
+    const sc = vec4(scRaw.rgb.mul(u.uAccumScale), scRaw.a.mul(u.uAccumScale)).toVar('compSC');
     const sky = skyColorNode(skyU, ray).toVar('compSky');
     const vm = u.uViewModeC;
     /* viewMode 4 (cover): raw accumulated alpha as grey */

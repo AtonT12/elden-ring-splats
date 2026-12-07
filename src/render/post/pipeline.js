@@ -1,0 +1,170 @@
+/* pipeline.js — assembles the beauty chain:
+   splatRT --(16x Halton, static)--> accumRT --(composite)--> compositeRT
+   --(final)--> finalRT --(present)--> canvas.
+   The splat side (buffers/sorter/uniforms/mesh/scene) is caller-owned
+   (per-cloud LRU lives in the facade); the pipeline owns the post RTs,
+   quads and uniforms. Accumulation is sum-then-divide (additive ONE,ONE
+   into accumRT, uAccumScale=1/16) because three exposes no blend-constant
+   path for the legacy CONSTANT_ALPHA running average. */
+import {
+  Fn, vec2, vec4, varyingProperty, positionGeometry, texture
+} from 'three/tsl';
+import {
+  WebGPURenderer, Scene, Mesh, BufferGeometry, BufferAttribute,
+  OrthographicCamera, RenderTarget, NodeMaterial, HalfFloatType,
+  CustomBlending, OneFactor
+} from 'three/webgpu';
+import { createSkyUniforms, setSkyUniforms, skyRayFromNdc } from '../sky/skyNode.js';
+import { createCompositeUniforms, setCompositeUniforms, compositeColorNode } from './composite.js';
+import { createFinalUniforms, setFinalUniforms, finalColorNode } from './final.js';
+import { halton, createAccumState } from './accum.js';
+
+function fullscreenTriangle() {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  return g;
+}
+
+function quadMaterial(vertexNode, fragmentNode) {
+  const m = new NodeMaterial();
+  m.vertexNode = vertexNode;
+  m.fragmentNode = fragmentNode;
+  m.depthTest = false;
+  m.depthWrite = false;
+  return m;
+}
+
+export function createPipeline(renderer, W, H) {
+  const geo = fullscreenTriangle();
+  const ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const rtOpts = { type: HalfFloatType, depthBuffer: false };
+  const targets = {
+    splat: new RenderTarget(W, H, { type: HalfFloatType, depthBuffer: true }),
+    accum: new RenderTarget(W, H, rtOpts),
+    composite: new RenderTarget(W, H, rtOpts),
+    final: new RenderTarget(W, H, rtOpts)
+  };
+
+  const skyU = createSkyUniforms();
+  const compU = createCompositeUniforms();
+  const finalU = createFinalUniforms();
+
+  /* additive accumulation quad: dst += src (color and alpha) */
+  const vAdd = varyingProperty('vec2', 'vPipeAdd');
+  const addMat = quadMaterial(
+    Fn(() => {
+      vAdd.assign(positionGeometry.xy.mul(0.5).add(0.5));
+      return vec4(positionGeometry, 1);
+    })(),
+    Fn(() => texture(targets.splat.texture, vAdd))()
+  );
+  addMat.transparent = true;
+  addMat.blending = CustomBlending;
+  addMat.blendSrc = OneFactor;
+  addMat.blendDst = OneFactor;
+  addMat.blendSrcAlpha = OneFactor;
+  addMat.blendDstAlpha = OneFactor;
+  const addScene = new Scene();
+  const addMesh = new Mesh(geo, addMat);
+  addMesh.frustumCulled = false;
+  addScene.add(addMesh);
+
+  /* composite quad over the accumulated splats */
+  const vNdc = varyingProperty('vec2', 'vPipeNdc');
+  const compMat = quadMaterial(
+    Fn(() => {
+      vNdc.assign(positionGeometry.xy);
+      return vec4(positionGeometry, 1);
+    })(),
+    Fn(() => {
+      const ndc = vNdc.toVar('pipeNdc');
+      const uv = ndc.mul(0.5).add(0.5).toVar('pipeUv');
+      const ray = skyRayFromNdc(skyU, ndc);
+      return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray);
+    })()
+  );
+  const compScene = new Scene();
+  const compMesh = new Mesh(geo, compMat);
+  compMesh.frustumCulled = false;
+  compScene.add(compMesh);
+
+  /* final quad: AA + grain + vignette */
+  const vFin = varyingProperty('vec2', 'vPipeFin');
+  const finalMat = quadMaterial(
+    Fn(() => {
+      vFin.assign(positionGeometry.xy.mul(0.5).add(0.5));
+      return vec4(positionGeometry, 1);
+    })(),
+    Fn(() => finalColorNode(finalU, targets.composite.texture, vFin))()
+  );
+  const finalScene = new Scene();
+  const finalMesh = new Mesh(geo, finalMat);
+  finalMesh.frustumCulled = false;
+  finalScene.add(finalMesh);
+
+  const state = {
+    renderer, W, H,
+    targets, skyU, compU, finalU,
+    accum: createAccumState(),
+    reset() { state.accum.reset(); },
+    setResolutionScale(s) {
+      const w = Math.max(1, Math.floor(W * s)), h = Math.max(1, Math.floor(H * s));
+      for (const t of Object.values(targets)) t.setSize(w, h);
+      state.accum.reset();
+    },
+    async render(args) {
+      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, isStatic, animate, time, forceSort } = args;
+      setSkyUniforms(skyU, skyP, frame);
+      setCompositeUniforms(compU, skyP, compOpts);
+      setFinalUniforms(finalU, finalOpts);
+      const tw = targets.splat.width, th = targets.splat.height;
+      compU.uRes.value.set(tw, th);
+      finalU.uRes.value.set(tw, th);
+      sorter.update(renderer, cam, { force: !!forceSort, now: 0, animating: !!animate, time: time || 0 });
+      const jit = (k) => {
+        if (splatU && splatU.uJit) splatU.uJit.value.set(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
+      };
+      const drawSplat = () => {
+        renderer.setRenderTarget(targets.splat);
+        renderer.clear();
+        renderer.render(splatScene, cam);
+      };
+      const addIntoAccum = () => {
+        renderer.setRenderTarget(targets.accum);
+        renderer.render(addScene, ortho);
+      };
+      if (isStatic) {
+        renderer.setRenderTarget(targets.accum);
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear();
+        for (let k = 0; k < 16; k++) {
+          jit(k);
+          drawSplat();
+          addIntoAccum();
+        }
+        if (splatU && splatU.uJit) splatU.uJit.value.set(0, 0);
+        compU.uAccumScale.value = 1 / 16;
+      } else {
+        if (splatU && splatU.uJit) splatU.uJit.value.set(0, 0);
+        drawSplat();
+        renderer.setRenderTarget(targets.accum);
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear();
+        addIntoAccum();
+        compU.uAccumScale.value = 1;
+      }
+      renderer.setRenderTarget(targets.composite);
+      renderer.clear();
+      renderer.render(compScene, ortho);
+      renderer.setRenderTarget(targets.final);
+      renderer.clear();
+      renderer.render(finalScene, ortho);
+    },
+    present() {
+      renderer.setRenderTarget(null);
+      renderer.clear();
+      renderer.render(finalScene, ortho);
+    }
+  };
+  return state;
+}

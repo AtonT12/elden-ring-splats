@@ -8,7 +8,7 @@ import { sdf } from '../src/art/sdf/index.js';
 import { camera as camMod } from '../src/camera/camera.js';
 import { materials } from '../src/art/materials.js';
 import { createSplatBuffers, fillSplatBuffers, enableWebGLBuffers } from '../src/render/splat/splatBuffers.js';
-import { createSplatUniforms, setMaterialUniforms } from '../src/render/splat/splatUniforms.js';
+import { createSplatUniforms, setMaterialUniforms, setSceneUniforms } from '../src/render/splat/splatUniforms.js';
 import { createSplatNodes } from '../src/render/splat/splatNodes.js';
 import { createSplatGeometry, createSplatMaterial } from '../src/render/splat/splatMaterial.js';
 import { createSorter } from '../src/render/splat/sort.js';
@@ -433,6 +433,7 @@ await step('chainShot', async () => {
   cam.updateMatrixWorld();
   sorter.update(renderer, cam, { force: true, now: 0, animating: false, time: 0 });
   const params = skyParams(scene);
+  setSceneUniforms(u, params);
   const tanH = Math.tan(camMod.FOV / 2), aspect = W / H;
   const fwd = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2).negate();
   const yaw = Math.atan2(-fwd.x, -fwd.z);

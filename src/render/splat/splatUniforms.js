@@ -60,6 +60,20 @@ export function createSplatUniforms() {
   };
 }
 
+/* Scene-driven lighting/fog for the splat material. Mirrors the R.* assignments
+   in js/render.js applySky that the splat pass reads (sun/rim color, fog). */
+export function setSceneUniforms(u, p) {
+  u.uSunCol.value.set(p.sunCol[0], p.sunCol[1], p.sunCol[2]);
+  u.uRimCol.value.set(p.sunCol[0], p.sunCol[1], p.sunCol[2]);
+  u.uFogColor.value.set(p.fog[0], p.fog[1], p.fog[2]);
+  u.uFogScatterCol.value.set(p.fogScatter[0], p.fogScatter[1], p.fogScatter[2]);
+  u.uFogDensity.value = p.fogDensity;
+  u.uFogStart.value = p.fogStart;
+  u.uFogHeightBase.value = p.fogHeight.base;
+  u.uFogHeightDensity.value = p.fogHeight.density;
+  u.uFogHeightFalloff.value = p.fogHeight.falloff;
+  u.uFogHeightStrength.value = p.fogHeight.strength;
+}
 /* Copy a normalized material table (materials.normalize output) into the
    uniform arrays. */
 export function setMaterialUniforms(u, table) {
