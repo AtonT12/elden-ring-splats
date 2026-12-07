@@ -125,7 +125,7 @@ setMaterialUniforms(u, table);
 u.uMaxPx.value = num('maxPx', 42);
 u.uSolidGain.value = num('gain', 1.6);
 u.uSigma.value = num('sigma', 0.339);
-u.uKernelCutoff.value = num('cutoff', 2.5);
+u.uKernelCutoff.value = num('cutoff', 2.95);
 u.uKernel2D.value = num('kernel2d', 0.3);
 u.uCovMode.value = q.get('cov') === 'physical' ? 1 : 0;
 u.uOrient.value = q.get('orient') === '0' ? 0 : 1;
@@ -140,6 +140,7 @@ u.uDensity.value = q.get('density') === null
   : num('density', 1);
 u.uAnimate.value = 0;
 u.uFade.value = 1;
+u.uLegacy.value = q.get('legacyFoot') === '1' ? 1 : 0;
 u.uSunDir.value.set(scene.light[0], scene.light[1], scene.light[2]);
 
 const sorter = createSorter({ count: cloud.count, buffers });
@@ -224,9 +225,14 @@ function halton(i, b) {
 
 async function renderAndMeasure() {
   const accum = q.get('accum') === '16';
-  const x = Math.floor(ROI[0] * W), y = Math.floor(ROI[1] * H);
+  // Legacy coverStats reads the canvas with WebGL bottom-left origin.
+  // three's readRenderTargetPixelsAsync on our RT returns rows top-first,
+  // so the ROI must be Y-flipped to measure the same band (?roiFlip=0 restores raw).
+  const flip = q.get('roiFlip') !== '0';
+  const x = Math.floor(ROI[0] * W), y0 = Math.floor(ROI[1] * H);
   const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
   const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
+  const y = flip ? (H - y0 - h) : y0;
   const n = w * h;
   if (!accum) {
     renderer.setRenderTarget(rt);
