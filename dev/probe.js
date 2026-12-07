@@ -13,6 +13,9 @@ import { createSplatNodes } from '../src/render/splat/splatNodes.js';
 import { createSplatGeometry, createSplatMaterial } from '../src/render/splat/splatMaterial.js';
 import { createSorter } from '../src/render/splat/sort.js';
 import { animCPU } from '../src/gen/anim.js';
+import { skyParams } from '../src/render/sky/skyParams.js';
+import { createSkyUniforms, setSkyUniforms, skyRayFromNdc, skyColorNode } from '../src/render/sky/skyNode.js';
+import { varyingProperty, positionGeometry } from 'three/tsl';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.get(k) === null ? d : parseFloat(q.get(k)));
@@ -305,6 +308,106 @@ await step('synth', async () => {
   };
 });
 
+await step('skyShot', async () => {
+  if (q.get('chain') !== 'sky') return 'skipped';
+  cam.updateMatrixWorld();
+  const params = skyParams(scene);
+  const tanH = Math.tan(camMod.FOV / 2), aspect = W / H;
+  const fwd = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2).negate();
+  const yaw = Math.atan2(-fwd.x, -fwd.z);
+  const skyGeo = new THREE.BufferGeometry();
+  skyGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const skyRT = new THREE.RenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false });
+  const frameFor = (quat) => ({ quat, tanH, aspect, yaw, time: 0 });
+  const readRGB = async (rt, pxB, pyB) => {
+    const { row } = readRow(pyB);
+    const b = await renderer.readRenderTargetPixelsAsync(rt, pxB, row, 1, 1);
+    return [0, 1, 2].map((k) => +readAlpha(b, k).toFixed(4));
+  };
+  /* NOTE: in-place .value mutation of TSL uniforms proved dead on re-render
+     (uSunDisc=3 changed nothing), so each framing gets a FRESH material +
+     uniforms built with its final values (the pattern all probe query params
+     already use). */
+  const buildSkyScene = (quat) => {
+    const ux = createSkyUniforms();
+    setSkyUniforms(ux, params, frameFor(quat));
+    const vn = varyingProperty('vec2', 'vSkyNdc');
+    const m = new THREE.NodeMaterial();
+    m.vertexNode = Fn(() => {
+      vn.assign(positionGeometry.xy);
+      return vec4(positionGeometry, 1);
+    })();
+    m.fragmentNode = Fn(() => {
+      const ray = skyRayFromNdc(ux, vn);
+      return vec4(skyColorNode(ux, ray), 1);
+    })();
+    m.depthTest = false;
+    m.depthWrite = false;
+    const mesh = new THREE.Mesh(skyGeo, m);
+    mesh.frustumCulled = false;
+    const sc = new THREE.Scene();
+    sc.add(mesh);
+    return { scene: sc, u: ux };
+  };
+  /* hero framing (for the presented screenshot) */
+  let hero = buildSkyScene(cam.quaternion);
+  let heroScene = hero.scene, heroU = hero.u;
+  try { await renderer.compileAsync(heroScene, ortho); } catch (e) { /* optional */ }
+  renderer.setRenderTarget(skyRT);
+  renderer.setClearColor(0x000000, 1);
+  renderer.clear();
+  renderer.render(heroScene, ortho);
+  /* guaranteed sun check: face the sun, it must land centred and bright */
+  const sunCam = new THREE.PerspectiveCamera(camMod.FOV * 180 / Math.PI, aspect, camMod.NEAR, camMod.FAR);
+  sunCam.position.copy(cam.position);
+  sunCam.lookAt(cam.position.clone().add(new THREE.Vector3(...params.sunDir)));
+  sunCam.updateMatrixWorld();
+  let sunBuilt = buildSkyScene(sunCam.quaternion);
+  let sunScene = sunBuilt.scene;
+  try { await renderer.compileAsync(sunScene, ortho); } catch (e) { /* optional */ }
+  renderer.setRenderTarget(skyRT);
+  renderer.clear();
+  renderer.render(sunScene, ortho);
+  const sun = await readRGB(skyRT, Math.round(W / 2), Math.round(H / 2));
+  if (!(sun[0] > 0.4)) throw new Error('sun disc too dim at centre: ' + JSON.stringify(sun));
+  /* hero framing pixel checks (fresh hero scene; presentation uses it too) */
+  hero = buildSkyScene(cam.quaternion);
+  heroScene = hero.scene; heroU = hero.u;
+  renderer.setRenderTarget(skyRT);
+  renderer.clear();
+  renderer.render(heroScene, ortho);
+  const top = await readRGB(skyRT, Math.round(W / 2), Math.round(0.9 * H));
+  /* vertical centre-column profile (linear RT values): gradient sanity */
+  const strip = [];
+  for (const fy of [0.95, 0.8, 0.65, 0.5, 0.35, 0.2, 0.1, 0.03]) {
+    strip.push(await readRGB(skyRT, Math.round(W / 2), Math.round(fy * H)));
+  }
+  const sp = new THREE.Vector3(...params.sunDir).multiplyScalar(100).add(cam.position).project(cam);
+  let sunInFrame = null;
+  if (Math.abs(sp.x) <= 1 && Math.abs(sp.y) <= 1 && sp.z < 1) {
+    const sx = Math.round((sp.x * 0.5 + 0.5) * W), syB = Math.round((sp.y * 0.5 + 0.5) * H);
+    sunInFrame = await readRGB(skyRT, sx, syB);
+  }
+  /* in-place uniform update check: swing the sun onto the hero forward
+     axis and re-render the SAME scene — must go bright at centre.
+     (per-frame time/camera/jitter depend on in-place updates downstream) */
+  heroU.uSunDirV.value.set(fwd.x, fwd.y, fwd.z);
+  renderer.setRenderTarget(skyRT);
+  renderer.clear();
+  renderer.render(heroScene, ortho);
+  const sunBoosted = await readRGB(skyRT, Math.round(W / 2), Math.round(H / 2));
+  if (!(sunBoosted[0] > 0.3)) {
+    throw new Error('in-place uniform update dead: ' + JSON.stringify(sunBoosted));
+  }
+  /* present the hero framing for eyeballing */
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(0x000000, 1);
+  renderer.clear();
+  renderer.render(heroScene, ortho);
+  return { sun, sunInFrame, top, strip, sunBoosted, sunDir: params.sunDir.map((v) => +v.toFixed(3)) };
+});
+
 await step('shader', async () => {
   const info = await renderer.debug.getShaderAsync(threeScene, cam, mesh);
   const frag = (info && info.fragmentShader) || '';
@@ -474,10 +577,13 @@ await step('frameMs', async () => {
 });
 
 /* ---------- present to the canvas for eyeballing ---------- */
-renderer.setRenderTarget(null);
-renderer.setClearColor(0x0c0a12, 1);
-renderer.clear();
-renderer.render(threeScene, cam);
+if (q.get('chain') !== 'sky') {
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(0x0c0a12, 1);
+  renderer.clear();
+  renderer.render(threeScene, cam);
+}
+/* chain=sky presents inside the skyShot step; nothing to do here. */
 
 document.body.setAttribute('data-state', 'ready');
 log('done');
