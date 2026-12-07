@@ -1,7 +1,10 @@
 /* M1.3 coverage gate: new WebGPU splat pipeline vs legacy baselines.
    Usage: node tests/visual/cover.mjs [--realm erdtree] [--counts 50000,150000]
    150k is the hard gate vs baselines/cover-legacy.json (§2: hole ≤ max(old*1.5,0.003),
-   thin ≤ max(old*1.15,old+0.01)). 50k is recorded vs artifacts/m0/cover-legacy.json (warn-only). */
+   thin ≤ max(old*1.15,old+0.01)). 50k is recorded vs artifacts/m0/cover-legacy.json (warn-only).
+   The probe URL pins cutoff=2.95&kernel2d=0.3 (production defaults) so a future
+   default edit cannot silently move the gate, and includes sort to mirror the
+   legacy order of operations (sort then draw). */
 import fs from 'node:fs';
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
 
@@ -23,11 +26,17 @@ try {
   for (const realm of REALMS) {
     out.cover[realm] = {};
     for (const count of COUNTS) {
-      const url = `${base}/dev/probe.html?realm=${realm}&count=${count}&only=coverage,warmup`;
+      const url = `${base}/dev/probe.html?realm=${realm}&count=${count}&cutoff=2.95&kernel2d=0.3&only=coverage,warmup,sort`;
       const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
       try {
         await waitReady(page, 240000);
         const cov = await page.evaluate(() => window.__probe && window.__probe.steps && window.__probe.steps.coverage);
+        if (!cov || typeof cov.hole !== 'number') {
+          const probe = await page.evaluate(() => window.__probe && window.__probe.steps);
+          console.log(`ERROR ${realm} ${count} no coverage reading (steps=${JSON.stringify(probe && Object.keys(probe || {}))})`);
+          if (count === 150000) failed++;
+          continue;
+        }
         out.cover[realm][count] = cov;
         if (count === 150000) {
           const old = gate.realms[realm];
@@ -44,7 +53,7 @@ try {
       } catch (err) {
         out.cover[realm][count] = { error: String(err && err.message || err), logs: logs.slice(-6) };
         console.log(`FAIL ${realm} ${count} ${String(err && err.message || err)}`);
-        failed++;
+        if (count === 150000) failed++;
       } finally {
         await ctx.close();
       }

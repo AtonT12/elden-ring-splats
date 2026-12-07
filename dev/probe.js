@@ -140,13 +140,13 @@ u.uDensity.value = q.get('density') === null
   : num('density', 1);
 u.uAnimate.value = 0;
 u.uFade.value = 1;
-u.uLegacy.value = q.get('legacyFoot') === '1' ? 1 : 0;
+const legacyFoot = q.get('legacyFoot') === '1';
 u.uSunDir.value.set(scene.light[0], scene.light[1], scene.light[2]);
 
 const sorter = createSorter({ count: cloud.count, buffers });
 sorter.setCloud(cloud);
 if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuffers(buffers);
-const nodes = createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u });
+const nodes = createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, legacy: legacyFoot });
 const geometry = createSplatGeometry(cloud.count);
 const material = createSplatMaterial(nodes);
 if (q.get('blend') === 'legacy') {
@@ -222,17 +222,32 @@ function halton(i, b) {
   while (i > 0) { f += (i % b) * cur; i = Math.floor(i / b); cur *= inv; }
   return f;
 }
+/* Readback origin: legacy coverStats reads the canvas with WebGL
+   bottom-left origin. three's WebGPU readRenderTargetPixelsAsync returns
+   rows top-first (copyTextureToBuffer), while the WebGL backend goes
+   through gl.readPixels (bottom-left). Flip the ROI / pixel rows on the
+   WebGPU path so both measure the same band. ?roiFlip=1/0 forces it. */
+function backendIsGL() {
+  return !!(renderer.backend && renderer.backend.isWebGLBackend === true);
+}
+function readRow(pyBottom) {
+  const flipParam = q.get('roiFlip');
+  const flip = flipParam === '1' ? true : flipParam === '0' ? false : !backendIsGL();
+  return { flip, row: flip ? (H - 1 - pyBottom) : pyBottom };
+}
+function roiRect() {
+  const x = Math.floor(ROI[0] * W);
+  const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
+  const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
+  const yBottom = Math.floor(ROI[1] * H);
+  const { flip } = readRow(0);
+  const y = flip ? (H - yBottom - h) : yBottom;
+  return { x, y, w, h };
+}
 
 async function renderAndMeasure() {
   const accum = q.get('accum') === '16';
-  // Legacy coverStats reads the canvas with WebGL bottom-left origin.
-  // three's readRenderTargetPixelsAsync on our RT returns rows top-first,
-  // so the ROI must be Y-flipped to measure the same band (?roiFlip=0 restores raw).
-  const flip = q.get('roiFlip') !== '0';
-  const x = Math.floor(ROI[0] * W), y0 = Math.floor(ROI[1] * H);
-  const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
-  const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
-  const y = flip ? (H - y0 - h) : y0;
+  const { x, y, w, h } = roiRect();
   const n = w * h;
   if (!accum) {
     renderer.setRenderTarget(rt);
@@ -281,23 +296,12 @@ await step('synth', async () => {
   renderer.clear();
   renderer.render(threeScene, cam);
   const p = new THREE.Vector3(cloud.pos[0], cloud.pos[1], cloud.pos[2]).project(cam);
-  const px = Math.round((p.x * 0.5 + 0.5) * W), py = Math.round((p.y * 0.5 + 0.5) * H);
-  const b = await renderer.readRenderTargetPixelsAsync(rt, px, py, 1, 1);
+  const px = Math.round((p.x * 0.5 + 0.5) * W), pyBottom = Math.round((p.y * 0.5 + 0.5) * H);
+  const { row: pyRead } = readRow(pyBottom);
+  const b = await renderer.readRenderTargetPixelsAsync(rt, px, pyRead, 1, 1);
   return {
-    pixel: [px, py],
-    rgba: [0, 1, 2, 3].map((k) => +readAlpha(b, k).toFixed(4)),
-    roi: await (async () => {
-      const x0 = Math.floor(ROI[0] * W), y0 = Math.floor(ROI[1] * H);
-      const w = Math.max(1, Math.floor((ROI[2] - ROI[0]) * W));
-      const h = Math.max(1, Math.floor((ROI[3] - ROI[1]) * H));
-      const rb = await renderer.readRenderTargetPixelsAsync(rt, x0, y0, w, h);
-      const stride = rb.length / h;
-      const i = Math.round((py - y0) * stride + (px - x0) * 4 + 3);
-      return {
-        len: rb.length, expected: w * h * 4, stride, w, h,
-        alphaAtCentre: +THREE.DataUtils.fromHalfFloat(rb[i]).toFixed(4)
-      };
-    })()
+    pixel: [px, pyBottom],
+    rgba: [0, 1, 2, 3].map((k) => +readAlpha(b, k).toFixed(4))
   };
 });
 

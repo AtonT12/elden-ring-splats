@@ -13,9 +13,8 @@ import { animCenterNode } from '../../gen/animNode.js';
 import { covarianceFromNormal } from './covariance.js';
 import { kernelAlphaNode } from './kernel.js';
 
-export function createSplatNodes({ buffers, orderRead, u }) {
+export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
   const vUv = varyingProperty('vec2', 'vSplatUv');
-  const vUvLegacy = varyingProperty('vec2', 'vSplatUvLegacy');
   const vCol = varyingProperty('vec3', 'vSplatCol');
   const vAlpha = varyingProperty('float', 'vSplatAlpha');
 
@@ -157,8 +156,9 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     const majorLd = majorL.mul(float(1).add(coc.mul(1.15))).toVar('majorLegacyDof');
     const offsetPxLegacy = ax.mul(positionGeometry.x).mul(minorLd)
       .add(ay.mul(positionGeometry.y).mul(majorLd)).toVar('offsetPxLegacy');
-    const useLegacy = u.uLegacy.greaterThan(0.5).toVar('useLegacy');
-    const offsetPxSel = select(useLegacy, offsetPxLegacy, offsetPx).toVar('offsetPxSel');
+    // Build-time A/B: `legacy` is a plain JS boolean, so only the chosen
+    // branch is wired into the graph (unreferenced TSL nodes are pruned).
+    const offsetPxSel = legacy ? offsetPxLegacy : offsetPx;
     const offsetNdc = offsetPxSel.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
     const clip = centerClip.add(vec4(offsetNdc.mul(centerClip.w), 0, 0)).toVar('clip');
 
@@ -227,14 +227,13 @@ export function createSplatNodes({ buffers, orderRead, u }) {
       col.assign(vec3(fract(depth.mul(0.08))));
     });
 
-    vUv.assign(positionGeometry.xy.mul(u.uKernelCutoff));
-    vUvLegacy.assign(positionGeometry.xy);
+    vUv.assign(legacy ? positionGeometry.xy : positionGeometry.xy.mul(u.uKernelCutoff));
     vCol.assign(col);
     const vAlphaLegacy = Bc.a.mul(u.uFade).mul(backFade).mul(areaK)
       .div(float(1).add(coc.mul(1.35))).toVar('vAlphaLegacy');
     const vAlphaNew = Bc.a.mul(u.uFade).mul(backFade).mul(areaK).mul(alphaScale)
       .div(float(1).add(coc.mul(1.35))).toVar('vAlphaNew');
-    vAlpha.assign(select(u.uLegacy.greaterThan(0.5), vAlphaLegacy, vAlphaNew));
+    vAlpha.assign(legacy ? vAlphaLegacy : vAlphaNew);
 
     return clip;
   })();
@@ -244,15 +243,16 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     const c = u.uKernelCutoff;
     const k = kernelAlphaNode(r2, c);
     const hard = float(1).sub(smoothstep(0.72, 1.0, r2.div(c.mul(c))));
-    const r2Legacy = dot(vUvLegacy, vUvLegacy).toVar('r2Legacy');
-    const kLegacy = exp(r2Legacy.mul(-4.35)).toVar('kLegacy');
-    const hardLegacy = float(1).sub(smoothstep(0.72, 1.0, r2Legacy)).toVar('hardLegacy');
-    const kSel = select(u.uLegacy.greaterThan(0.5), kLegacy, k).toVar('kSel');
-    const hardSel = select(u.uLegacy.greaterThan(0.5), hardLegacy, hard).toVar('hardSel');
-    const a = select(u.uSplatView.equal(1), hardSel, kSel).mul(vAlpha).toVar('alpha');
+    // In legacy mode vUv already carries quad-unit coords, so r2 is the
+    // legacy r2 — no second varying, no runtime select.
+    const kUse = legacy ? exp(r2.mul(-4.35)).toVar('kLegacy') : k;
+    const hardUse = legacy
+      ? float(1).sub(smoothstep(0.72, 1.0, r2)).toVar('hardLegacy')
+      : hard;
+    const a = select(u.uSplatView.equal(1), hardUse, kUse).mul(vAlpha).toVar('alpha');
     If(a.lessThan(0.010), () => { Discard(); });
     return vec4(vCol, a);
   })();
 
-  return { vertexNode, fragmentNode, varyings: { vUv, vUvLegacy, vCol, vAlpha } };
+  return { vertexNode, fragmentNode, varyings: { vUv, vCol, vAlpha } };
 }
