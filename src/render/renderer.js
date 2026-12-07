@@ -121,10 +121,15 @@ export async function init(canvas, opts = {}) {
   };
 
   R.resize = (w, h) => {
-    if (w === R.w && h === R.h && canvas.width === w && canvas.height === h) return;
-    canvas.width = w; canvas.height = h;
+    const pr = (typeof renderer.getPixelRatio === 'function') ? renderer.getPixelRatio() : 1;
+    const bw = Math.max(1, Math.floor(w * pr)), bh = Math.max(1, Math.floor(h * pr));
+    if (w === R.w && h === R.h && canvas.width === bw && canvas.height === bh) return;
     ensurePipe();
     for (const t of Object.values(pipe.targets)) t.setSize(w, h);
+    /* Route the canvas change through three (viewport + context reconfig);
+       setting canvas.width directly leaves a stale depth attachment behind
+       (black canvas + transient validation errors after init-size renders). */
+    renderer.setSize(w, h, false);
     R.w = w; R.h = h;
     pipe.reset();
   };
@@ -277,6 +282,14 @@ export async function init(canvas, opts = {}) {
     const b = await renderer.readRenderTargetPixelsAsync(pipe.targets.final, 0, 0, 1, 1);
     void b;
     return performance.now() - t0;
+  };
+
+  /* Sort-order readback for the selftest (§10.3): permutation check +
+     depth monotonicity. Returns null when no cloud is sorted yet. */
+  R.orderRead = async () => {
+    if (!sorter || !sorter.cloud || !sorter.sort) return null;
+    const arr = await renderer.getArrayBufferAsync(sorter.sort.orderAttribute);
+    return new Uint32Array(arr.slice ? arr.slice(0) : arr);
   };
 
   R.diagnose = () => {

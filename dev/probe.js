@@ -2,7 +2,7 @@
    Renders a real cloud with the new splat material and reports everything the
    plan's M0 list asks for. Results land on window.__probe. */
 import * as THREE from 'three/webgpu';
-import { Fn, instanceIndex, mrt, textureStore, texture3D, uniform, vec3, vec4, float, uv, screenUV } from 'three/tsl';
+import { Fn, instanceIndex, mrt, textureStore, texture3D, uniform, vec2, vec3, vec4, float, uv, screenUV } from 'three/tsl';
 import { build } from '../src/gen/sample.js';
 import { sdf } from '../src/art/sdf/index.js';
 import { camera as camMod } from '../src/camera/camera.js';
@@ -457,7 +457,9 @@ await step('chainShot', async () => {
   })();
   compMat.fragmentNode = Fn(() => {
     const ndc = vNdc.toVar('chainNdc');
-    const uv = ndc.mul(0.5).add(0.5).toVar('chainUv');
+    /* sampling V flipped: three writes RTs top-first, texture() samples
+       v=1 from the last row (same convention as src/render/post/pipeline.js) */
+    const uv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))).toVar('chainUv');
     const ray = skyRayFromNdc(su, ndc);
     return compositeColorNode(cu, su, rt.texture, uv, ray);
   })();

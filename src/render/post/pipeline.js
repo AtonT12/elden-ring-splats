@@ -7,7 +7,7 @@
    into accumRT, uAccumScale=1/16) because three exposes no blend-constant
    path for the legacy CONSTANT_ALPHA running average. */
 import {
-  Fn, vec2, vec4, varyingProperty, positionGeometry, texture
+  Fn, vec2, vec4, float, varyingProperty, positionGeometry, texture
 } from 'three/tsl';
 import {
   WebGPURenderer, Scene, Mesh, BufferGeometry, BufferAttribute,
@@ -49,11 +49,15 @@ export function createPipeline(renderer, W, H) {
   const compU = createCompositeUniforms();
   const finalU = createFinalUniforms();
 
-  /* additive accumulation quad: dst += src (color and alpha) */
+  /* additive accumulation quad: dst += src (color and alpha).
+     V is flipped when sampling: three writes RTs top-first (row 0 = NDC top)
+     on both backends, while texture() samples v=1 from the last row, so a
+     naive uv = NDC*0.5+0.5 copy comes out vertically mirrored (bit-exact
+     flip, measured 0.9965). Flipping V here makes the copy an identity. */
   const vAdd = varyingProperty('vec2', 'vPipeAdd');
   const addMat = quadMaterial(
     Fn(() => {
-      vAdd.assign(positionGeometry.xy.mul(0.5).add(0.5));
+      vAdd.assign(vec2(positionGeometry.x.mul(0.5).add(0.5), float(0.5).sub(positionGeometry.y.mul(0.5))));
       return vec4(positionGeometry, 1);
     })(),
     Fn(() => texture(targets.splat.texture, vAdd))()
@@ -78,7 +82,8 @@ export function createPipeline(renderer, W, H) {
     })(),
     Fn(() => {
       const ndc = vNdc.toVar('pipeNdc');
-      const uv = ndc.mul(0.5).add(0.5).toVar('pipeUv');
+      /* sampling V is flipped (see add pass note); the sky ray stays NDC. */
+      const uv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))).toVar('pipeUv');
       const ray = skyRayFromNdc(skyU, ndc);
       return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray);
     })()
@@ -92,7 +97,7 @@ export function createPipeline(renderer, W, H) {
   const vFin = varyingProperty('vec2', 'vPipeFin');
   const finalMat = quadMaterial(
     Fn(() => {
-      vFin.assign(positionGeometry.xy.mul(0.5).add(0.5));
+      vFin.assign(vec2(positionGeometry.x.mul(0.5).add(0.5), float(0.5).sub(positionGeometry.y.mul(0.5))));
       return vec4(positionGeometry, 1);
     })(),
     Fn(() => finalColorNode(finalU, targets.composite.texture, vFin))()

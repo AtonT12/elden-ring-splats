@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#0b0910" />
+<title>SPLATLANDS [dev-app] — procedural gaussian dioramas</title>
+<meta name="description" content="Three procedural gaussian-splat dioramas of the Lands Between. No textures, no images — every splat is generated from a signed distance field." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230b0910'/%3E%3Cpath d='M8 2 L9.6 6.4 L14 8 L9.6 9.6 L8 14 L6.4 9.6 L2 8 L6.4 6.4 Z' fill='%23e7c684'/%3E%3Ccircle cx='8' cy='8' r='1.4' fill='%230b0910'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/src/ui/styles.css" />
+<style>
+/* Critical loading skeleton (inline so first paint isn't blank before styles.css arrives). Full rules in src/ui/styles.css. */
+html,body{margin:0;height:100%;overflow:hidden;background:#09070d}
+#stage{position:fixed;inset:0;overflow:hidden;background:radial-gradient(ellipse at 44% 46%,#1f1829,#08060c 76%)}
+#loading{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 45%,#221b2c,#09070e 76%)}
+#loading.hidden{opacity:0;pointer-events:none}
+#view{display:block;width:100%;height:100%;background:#0c0a12}
+#panel,#titlebar,#dock,#hint,#debug{display:none}
+</style>
+</head>
+<body data-realm="erdtree" data-state="loading">
+
+<script>
+window.__appBoot = "app.html";
+window.__errs = [];
+window.addEventListener('error', function (e) {
+  window.__errs.push((e.message || 'err') + ' @ ' + (e.filename || '?') + ':' + (e.lineno || 0));
+  document.title = 'ERR: ' + (e.message || 'err');
+  var d = document.getElementById('debug');
+  if (d) { d.style.display = 'block'; d.textContent = window.__errs.join('\n'); }
+});
+</script>
+
+<div id="stage">
+  <div id="frame">
+    <canvas id="view" data-testid="splat-canvas" width="400" height="225" tabindex="0"
+      aria-label="Interactive procedural landscape. Drag to orbit, scroll to zoom, right-drag to pan."></canvas>
+    <span class="cnr tl"></span><span class="cnr tr"></span>
+    <span class="cnr bl"></span><span class="cnr br"></span>
+  </div>
+</div>
+
+<header id="titlebar">
+  <h1>SPLAT<b>LANDS</b></h1>
+  <p id="realm-title">ERDTREE &middot; THE GILDED BOUGH</p>
+  <p id="realm-epigraph" class="epigraph">the bough remembers every age it outlived.</p>
+  <div class="rule"></div>
+</header>
+
+<div id="hint">Drag orbit &middot; Scroll zoom &middot; Right&#8209;drag pan &middot; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> realms &middot; <kbd>V</kbd> shot &middot; <kbd>H</kbd> panel &middot; <kbd>Space</kbd> pause</div>
+
+<nav id="dock" aria-label="Scene and shot controls">
+  <div class="dock-group" id="dock-realms">
+    <button class="dock-btn on" data-realm="erdtree" aria-label="Erdtree realm" aria-pressed="true"><i>I</i><span class="long">ERDTREE</span><span class="short">ERD</span></button>
+    <button class="dock-btn" data-realm="limgrave" aria-label="Limgrave realm" aria-pressed="false"><i>II</i><span class="long">LIMGRAVE</span><span class="short">LIM</span></button>
+    <button class="dock-btn" data-realm="caelid" aria-label="Caelid realm" aria-pressed="false"><i>III</i><span class="long">CAELID</span><span class="short">CAE</span></button>
+  </div>
+  <span class="dock-sep" aria-hidden="true"></span>
+  <div class="dock-group" id="dock-shots">
+    <button class="dock-btn on" data-shot="hero" aria-label="Hero shot" aria-pressed="true"><span class="long">HERO</span><span class="short">H</span></button>
+    <button class="dock-btn" data-shot="wide" aria-label="Wide shot" aria-pressed="false"><span class="long">WIDE</span><span class="short">W</span></button>
+    <button class="dock-btn" data-shot="detail" aria-label="Detail shot" aria-pressed="false"><span class="long">DETAIL</span><span class="short">D</span></button>
+  </div>
+</nav>
+
+<aside id="panel">
+  <div class="panel-head">
+    <span class="sig">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M6 0.7 L7.4 4.6 L11.3 6 L7.4 7.4 L6 11.3 L4.6 7.4 L0.7 6 L4.6 4.6 Z"
+              fill="none" stroke="currentColor" stroke-width=".9" opacity=".85"/>
+        <circle cx="6" cy="6" r="1.1" fill="currentColor"/>
+      </svg>
+      CONTROLS
+    </span>
+    <button id="btn-collapse" title="Hide panel (H)" aria-label="Collapse panel">&ndash;</button>
+  </div>
+  <div class="panel-body">
+
+    <section>
+      <div class="lbl">Realm</div>
+      <div class="worldtabs">
+        <button class="wtab on" data-realm="erdtree"><i>I</i>ERDTREE</button>
+        <button class="wtab" data-realm="limgrave"><i>II</i>LIMGRAVE</button>
+        <button class="wtab" data-realm="caelid"><i>III</i>CAELID</button>
+      </div>
+    </section>
+
+    <section>
+      <label class="lbl" for="seed">Seed</label>
+      <div class="row">
+        <input id="seed" type="text" spellcheck="false" value="aster" aria-label="World seed" />
+        <button id="seed-random" class="iconbtn" title="Random seed" aria-label="Random seed">&#8635;</button>
+      </div>
+      <div class="hint" id="seed-hint">Deterministic world generation</div>
+    </section>
+
+    <section>
+      <div class="rowbetween">
+        <label class="lbl" for="count">Runes</label>
+        <output id="count-out">150,000</output>
+      </div>
+      <input id="count" type="range" min="50000" max="300000" step="10000" value="150000" />
+      <div class="rowbetween">
+        <label class="lbl" for="size">Rune Size</label>
+        <output id="size-out">1.00&times;</output>
+      </div>
+      <input id="size" type="range" min="0.5" max="2" step="0.05" value="1" />
+      <div class="rowbetween px-row">
+        <label class="lbl" for="px">Resolution <span class="mode-tag">PIXEL</span></label>
+        <output id="px-out">3 px</output>
+      </div>
+      <input id="px" class="px-input" type="range" min="2" max="8" step="1" value="3" disabled />
+    </section>
+
+    <section class="toggles">
+      <button id="t-pixel" class="toggle" aria-pressed="false">PIXEL ART</button>
+      <button id="t-splat" class="toggle" aria-pressed="false">SPLAT VIEW</button>
+      <button id="t-dither" class="toggle" aria-pressed="false">DITHER</button>
+      <button id="t-anim" class="toggle on" aria-pressed="true">ANIMATE</button>
+      <button id="t-rotate" class="toggle on" aria-pressed="true">AUTO&#8209;ORBIT</button>
+      <button id="btn-reset" class="toggle">RESET VIEW</button>
+    </section>
+
+    <section>
+      <div class="rowbetween">
+        <label class="lbl" for="dither">Dither Amount</label>
+        <output id="dither-out">0.60</output>
+      </div>
+      <input id="dither" type="range" min="0" max="1" step="0.05" value="0.6" disabled />
+    </section>
+
+    <section class="stats">
+      <div><span>FPS</span><b id="s-fps">--</b></div>
+      <div><span>FRAME</span><b id="s-frame">--</b></div>
+      <div><span>SPLATS</span><b id="s-splats">--</b></div>
+      <div><span>RES</span><b id="s-res">--</b></div>
+      <div><span>SORT</span><b id="s-sort">--</b></div>
+      <div><span>GEN</span><b id="s-gen">--</b></div>
+      <canvas id="graph" width="196" height="36" aria-hidden="true"></canvas>
+    </section>
+
+    <div class="foot">Pure SDF &middot; WebGL2 Instanced Gaussian Raster<br><span id="foot-hash">HASH &#8212;&#8212;&#8212;&#8212;&#8212;&#8212;</span></div>
+  </div>
+</aside>
+
+<button id="panel-reopen" title="Show controls (H)" aria-label="Show controls" aria-expanded="false">
+  <span>CONTROLS</span><b>+</b>
+</button>
+
+<div id="debug"></div>
+
+<div id="context-lost" role="alert" aria-live="assertive">
+  <div class="ctx-card">
+    <h2>GRAPHICS CONTEXT INTERRUPTED</h2>
+    <p>WebGL2 rendering was suspended by the browser. Waiting for automatic restoration&hellip;</p>
+  </div>
+</div>
+
+<div id="loading" role="status" aria-live="polite">
+  <div class="load-inner">
+    <div class="load-sig">
+      <svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="21" fill="none" stroke="#e7c684" stroke-width=".7" opacity=".45"/>
+        <circle cx="24" cy="24" r="15" fill="none" stroke="#e7c684" stroke-width=".5" opacity=".22"/>
+        <path d="M24 5.5 L26.6 20.4 L41.5 24 L26.6 27.6 L24 42.5 L21.4 27.6 L6.5 24 L21.4 20.4 Z"
+              fill="none" stroke="#e7c684" stroke-width=".9" opacity=".85"/>
+        <circle cx="24" cy="24" r="2.1" fill="#e7c684" opacity=".9"/>
+      </svg>
+    </div>
+    <div class="load-title" id="load-title">KINDLING THE ERDTREE</div>
+    <div class="load-track" role="progressbar" aria-label="Scene generation" aria-valuemin="0" aria-valuemax="100" aria-valuenow="2"><div id="load-bar"></div></div>
+    <div class="load-msg" id="load-msg">sampling signed distance fields&hellip;</div>
+    <div class="load-sub" id="load-sub"></div>
+  </div>
+</div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
