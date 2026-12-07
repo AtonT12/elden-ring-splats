@@ -7,7 +7,7 @@
 import { Fn, float, exp } from 'three/tsl';
 
 export const SIGMA = 0.339;      // 1 / sqrt(8.7)
-export const CUTOFF_DEFAULT = 2.5; // quad half-extent in σ
+export const CUTOFF_DEFAULT = 2.95; // quad half-extent in σ; 2.95 matches legacy ±2.95σ tails (D2: 2.5 truncated to ~72% area, hole +13%)
 export const KERNEL_2D_DEFAULT = 0.3; // px² low-pass added to the 2D covariance
 
 /* k(r) = (exp(-r²/2) - exp(-c²/2)) / (1 - exp(-c²/2)), r in σ units. */

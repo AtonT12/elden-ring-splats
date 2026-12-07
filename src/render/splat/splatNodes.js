@@ -15,6 +15,7 @@ import { kernelAlphaNode } from './kernel.js';
 
 export function createSplatNodes({ buffers, orderRead, u }) {
   const vUv = varyingProperty('vec2', 'vSplatUv');
+  const vUvLegacy = varyingProperty('vec2', 'vSplatUvLegacy');
   const vCol = varyingProperty('vec3', 'vSplatCol');
   const vAlpha = varyingProperty('float', 'vSplatAlpha');
 
@@ -140,7 +141,25 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     const offsetPx = axis1.mul(positionGeometry.x).mul(s1d)
       .add(axis2.mul(positionGeometry.y).mul(s2d))
       .mul(u.uKernelCutoff).toVar('offsetPx');
-    const offsetNdc = offsetPx.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
+    /* ---- legacy footprint A/B: tilt/ellipse in px, no covariance ---- */
+    const nViewx = r0.dot(Nf).toVar('nViewX');
+    const nViewy = r1.dot(Nf).toVar('nViewY');
+    const tilt = vec2(nViewx, nViewy).toVar('tilt');
+    const tl = tilt.length().toVar('tiltLen');
+    const axDefault = vec2(0.88, 0.47).toVar('axDefault');
+    const ax = select(tl.greaterThan(0.045), tilt.div(tl), axDefault).toVar('axLegacy');
+    const ay = vec2(ax.y.negate(), ax.x).toVar('ayLegacy');
+    const oriL = clamp(Dp.z, 0.0, 1.0).mul(u.uOrient).toVar('oriLegacy');
+    const ratioL = mix(float(1), clamp(float(1).sub(tl.mul(0.52)), u.uOriFloor, float(1)), oriL).toVar('ratioLegacy');
+    const minorL = halfPx.mul(ratioL).toVar('minorLegacy');
+    const majorL = halfPx.div(max(ratioL, u.uOriFloor.add(0.04))).toVar('majorLegacy');
+    const minorLd = minorL.mul(float(1).add(coc.mul(0.42))).toVar('minorLegacyDof');
+    const majorLd = majorL.mul(float(1).add(coc.mul(1.15))).toVar('majorLegacyDof');
+    const offsetPxLegacy = ax.mul(positionGeometry.x).mul(minorLd)
+      .add(ay.mul(positionGeometry.y).mul(majorLd)).toVar('offsetPxLegacy');
+    const useLegacy = u.uLegacy.greaterThan(0.5).toVar('useLegacy');
+    const offsetPxSel = select(useLegacy, offsetPxLegacy, offsetPx).toVar('offsetPxSel');
+    const offsetNdc = offsetPxSel.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
     const clip = centerClip.add(vec4(offsetNdc.mul(centerClip.w), 0, 0)).toVar('clip');
 
     /* sub-pixel jitter for the static accumulation */
@@ -209,9 +228,13 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     });
 
     vUv.assign(positionGeometry.xy.mul(u.uKernelCutoff));
+    vUvLegacy.assign(positionGeometry.xy);
     vCol.assign(col);
-    vAlpha.assign(Bc.a.mul(u.uFade).mul(backFade).mul(areaK).mul(alphaScale)
-      .div(float(1).add(coc.mul(1.35))));
+    const vAlphaLegacy = Bc.a.mul(u.uFade).mul(backFade).mul(areaK)
+      .div(float(1).add(coc.mul(1.35))).toVar('vAlphaLegacy');
+    const vAlphaNew = Bc.a.mul(u.uFade).mul(backFade).mul(areaK).mul(alphaScale)
+      .div(float(1).add(coc.mul(1.35))).toVar('vAlphaNew');
+    vAlpha.assign(select(u.uLegacy.greaterThan(0.5), vAlphaLegacy, vAlphaNew));
 
     return clip;
   })();
@@ -221,10 +244,15 @@ export function createSplatNodes({ buffers, orderRead, u }) {
     const c = u.uKernelCutoff;
     const k = kernelAlphaNode(r2, c);
     const hard = float(1).sub(smoothstep(0.72, 1.0, r2.div(c.mul(c))));
-    const a = select(u.uSplatView.equal(1), hard, k).mul(vAlpha).toVar('alpha');
+    const r2Legacy = dot(vUvLegacy, vUvLegacy).toVar('r2Legacy');
+    const kLegacy = exp(r2Legacy.mul(-4.35)).toVar('kLegacy');
+    const hardLegacy = float(1).sub(smoothstep(0.72, 1.0, r2Legacy)).toVar('hardLegacy');
+    const kSel = select(u.uLegacy.greaterThan(0.5), kLegacy, k).toVar('kSel');
+    const hardSel = select(u.uLegacy.greaterThan(0.5), hardLegacy, hard).toVar('hardSel');
+    const a = select(u.uSplatView.equal(1), hardSel, kSel).mul(vAlpha).toVar('alpha');
     If(a.lessThan(0.010), () => { Discard(); });
     return vec4(vCol, a);
   })();
 
-  return { vertexNode, fragmentNode, varyings: { vUv, vCol, vAlpha } };
+  return { vertexNode, fragmentNode, varyings: { vUv, vUvLegacy, vCol, vAlpha } };
 }

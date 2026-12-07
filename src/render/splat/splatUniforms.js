@@ -27,6 +27,7 @@ export function createSplatUniforms() {
     uKernelCutoff: uniform(CUTOFF_DEFAULT),
     uKernel2D: uniform(KERNEL_2D_DEFAULT),
     uCovMode: uniform(0),          // 0 = areaPreserve, 1 = physical
+    uLegacy: uniform(0),           // 1 = legacy footprint A/B (isotropic/aniso px quads + exp kernel, no covariance)
 
     /* depth of field (focal band, per-splat) */
     uFocus: uniform(40),
