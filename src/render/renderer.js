@@ -1,0 +1,325 @@
+/* renderer.js — facade over the new WebGPU/TSL pipeline with the legacy
+   R.* surface (js/render.js), so src/main.js stays a mechanical port.
+   Owns: three renderer, splat buffers/sorter/material, post pipeline,
+   per-cloud LRU-agnostic state (the LRU lives in main.js).
+   Conventions inherited from legacy: opts defaults, quality table,
+   applySky scene mapping, running-average accumulation, viewMode semantics
+   (4 = cover = raw accumulated alpha, ignores coverBoost). */
+import * as THREE from 'three/webgpu';
+import { bus } from '../core/bus.js';
+import { materials } from '../art/materials.js';
+import { createSplatBuffers, fillSplatBuffers, enableWebGLBuffers, disposeSplatBuffers } from './splat/splatBuffers.js';
+import { createSplatUniforms, setMaterialUniforms, setSceneUniforms } from './splat/splatUniforms.js';
+import { createSplatNodes } from './splat/splatNodes.js';
+import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.js';
+import { createSorter } from './splat/sort.js';
+import { createPipeline } from './post/pipeline.js';
+import { skyParams } from './sky/skyParams.js';
+
+const QUALITY = [
+  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00 },
+  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05 },
+  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10 },
+  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14 }
+];
+
+function detectGLRenderer(threeRenderer) {
+  try {
+    const gl = threeRenderer.backend && threeRenderer.backend.gl;
+    if (!gl) return null;
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'webgl2';
+  } catch (e) {
+    return 'webgl2';
+  }
+}
+
+export async function init(canvas, opts = {}) {
+  const renderer = new THREE.WebGPURenderer({
+    canvas, antialias: false, alpha: false,
+    forceWebGL: opts.backend === 'webgl'
+  });
+  /* Pin: canvas shows the manual-gamma LDR values raw. three converts the
+     canvas to sRGB by default, which would double-apply our pow(1/2.2). */
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  await renderer.init();
+
+  const isGL = !!(renderer.backend && renderer.backend.isWebGLBackend);
+  let adapterName = isGL ? (detectGLRenderer(renderer) || 'webgl2') : 'webgpu';
+  if (!isGL) {
+    try {
+      if (navigator.gpu) {
+        const adapter = await navigator.gpu.requestAdapter();
+        const info = (adapter && adapter.info) || {};
+        adapterName = 'webgpu ' + [info.vendor, info.architecture, info.description].filter(Boolean).join(' ');
+        if (adapter && adapter.isFallbackAdapter) adapterName += ' (fallback)';
+      }
+    } catch (e) { /* keep default */ }
+  }
+
+  const R = {
+    three: renderer,
+    canvas,
+    w: canvas.width, h: canvas.height,
+    count: 0, cloud: null, scene: null,
+    sortMs: 0, drawMs: 0, genMs: 0,
+    quality: 2, maxPx: 30, splatScale: 1,
+    qDof: 1.15, qBloom: 0.08,
+    density: 1, coverBoost: 1.5,
+    exposure: 1.25,
+    opts: {
+      pixelArt: 0, splatView: 0, dither: 0, animate: 1, fade: 1,
+      dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1,
+      solidGain: 1.6, back: 1, dens: 1, comp: 1, oriFloor: 0.5,
+      coverBoost: 1.5, surf: 'classic'
+    },
+    features: { dof: 1, bloom: 1 },
+    renderer: adapterName,
+    isSoftware: /swiftshader|llvmpipe|software|microsoft basic/i.test(adapterName),
+    contextLost: false,
+    forceLDR: !!opts.forceLDR,
+    skyP: null,
+    materials: null,
+    _warmed: false
+  };
+
+  const u = createSplatUniforms();
+  let buffers = null;
+  let sorter = null;
+  let splatScene = null;
+  let pipe = null;
+
+  const ensurePipe = () => {
+    if (!pipe) pipe = createPipeline(renderer, R.w, R.h);
+    R.pipe = pipe;
+    return pipe;
+  };
+  /* Dev/testing handle (capture pin check, probe diagnostics). App code
+     must go through the R.* surface and never touch this. */
+  R.pipe = null;
+
+  R.qualitySpec = (q) => QUALITY[Math.max(0, Math.min(3, q | 0))];
+
+  R.setQuality = (q) => {
+    R.quality = Math.max(0, Math.min(3, q | 0));
+    const spec = R.qualitySpec(R.quality);
+    R.maxPx = spec.maxPx;
+    R.qDof = spec.dof;
+    R.qBloom = spec.bloom;
+    u.uMaxPx.value = spec.maxPx;
+    return spec;
+  };
+
+  R.applySky = (scene) => {
+    R.scene = scene;
+    R.skyP = skyParams(scene);
+    setSceneUniforms(u, R.skyP);
+    R.exposure = R.skyP.exposure;
+    R.coverBoost = R.opts.coverBoost;
+    R.materials = materials.normalize(scene.mats);
+    if (sorter && sorter.cloud) setMaterialUniforms(u, R.materials);
+  };
+
+  R.resize = (w, h) => {
+    if (w === R.w && h === R.h && canvas.width === w && canvas.height === h) return;
+    canvas.width = w; canvas.height = h;
+    ensurePipe();
+    for (const t of Object.values(pipe.targets)) t.setSize(w, h);
+    R.w = w; R.h = h;
+    pipe.reset();
+  };
+
+  R.flushResize = () => { /* kept for surface parity; resize is synchronous */ };
+
+  R.accumReset = () => {
+    if (pipe) pipe.reset();
+  };
+
+  R.upload = async (cloud, cam) => {
+    if (buffers && sorter && sorter.cloud && cloud.count === R.count && buffers.count === cloud.count) {
+      fillSplatBuffers(buffers, cloud);
+    } else {
+      if (buffers) disposeSplatBuffers(buffers);
+      buffers = createSplatBuffers(cloud.count);
+      fillSplatBuffers(buffers, cloud);
+      if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuffers(buffers);
+      sorter = createSorter({ count: cloud.count, buffers });
+      const geometry = createSplatGeometry(cloud.count);
+      const material = createSplatMaterial(createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u }));
+      const m = new THREE.Mesh(geometry, material);
+      m.frustumCulled = false;
+      splatScene = new THREE.Scene();
+      splatScene.add(m);
+    }
+    sorter.setCloud(cloud);
+    if (R.materials) setMaterialUniforms(u, R.materials);
+    R.count = cloud.count;
+    R.cloud = cloud;
+    R.density = Math.min(1.8, Math.max(0.6, Math.sqrt(150000 / cloud.count)));
+    u.uDensity.value = R.opts.dens ? R.density : 1.0;
+    /* compile + warm up so the first presented frame is real (WebGL PBO
+       backends silently draw nothing on uncompiled first frames) */
+    if (cam) {
+      try { await renderer.compileAsync(splatScene, cam); } catch (e) { /* optional */ }
+      for (let i = 0; i < 2; i++) {
+        sorter.update(renderer, cam, { force: true, now: 0, animating: false, time: 0 });
+        renderer.setRenderTarget(pipe ? pipe.targets.splat : null);
+        renderer.render(splatScene, cam);
+      }
+      R._warmed = true;
+    }
+    if (pipe) pipe.reset();
+    return R;
+  };
+
+  const frameFor = (cam, time) => {
+    cam.updateMatrixWorld();
+    const fwd = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2).negate();
+    return {
+      quat: cam.quaternion, tanH: Math.tan(cam.fov * Math.PI / 360),
+      aspect: R.w / Math.max(1, R.h),
+      yaw: Math.atan2(-fwd.x, -fwd.z), time
+    };
+  };
+
+  R.sort = (cam, time) => {
+    if (!sorter || !sorter.cloud) return 0;
+    const t0 = performance.now();
+    const animating = R.opts.animate > 0.5;
+    sorter.update(renderer, cam, { force: true, now: 0, animating, time: time || 0 });
+    if (renderer.backend && renderer.backend.isWebGLBackend !== true) {
+      /* GPU path is async; report the CPU-side dispatch cost here (bench
+         measures end-to-end latency separately). */
+    }
+    R.sortMs = performance.now() - t0;
+    return R.sortMs;
+  };
+
+  R.draw = async (cam, time, aspect) => {
+    if (R.contextLost || !R.count || !R.scene || !R.skyP) return;
+    ensurePipe();
+    if (!R._warmed) {
+      try { await renderer.compileAsync(splatScene, cam); } catch (e) { /* optional */ }
+      R._warmed = true;
+    }
+    const t0 = performance.now();
+    const animating = !!(R.opts.animate > 0.5);
+    u.uAnimate.value = animating ? 1 : 0;
+    u.uFade.value = R.opts.fade;
+    u.uScale.value = R.splatScale;
+    u.uDensity.value = R.opts.dens ? R.density : 1.0;
+    u.uSolidGain.value = R.opts.solidGain;
+    u.uBack.value = R.opts.back;
+    u.uComp.value = R.opts.comp;
+    u.uOrient.value = R.opts.orient;
+    u.uOriFloor.value = R.opts.oriFloor;
+    u.uSplatView.value = R.opts.splatView;
+    u.uViewMode.value = R.opts.viewMode || 0;
+    u.uTime.value = time || 0;
+    const autoFocus = (R.opts.focusDistance === null || R.opts.focusDistance === undefined) && cam.target
+      ? Math.hypot(cam.target[0] - cam.position.x, cam.target[1] - cam.position.y, cam.target[2] - cam.position.z)
+      : (R.opts.focusDistance === null || R.opts.focusDistance === undefined ? 40 : R.opts.focusDistance);
+    u.uFocus.value = autoFocus;
+    u.uDof.value = (R.features.dof ? R.qDof : 0);
+    const p = pipe;
+    await p.render({
+      splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
+      compOpts: {
+        coverBoost: R.coverBoost, bloom: (R.features.bloom ? R.qBloom : 0) || 0,
+        w: p.targets.composite.width, h: p.targets.composite.height,
+        viewMode: R.opts.viewMode || 0
+      },
+      finalOpts: {
+        aa: R.opts.aa, grain: R.opts.grain,
+        vignette: R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0,
+        w: p.targets.composite.width, h: p.targets.composite.height
+      },
+      animate: animating, time: time || 0, forceSort: false
+    });
+    p.present();
+    R.drawMs = performance.now() - t0;
+  };
+
+  /* Read back accumulated coverage over an ROI (bottom-left origin, legacy
+     coverStats convention; three RT reads are top-first, hence the flip).
+     Caller must have driven draws until R.accumK >= 16 (frozen average). */
+  R.coverRead = async (roi) => {
+    ensurePipe();
+    const rt = pipe.targets.accum;
+    const W = rt.width, H = rt.height;
+    const k = Math.max(1, pipe.accum.k);
+    const x = Math.floor(roi[0] * W), y0 = Math.floor(roi[1] * H);
+    const w = Math.max(1, Math.floor((roi[2] - roi[0]) * W));
+    const h = Math.max(1, Math.floor((roi[3] - roi[1]) * H));
+    const y = H - y0 - h;
+    const buf = await renderer.readRenderTargetPixelsAsync(rt, x, y, w, h);
+    const half = rt.texture.type !== THREE.UnsignedByteType;
+    const n = w * h;
+    const hist = new Uint32Array(256);
+    let sum = 0;
+    for (let p = 0; p < n; p++) {
+      const av = half ? THREE.DataUtils.fromHalfFloat(buf[p * 4 + 3]) : buf[p * 4 + 3] / 255;
+      const a = Math.min(1, Math.max(0, av / k));
+      const v = Math.round(a * 255);
+      hist[v]++;
+      sum += v;
+    }
+    const below = (t) => { let c = 0; for (let kk = 0; kk < t; kk++) c += hist[kk]; return c / n; };
+    const pct = (pp) => { let c = 0, kk = 0; for (; kk < 256; kk++) { c += hist[kk]; if (c >= pp * n) break; } return kk / 255; };
+    return { hole: below(13), thin: below(230), mean: sum / n / 255, p05: pct(0.05), p50: pct(0.5), samples: k };
+  };
+
+  /* One presented frame + 1px async readback (forces GPU drain, mirrors the
+     legacy latency readback). Used by the Task 8 bench harness. */
+  R.benchFrame = async (cam, time, aspect) => {
+    await R.draw(cam, time, aspect);
+    const t0 = performance.now();
+    const b = await renderer.readRenderTargetPixelsAsync(pipe.targets.final, 0, 0, 1, 1);
+    void b;
+    return performance.now() - t0;
+  };
+
+  R.diagnose = () => {
+    let mem = null;
+    try {
+      mem = renderer.info && renderer.info.memory
+        ? { geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }
+        : null;
+    } catch (e) { /* ignore */ }
+    return {
+      backend: isGL ? 'webgl2' : 'webgpu',
+      renderer: R.renderer,
+      w: R.w, h: R.h, count: R.count,
+      maxPx: R.maxPx, quality: R.quality,
+      memory: mem,
+      view: R.opts.viewMode || 0
+    };
+  };
+
+  const onLost = () => {
+    R.contextLost = true;
+    try { bus.emit('contextlost', true); } catch (e) { /* ignore */ }
+  };
+  const onRestored = () => {
+    R.contextLost = false;
+    R._warmed = false;
+    try { bus.emit('contextrestored', true); } catch (e) { /* ignore */ }
+  };
+  try {
+    if (canvas.addEventListener) {
+      canvas.addEventListener('webglcontextlost', (e) => { if (e && e.preventDefault) e.preventDefault(); onLost(); });
+      canvas.addEventListener('webglcontextrestored', () => onRestored());
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof renderer.onDeviceLost === 'function') {
+      const prev = renderer.onDeviceLost;
+      renderer.onDeviceLost = (info) => { try { prev(info); } catch (e) { /* ignore */ } onLost(); };
+    }
+  } catch (e) { /* ignore */ }
+
+  Object.defineProperty(R, 'accumK', { get() { return pipe ? pipe.accum.k : 0; } });
+  Object.defineProperty(R, 'gl', { get() { return null; } });
+
+  return R;
+}

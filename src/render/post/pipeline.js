@@ -106,23 +106,34 @@ export function createPipeline(renderer, W, H) {
     renderer, W, H,
     targets, skyU, compU, finalU,
     accum: createAccumState(),
-    reset() { state.accum.reset(); },
+    /* Hard reset: drop accumulated light (resize / scene / camera jumps). */
+    reset() {
+      state.accum.reset();
+      renderer.setRenderTarget(targets.accum);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+    },
     setResolutionScale(s) {
       const w = Math.max(1, Math.floor(W * s)), h = Math.max(1, Math.floor(H * s));
       for (const t of Object.values(targets)) t.setSize(w, h);
-      state.accum.reset();
+      state.reset();
     },
+    /* One frame with legacy running-average semantics: static scenes add one
+       Halton-jittered sample per call until 16 are in (then the splat pass is
+       skipped — the average is frozen); animated scenes render one crisp
+       sample. sort() returning true (view moved) restarts accumulation. */
     async render(args) {
-      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, isStatic, animate, time, forceSort } = args;
+      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset } = args;
       setSkyUniforms(skyU, skyP, frame);
       setCompositeUniforms(compU, skyP, compOpts);
       setFinalUniforms(finalU, finalOpts);
       const tw = targets.splat.width, th = targets.splat.height;
       compU.uRes.value.set(tw, th);
       finalU.uRes.value.set(tw, th);
-      sorter.update(renderer, cam, { force: !!forceSort, now: 0, animating: !!animate, time: time || 0 });
-      const jit = (k) => {
-        if (splatU && splatU.uJit) splatU.uJit.value.set(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
+      const moved = sorter.update(renderer, cam, { force: !!forceSort, now: 0, animating: !!animate, time: time || 0 });
+      if (moved || forceAccumReset) state.reset();
+      const setJit = (jx, jy) => {
+        if (splatU && splatU.uJit) splatU.uJit.value.set(jx, jy);
       };
       const drawSplat = () => {
         renderer.setRenderTarget(targets.splat);
@@ -133,25 +144,20 @@ export function createPipeline(renderer, W, H) {
         renderer.setRenderTarget(targets.accum);
         renderer.render(addScene, ortho);
       };
-      if (isStatic) {
-        renderer.setRenderTarget(targets.accum);
-        renderer.setClearColor(0x000000, 0);
-        renderer.clear();
-        for (let k = 0; k < 16; k++) {
-          jit(k);
-          drawSplat();
-          addIntoAccum();
-        }
-        if (splatU && splatU.uJit) splatU.uJit.value.set(0, 0);
-        compU.uAccumScale.value = 1 / 16;
-      } else {
-        if (splatU && splatU.uJit) splatU.uJit.value.set(0, 0);
+      if (animate) {
+        state.reset();
+        setJit(0, 0);
         drawSplat();
-        renderer.setRenderTarget(targets.accum);
-        renderer.setClearColor(0x000000, 0);
-        renderer.clear();
         addIntoAccum();
         compU.uAccumScale.value = 1;
+      } else if (state.accum.k < 16) {
+        const k = state.accum.k;
+        setJit(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
+        drawSplat();
+        addIntoAccum();
+        state.accum.push();
+        setJit(0, 0);
+        compU.uAccumScale.value = 1 / Math.max(1, state.accum.k);
       }
       renderer.setRenderTarget(targets.composite);
       renderer.clear();
@@ -159,6 +165,7 @@ export function createPipeline(renderer, W, H) {
       renderer.setRenderTarget(targets.final);
       renderer.clear();
       renderer.render(finalScene, ortho);
+      return moved;
     },
     present() {
       renderer.setRenderTarget(null);
