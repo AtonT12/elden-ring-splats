@@ -96,6 +96,7 @@ export async function init(canvas, opts = {}) {
   let buffers = null;
   let sorter = null;
   let splatScene = null;
+  let splatMesh = null;
   let pipe = null;
 
   const ensurePipe = () => {
@@ -156,6 +157,16 @@ export async function init(canvas, opts = {}) {
     if (buffers && sorter && sorter.cloud && cloud.count === R.count && buffers.count === cloud.count) {
       fillSplatBuffers(buffers, cloud);
     } else {
+      /* Slow path (new count): release the previous cloud's GPU resources —
+         storage buffers, sorter buffers, geometry and material — before
+         allocating the new ones, or every rebuild leaks them. */
+      if (sorter) sorter.dispose();
+      if (splatMesh) {
+        splatScene.remove(splatMesh);
+        splatMesh.geometry.dispose();
+        splatMesh.material.dispose();
+        splatMesh = null;
+      }
       if (buffers) disposeSplatBuffers(buffers);
       buffers = createSplatBuffers(cloud.count);
       fillSplatBuffers(buffers, cloud);
@@ -167,6 +178,7 @@ export async function init(canvas, opts = {}) {
       m.frustumCulled = false;
       splatScene = new THREE.Scene();
       splatScene.add(m);
+      splatMesh = m;
     }
     sorter.setCloud(cloud);
     if (R.materials) setMaterialUniforms(u, R.materials);

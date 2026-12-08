@@ -56,12 +56,14 @@ function compositeAt(sc, sky, u) {
 }
 
 /* Full composite for one pixel. sc = splatRT sample, skyU = sky uniforms,
-   ray = world-space ray, uv = screen uv, splatTex = splat RT texture. */
+   ray = world-space ray, uv = screen uv, splatTex = splat RT texture.
+   accumRT holds a SUM of frames: every tap samples through samp(), which
+   scales back to the mean (legacy sampled a running average; raw taps would
+   fire ~16x too hot and saturate cover in frozen scenes). */
 export function compositeColorNode(u, skyU, splatTex, uv, ray) {
   return Fn(() => {
-    const scRaw = texture(splatTex, uv).toVar('compSCRaw');
-    /* accumRT holds a SUM of frames; scale back to the mean here */
-    const sc = vec4(scRaw.rgb.mul(u.uAccumScale), scRaw.a.mul(u.uAccumScale)).toVar('compSC');
+    const samp = (p) => texture(splatTex, p).mul(u.uAccumScale).toVar('compSamp');
+    const sc = samp(uv).toVar('compSC');
     const sky = skyColorNode(skyU, ray).toVar('compSky');
     const vm = u.uViewModeC;
     /* viewMode 4 (cover): raw accumulated alpha as grey */
@@ -72,15 +74,15 @@ export function compositeColorNode(u, skyU, splatTex, uv, ray) {
     const cover = clamp(sc.a, 0.0, 1.0).toVar('compCover');
     const tx = vec2(1.0, 1.0).div(u.uRes).toVar('compTx');
     If(cover.greaterThan(0.25), () => {
-      const n0 = compositeAt(texture(splatTex, uv.add(vec2(tx.x, 0.0))), sky, u);
-      const n1 = compositeAt(texture(splatTex, uv.sub(vec2(tx.x, 0.0))), sky, u);
-      const n2 = compositeAt(texture(splatTex, uv.add(vec2(0.0, tx.y))), sky, u);
-      const n3 = compositeAt(texture(splatTex, uv.sub(vec2(0.0, tx.y))), sky, u);
+      const n0 = compositeAt(samp(uv.add(vec2(tx.x, 0.0))), sky, u);
+      const n1 = compositeAt(samp(uv.sub(vec2(tx.x, 0.0))), sky, u);
+      const n2 = compositeAt(samp(uv.add(vec2(0.0, tx.y))), sky, u);
+      const n3 = compositeAt(samp(uv.sub(vec2(0.0, tx.y))), sky, u);
       const blur = n0.add(n1).add(n2).add(n3).mul(0.25).toVar('compBlur');
       c.assign(max(c.add(c.sub(blur).mul(0.18).mul(cover)), vec3(0.0)));
     });
     /* 8-tap threshold bloom off the splat buffer */
-    const t = (ox, oy) => texture(splatTex, uv.add(vec2(ox, oy).mul(tx))).rgb;
+    const t = (ox, oy) => samp(uv.add(vec2(ox, oy).mul(tx))).rgb;
     const g1 = max(t(1.5, 0.4).sub(0.50), 0.0)
       .add(max(t(-1.4, 0.9).sub(0.50), 0.0))
       .add(max(t(0.4, -1.6).sub(0.50), 0.0))

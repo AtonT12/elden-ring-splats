@@ -434,7 +434,16 @@ function startBuildQueue() {
   var first = true;
   buildQueue = UI.latestQueue(
     function (req, token) { return loadCloud(req, token); },
-    function (result, req) { applyCloud(result, req, first); first = false; },
+    function (result, req) {
+      /* applyCloud is async (upload/draw/bench are async): route rejections
+         to onError instead of dropping them as unhandled rejections, so a
+         failed apply shows GENERATION FAILED like a failed build does. */
+      var firstHere = first;
+      first = false;
+      Promise.resolve().then(function () { return applyCloud(result, req, firstHere); }).catch(function (err) {
+        if (buildQueue && typeof buildQueue.state.onError === 'function') buildQueue.state.onError(err);
+      });
+    },
     { realm: app.realm, seed: app.seed, count: app.count }
   );
   buildQueue.state.onError = function (err) {
@@ -496,6 +505,11 @@ async function runBench() {
   cam.auto = false;
   cam.paused = true;
   R.opts.animate = 0;
+  /* Unmeasured warmup draw: compiles the post passes and warms caches so the
+     first timed frame isn't dominated by one-off compile cost (legacy had
+     the equivalent in link-time + first-frame effects). */
+  R.accumReset();
+  await R.draw(syncCam(), 0, R.w / R.h);
   R.sort(syncCam(), 0);
 
   var sortN = Math.max(8, Math.round(Q.benchFrames / 8));
@@ -682,6 +696,17 @@ function wakeLoop() {
 async function loop(t) {
   rafId = 0;
   if (app.state !== 'ready' || !R.count || !R.scene) return;
+  try {
+    await loopBody(t);
+  } catch (e) {
+    /* A failed frame must never kill the rAF chain (async rejections are
+       silent otherwise): report and reschedule like a normal idle frame. */
+    try { UI.debug('frame failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+    scheduleLoop(R.isSoftware ? 320 : 0);
+  }
+}
+
+async function loopBody(t) {
   var now = C.now();
   if (document.hidden) {
     lastT = now;
@@ -914,8 +939,9 @@ async function selftest() {
 }
 
 window.__app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI };
-/* Dev/testing handle: the synced THREE camera the facade draws with. */
+/* Dev/testing handles: the synced THREE camera the facade draws with. */
 window.__app.syncCam = syncCam;
+window.__app.bus = bus;
 if (Q.selftest) {
   window.addEventListener('load', function () {
     var tries = 0;

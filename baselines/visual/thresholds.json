@@ -1,33 +1,33 @@
 {
-  "capturedAt": "2026-12-07T11:43:34.086Z",
+  "capturedAt": "2026-12-07T12:35:13.057Z",
   "note": "M1.4 first pass; eyeball artifacts/m1 PNGs before trusting",
   "shots": {
     "erdtree-hero": {
-      "l1": 0.1277
+      "l1": 0.0682
     },
     "erdtree-wide": {
-      "l1": 0.1295
+      "l1": 0.0795
     },
     "erdtree-detail": {
-      "l1": 0.1176
+      "l1": 0.0523
     },
     "limgrave-hero": {
-      "l1": 0.1351
+      "l1": 0.0852
     },
     "limgrave-wide": {
-      "l1": 0.1447
+      "l1": 0.1008
     },
     "limgrave-detail": {
-      "l1": 0.1555
+      "l1": 0.1043
     },
     "caelid-hero": {
-      "l1": 0.0783
+      "l1": 0.0366
     },
     "caelid-wide": {
-      "l1": 0.0707
+      "l1": 0.0387
     },
     "caelid-detail": {
-      "l1": 0.0729
+      "l1": 0.0347
     }
   }
 }

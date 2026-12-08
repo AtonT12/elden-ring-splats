@@ -3,7 +3,7 @@
    animation-aware bin node. WebGL2 path: the same counting sort on the CPU.
    The bin range is fitted to the cloud's own bounding sphere; the legacy
    two-segment near/far mapping is available through `nearBoost`. */
-import { CountingSort } from 'three/addons/gpgpu/CountingSort.js';
+import { CountingSort } from './CountingSort.js';
 import { Matrix4, Vector2, Vector3 } from 'three/webgpu';
 import { instanceIndex, uint, uniform, vec4, max } from 'three/tsl';
 import { animCenterNode } from '../../gen/animNode.js';
@@ -129,6 +129,12 @@ export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
       const b = Math.min(binCount - 1, Math.max(0, Math.floor((depth - near) * scale)));
       return binCount - 1 - b;
     });
+  };
+
+  /* Release the sorter's GPU storage buffers. After this the state must not
+     be used again (called on cloud rebuild; see renderer upload). */
+  state.dispose = () => {
+    sort.dispose();
   };
 
   return state;
