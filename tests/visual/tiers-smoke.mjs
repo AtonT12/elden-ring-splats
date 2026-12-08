@@ -4,6 +4,8 @@
    - user feature switches survive setQuality (no-override contract)
    - R.sort(cam, time, hz): explicit hz recorded; default = tier Hz
    - boot ?quality=1: auto never fights fixed tier (stays 1)
+   - renderScale: setRenderScale halves RTs + resets accum, clamps, survives
+     resize, never moves the fixed tier
    - boot ?cover=1: benchmark skipped (didBenchmark false, cover written;
      on SwiftShader the isSoftware leg alone already forces skip, so this
      pins the cover leg only in combination with the unit-tested gate matrix)
@@ -92,6 +94,31 @@ try {
       await waitReady(page, 240000);
       const r = await page.evaluate(() => ({ w: window.__app.renderer.w, h: window.__app.renderer.h }));
       check('q3-boot-size', r.w === 1600 && r.h === 900, JSON.stringify(r));
+    } finally {
+      await ctx.close();
+    }
+  }
+  // renderScale (M1.7): setRenderScale resizes RTs + resets accum, clamps to
+  // [0.5,1.0], survives relayout, never moves the fixed tier
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=3`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      const r = await page.evaluate(() => {
+        const R = window.__app.renderer;
+        const out = {};
+        R.setRenderScale(0.5);
+        out.halved = [R.w, R.h, R.accumK, R.renderScale, R.quality];
+        R.resize(1600, 900); // same tier size: scale must persist (no snap to 1.0)
+        out.afterRelayout = [R.w, R.h, R.renderScale];
+        R.setRenderScale(2);
+        out.clamped = [R.w, R.h, R.renderScale];
+        return out;
+      });
+      check('scale-halves-rt', JSON.stringify(r.halved) === '[800,450,0,0.5,3]', JSON.stringify(r.halved));
+      check('scale-survives-resize', JSON.stringify(r.afterRelayout) === '[800,450,0.5]', JSON.stringify(r.afterRelayout));
+      check('scale-clamps-max', JSON.stringify(r.clamped) === '[1600,900,1]', JSON.stringify(r.clamped));
     } finally {
       await ctx.close();
     }

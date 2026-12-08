@@ -8,7 +8,7 @@ import { C } from './core/index.js';
 import { bus } from './core/bus.js';
 import { flags } from './core/flags.js';
 import { nextFrameDelay, frameDelayInputs } from './core/schedule.js';
-import { sortHzFor, autoStep, benchTier, shouldBenchmark } from './render/tiers.js';
+import { sortHzFor, autoStep, benchTier, shouldBenchmark, scaleStep, scaleTargetMs } from './render/tiers.js';
 import * as THREE from 'three/webgpu';
 import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
@@ -86,6 +86,7 @@ var app = {
   fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
   dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
   needsDraw: true, countTimer: 0, lastSoftDraw: 0, didBenchmark: false,
+  scaleElapsed: 0, scaleCooldown: 0,
   cache: {}, cacheOrder: []
 };
 
@@ -777,6 +778,31 @@ async function loopBody(t) {
       splats: R.count, res: R.w + '\u00d7' + R.h
     });
     autoQuality(now);
+    autoScale(now);
+  }
+
+  /* Dynamic resolution (M1.7): plain resolution scaling, no TAAU nodes.
+     Scale complements the tier, so a fixed ?quality does NOT disable it;
+     skipped when paused or on bench/cover flows where timing is off. */
+  function autoScale(now) {
+    if (app.paused || Q.bench || Q.cover || !R || !R.count) { app.lastScaleAt = now; return; }
+    var elapsed = app.lastScaleAt ? Math.min(1.5, (now - app.lastScaleAt) / 1000) : 0;
+    app.lastScaleAt = now;
+    if (!elapsed) return;
+    app.scaleElapsed += elapsed;
+    if (app.scaleElapsed < 0.5) return;
+    var used = app.scaleElapsed;
+    app.scaleElapsed = 0;
+    var r = scaleStep({
+      scale: R.renderScale, frameMs: app.frameMs,
+      targetMs: scaleTargetMs(R.quality),
+      cooldown: app.scaleCooldown, elapsed: used
+    });
+    app.scaleCooldown = r.cooldown;
+    if (r.scale !== R.renderScale) {
+      R.setRenderScale(r.scale);
+      UI.stats({ res: R.w + '\u00d7' + R.h });
+    }
   }
 
   var delay = nextFrameDelay(frameDelayInputs(app, cam, R));

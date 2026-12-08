@@ -50,3 +50,32 @@ export function benchTier(initial, avgMs) {
   if (avgMs < 8) return Math.min(3, initial + 1);
   return initial;
 }
+
+/* Dynamic resolution (M1.7): plain resolution scaling, no TAAU nodes.
+   Tiers 0/1 target 33.3ms, tiers 2/3 target 16.7ms (v4 M1.7). */
+export const RENDER_SCALE = { MIN: 0.5, MAX: 1.0, STEP: 0.05 };
+
+export function scaleTargetMs(quality) {
+  return clampQuality(quality) <= 1 ? 33.3 : 16.7;
+}
+
+/* Stateless render-scale reducer. Steps down/up by exactly STEP when the
+   measured frame time is >25% over / <25% under target and no cooldown is
+   pending; a change arms 0.5s of cooldown, otherwise cooldown decays. */
+export function scaleStep(s) {
+  var scale = s.scale, cooldown = s.cooldown;
+  if (cooldown > 0) {
+    return { scale: scale, cooldown: Math.max(0, cooldown - s.elapsed) };
+  }
+  var down = s.frameMs > s.targetMs * 1.25;
+  var up = s.frameMs < s.targetMs * 0.75;
+  if (down && scale > RENDER_SCALE.MIN) {
+    var lo = Math.max(RENDER_SCALE.MIN, Math.round((scale - RENDER_SCALE.STEP) * 100) / 100);
+    return { scale: lo, cooldown: 0.5 };
+  }
+  if (up && scale < RENDER_SCALE.MAX) {
+    var hi = Math.min(RENDER_SCALE.MAX, Math.round((scale + RENDER_SCALE.STEP) * 100) / 100);
+    return { scale: hi, cooldown: 0.5 };
+  }
+  return { scale: scale, cooldown: Math.max(0, cooldown - s.elapsed) };
+}

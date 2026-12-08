@@ -121,9 +121,10 @@ export function createPipeline(renderer, W, H) {
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
     },
-    setResolutionScale(s) {
-      const w = Math.max(1, Math.floor(W * s)), h = Math.max(1, Math.floor(H * s));
-      for (const t of Object.values(targets)) t.setSize(w, h);
+    setScaledSize(w, h) {
+      const dw = Math.max(1, Math.floor(w)), dh = Math.max(1, Math.floor(h));
+      for (const t of Object.values(targets)) t.setSize(dw, dh);
+      state.W = dw; state.H = dh;
       state.reset();
     },
     /* One frame with legacy running-average semantics: static scenes add one

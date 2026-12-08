@@ -110,8 +110,34 @@ export async function init(canvas, opts = {}) {
 
   R.qualitySpec = (q) => QUALITY[clampQuality(q)];
 
+  /* Dynamic resolution (M1.7): plain scaling of the post RTs + internal
+     size. R.baseW/H remembers the tier size from relayout(); R.w/h is the
+     scaled internal size the passes actually render at. TAAU deferred to M3. */
+  R.renderScale = 1;
+  R.baseW = R.w;
+  R.baseH = R.h;
+  const applyScale = () => {
+    const dw = Math.max(1, Math.round(R.baseW * R.renderScale));
+    const dh = Math.max(1, Math.round(R.baseH * R.renderScale));
+    ensurePipe();
+    pipe.setScaledSize(dw, dh);
+    /* Route the canvas change through three (see R.resize note). */
+    renderer.setSize(dw, dh, false);
+    R.w = dw; R.h = dh;
+  };
+
+  R.setRenderScale = (s) => {
+    const c = Math.min(1.0, Math.max(0.5, s));
+    if (c === R.renderScale) return c;
+    R.renderScale = c;
+    applyScale();
+    return c;
+  };
+
   R.setQuality = (q) => {
     R.quality = clampQuality(q);
+    /* Scale number resets with the tier; sizing follows on relayout(). */
+    R.renderScale = 1;
     const spec = R.qualitySpec(R.quality);
     R.maxPx = spec.maxPx;
     R.qDof = spec.dof;
@@ -132,16 +158,12 @@ export async function init(canvas, opts = {}) {
 
   R.resize = (w, h) => {
     const pr = (typeof renderer.getPixelRatio === 'function') ? renderer.getPixelRatio() : 1;
-    const bw = Math.max(1, Math.floor(w * pr)), bh = Math.max(1, Math.floor(h * pr));
-    if (w === R.w && h === R.h && canvas.width === bw && canvas.height === bh) return;
-    ensurePipe();
-    for (const t of Object.values(pipe.targets)) t.setSize(w, h);
-    /* Route the canvas change through three (viewport + context reconfig);
-       setting canvas.width directly leaves a stale depth attachment behind
-       (black canvas + transient validation errors after init-size renders). */
-    renderer.setSize(w, h, false);
-    R.w = w; R.h = h;
-    pipe.reset();
+    const sdw = Math.max(1, Math.round(w * R.renderScale));
+    const sdh = Math.max(1, Math.round(h * R.renderScale));
+    const bw = Math.max(1, Math.floor(sdw * pr)), bh = Math.max(1, Math.floor(sdh * pr));
+    if (w === R.baseW && h === R.baseH && sdw === R.w && sdh === R.h && canvas.width === bw && canvas.height === bh) return;
+    R.baseW = w; R.baseH = h;
+    applyScale();
   };
 
   R.flushResize = () => { /* kept for surface parity; resize is synchronous */ };

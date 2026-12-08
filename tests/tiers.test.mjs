@@ -1,7 +1,7 @@
 /* tiers.test.mjs — Task 1: pure tier table + reducers (no three import). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, clampQuality, sortHzFor, autoStep, benchTier, shouldBenchmark } from '../src/render/tiers.js';
+import { TIERS, clampQuality, sortHzFor, autoStep, benchTier, shouldBenchmark, scaleStep, scaleTargetMs, RENDER_SCALE } from '../src/render/tiers.js';
 
 test('tier table rises monotonically, q0 has no dof/bloom', () => {
   assert.equal(TIERS.length, 4);
@@ -59,4 +59,31 @@ test('shouldBenchmark gate', () => {
   assert.equal(shouldBenchmark(Object.assign({}, open, { cover: true })), false);
   assert.equal(shouldBenchmark(Object.assign({}, open, { isSoftware: true })), false);
   assert.equal(shouldBenchmark(Object.assign({}, open, { first: false })), false);
+});
+
+test('scaleTargetMs: q0/q1 target 33.3ms, q2/q3 target 16.7ms', () => {
+  assert.equal(scaleTargetMs(0), 33.3);
+  assert.equal(scaleTargetMs(1), 33.3);
+  assert.equal(scaleTargetMs(2), 16.7);
+  assert.equal(scaleTargetMs(3), 16.7);
+  assert.deepEqual(RENDER_SCALE, { MIN: 0.5, MAX: 1.0, STEP: 0.05 });
+});
+
+test('scaleStep drops a notch on sustained slow frames', () => {
+  const r = scaleStep({ scale: 1, frameMs: 40, targetMs: 16.7, cooldown: 0, elapsed: 0.6 });
+  assert.equal(r.scale, 0.95);
+  assert.equal(r.cooldown, 0.5);
+});
+
+test('scaleStep clamps at MIN and MAX', () => {
+  const lo = scaleStep({ scale: 0.5, frameMs: 40, targetMs: 16.7, cooldown: 0, elapsed: 0.6 });
+  assert.equal(lo.scale, 0.5);
+  const hi = scaleStep({ scale: 1, frameMs: 8, targetMs: 16.7, cooldown: 0, elapsed: 0.6 });
+  assert.equal(hi.scale, 1.0);
+});
+
+test('scaleStep holds during cooldown and decrements it', () => {
+  const r = scaleStep({ scale: 0.8, frameMs: 40, targetMs: 16.7, cooldown: 0.4, elapsed: 0.3 });
+  assert.equal(r.scale, 0.8);
+  assert.ok(Math.abs(r.cooldown - 0.1) < 1e-9);
 });
