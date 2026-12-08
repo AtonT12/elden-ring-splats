@@ -736,30 +736,56 @@ await step('fieldMatch', async () => {
 await step('bakeMatch', async () => {
   if (renderer.backend && renderer.backend.isWebGLBackend === true) return 'skipped (webgl backend)';
   const { scatterDensity } = await import('../src/gen/field.js');
-  const { bakeAOGPU } = await import('../src/gen/bakeGPU.js');
-  const { bakePoint } = await import('../src/gen/bakeCPU.js');
+  const { bakeCloudGPU, noise2Node } = await import('../src/gen/bakeGPU.js');
+  const { finishPoint, surfaceKey } = await import('../src/gen/bakeCPU.js');
   const bounds = { min: [-2, -2, -2], max: [2, 2, 2] };
   const res = 0.25;
-  const mkB = (macro) => ({
-    rng: () => 0.5, macro, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
+  const LC = [1, 1, 1], AC = [0.2, 0.2, 0.2];
+  const mkB = (over) => Object.assign({
+    rng: () => 0.5, macro: () => 1, L: [0, 1, 0], lc: LC, ac: AC,
     shadow: false, aoAmt: 1, aoDetail: false, tintSeed: 0,
     weather: null, weatherMoss: null, weatherDust: null
+  }, over || {});
+  const mkM = (over) => Object.assign({
+    dbl: false, noAO: false, glow: 0, vary: 0, strata: 0, bark: 0,
+    moss: 0, wear: 0, erosion: 0, wetness: 0
+  }, over || {});
+  const P0 = { x: 0, y: -0.5, z: 0, nx: 0, ny: 1, nz: 0, m: mkM(), c0: [1, 1, 1] };
+  const KEY = surfaceKey([0, 1, 0], 0, 1, 0, false);
+  const mkPacked = (c, n, alb, wx, wpar, aux) => ({
+    center: new Float32Array(c), normal: new Float32Array(n),
+    alb: new Float32Array(alb), wx: new Float32Array(wx),
+    wpar: new Float32Array(wpar), bakeAux: new Float32Array(aux),
+    count: c.length / 3
   });
-  const mkM = () => ({ dbl: false, noAO: false, glow: 0, vary: 0, strata: 0, bark: 0, moss: 0, wear: 0, erosion: 0, wetness: 0 });
-  const P = { x: 0, y: -0.5, z: 0, nx: 0, ny: 1, nz: 0, m: mkM(), c0: [1, 1, 1] };
-  // (a) open sky: empty field -> ao exactly 1, sh ~1 (transmittance)
-  const packed = { center: new Float32Array([0, -0.5, 0]), normal: new Float32Array([0, 1, 0]), count: 1 };
-  const empty = new Float32Array(16 * 16 * 16);
-  const open = await bakeAOGPU(renderer, packed,
-    { field: empty, nx: 16, ny: 16, nz: 16 }, bounds, res, { sunDir: [0, 1, 0], gainG: 1 });
-  const cpuOpen = bakePoint(mkB(() => 1), P);
+  const gpuOpts = (over) => Object.assign({
+    sunDir: [0, 1, 0], gainG: 1, aoAmt: 1, lc: LC, ac: AC,
+    weatherOn: 0, weatherMoss: null, weatherDust: null, dust: 0
+  }, over || {});
+  const allFinite = (r, tag) => {
+    for (const v of r.col) if (!Number.isFinite(v)) throw new Error(tag + ': non-finite col');
+    for (const v of r.ao) if (!Number.isFinite(v)) throw new Error(tag + ': non-finite ao');
+    for (const v of r.sh) if (!Number.isFinite(v)) throw new Error(tag + ': non-finite sh');
+  };
+  const rel3 = (got3, ref3, tol, tag) => {
+    for (let k = 0; k < 3; k++) {
+      const rel = Math.abs(got3[k] - ref3[k]) / Math.max(1e-9, Math.abs(ref3[k]));
+      if (!(rel < tol)) throw new Error(tag + '[' + k + '] rel=' + rel + ' got=' + got3[k] + ' ref=' + ref3[k]);
+    }
+  };
+  const emptyGrid = { field: new Float32Array(16 * 16 * 16), nx: 16, ny: 16, nz: 16 };
+
+  // (a) open sky: ao~1, sh~1, col matches CPU finishPoint at <1e-4
+  const open = await bakeCloudGPU(renderer,
+    mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0], [0, 0, 0, 0], [1, 0, 0, 0]),
+    emptyGrid, bounds, res, gpuOpts());
+  allFinite(open, 'open');
   if (Math.abs(open.ao[0] - 1) > 1e-6) throw new Error('open-sky ao ' + open.ao[0]);
-  if (Math.abs(cpuOpen.ao - 1) > 1e-9) throw new Error('cpu open-sky ao ' + cpuOpen.ao);
-  if (!(open.sh[0] > 0.95)) throw new Error('open-sky sh ' + open.sh[0]);
-  // (b) occluders ON the tap rays: 5 ring + 1 normal-tap splat (rad 0.4),
-  // plus 2 march-path splats. Tap dirs mirror the TSL basis exactly
-  // (n=(0,1,0) -> upRef=(1,0,0), tangent=(0,0,1), bitangent=(1,0,0));
-  // the test pins behavior (drops + monotonicity), not exact values.
+  if (Math.abs(open.sh[0] - 1) > 1e-6) throw new Error('open-sky sh ' + open.sh[0]);
+  const refA = finishPoint(mkB(), P0, P0.m, P0.c0, KEY, 1, 1, null);
+  rel3([open.col[0], open.col[1], open.col[2]], [refA.r, refA.g, refA.b], 1e-4, 'open-sky col');
+
+  // (b) occluder field: shadow on drops ao+sh; masks force exactly 1; gainG monotonic; sun direction matters
   const PX = 0, PY = -0.5, PZ = 0;
   const TSC = [[PX, PY + 2.0, PZ]];
   for (let k = 1; k <= 5; k++) {
@@ -775,16 +801,60 @@ await step('bakeMatch', async () => {
   TSC.forEach((t, i) => { occC[i * 3] = t[0]; occC[i * 3 + 1] = t[1]; occC[i * 3 + 2] = t[2]; });
   const dens = scatterDensity({ center: occC, rad: occR, alp: occA }, bounds, res);
   const grid = { field: dens.field, nx: dens.nx, ny: dens.ny, nz: dens.nz };
-  const shad = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 1 });
+  const atP = (aux) => mkPacked([PX, PY, PZ], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0], [0, 0, 0, 0], aux);
+  const shad = await bakeCloudGPU(renderer, atP([1, 0, 1, 0]), grid, bounds, res, gpuOpts());
+  allFinite(shad, 'shad');
   if (!(shad.ao[0] < open.ao[0] - 0.05)) throw new Error('occluder ao did not drop: ' + shad.ao[0]);
   if (!(shad.sh[0] < open.sh[0] - 0.05)) throw new Error('blocked sh did not drop: ' + shad.sh[0]);
-  const side = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [1, 0, 0], gainG: 1 });
+  const side = await bakeCloudGPU(renderer, atP([1, 0, 1, 0]), grid, bounds, res, gpuOpts({ sunDir: [1, 0, 0] }));
   if (!(side.sh[0] > shad.sh[0] + 0.05)) throw new Error('side sun should be less blocked: ' + side.sh[0]);
-  // (d) TSL noise2 == JS noise2 exactly (port proof; includes negatives)
-  const { noise2Node } = await import('../src/gen/bakeGPU.js');
-  const spots = [[1.7, -2.3, 311], [-4.1, 7.7, 503], [8.3, -5.6, 701], [0, 0, 0], [-0.5, -0.5, 12345], [100.25, -300.7, 99999]];
+  const nosh = await bakeCloudGPU(renderer, atP([1, 0, 0, 0]), grid, bounds, res, gpuOpts());
+  if (nosh.sh[0] !== 1) throw new Error('shadow=0 must force sh=1, got ' + nosh.sh[0]);
+  if (!(nosh.ao[0] < 1 - 0.05)) throw new Error('ao still computed with shadow=0: ' + nosh.ao[0]);
+  const noao = await bakeCloudGPU(renderer, atP([1, 1, 1, 0]), grid, bounds, res, gpuOpts());
+  if (noao.ao[0] !== 1) throw new Error('noAO=1 must force ao=1, got ' + noao.ao[0]);
+  const hi = await bakeCloudGPU(renderer, atP([1, 0, 1, 0]), grid, bounds, res, gpuOpts({ gainG: 2.0 }));
+  if (!(hi.ao[0] < shad.ao[0] - 0.03)) throw new Error('gainG not monotonic: ' + hi.ao[0] + ' vs ' + shad.ao[0]);
+
+  // (c) weathering parity: moss/wear/erosion/wetness on open sky, rel < 1e-3
+  const wcase = async (tag, mOver, bOver, aux, wOver) => {
+    const m = mkM(mOver);
+    const B = mkB(Object.assign({ weather: {}, weatherMoss: [0.5, 0.4, 0.3] }, bOver || {}));
+    const P = Object.assign({}, P0, { m });
+    const ref = finishPoint(B, P, m, P.c0, KEY, 1, 1, null);
+    const got = await bakeCloudGPU(renderer,
+      mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0],
+        [m.moss, m.wear, m.erosion, m.wetness], aux),
+      emptyGrid, bounds, res,
+      gpuOpts(Object.assign({ weatherOn: 1, weatherMoss: [0.5, 0.4, 0.3] }, wOver || {})));
+    allFinite(got, tag);
+    rel3([got.col[0], got.col[1], got.col[2]], [ref.r, ref.g, ref.b], 1e-3, tag);
+  };
+  await wcase('moss', { moss: 1 }, null, [1, 0, 0, 0]);
+  await wcase('wear', { wear: 0.5 }, null, [1, 0, 0, 0]);
+  await wcase('erosion', { erosion: 0.5 }, null, [1, 0, 0, 0]);
+  await wcase('wetness', { wetness: 0.5 }, { scene: { wetness: () => 0.7 } }, [0.7, 0, 0, 0]);
+
+  // weatherOn=0 kills weathering (moss:1 behaves like plain); glow still applies
+  const mOff = mkM({ moss: 1 });
+  const offM = await bakeCloudGPU(renderer,
+    mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0], [1, 0, 0, 0], [1, 0, 0, 0]),
+    emptyGrid, bounds, res, gpuOpts({ weatherOn: 0, weatherMoss: [0.5, 0.4, 0.3] }));
+  const refOff = finishPoint(mkB(), Object.assign({}, P0, { m: mOff }), mOff, [1, 1, 1], KEY, 1, 1, null);
+  rel3([offM.col[0], offM.col[1], offM.col[2]], [refOff.r, refOff.g, refOff.b], 1e-4, 'weatherOn=0 moss');
+
+  // (d) glow: wx.w flows through under weatherOn=1, plain material
+  const mG = mkM({ glow: 1.35 });
+  const glow = await bakeCloudGPU(renderer,
+    mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 1.35 * 0.44], [0, 0, 0, 0], [1, 0, 0, 0]),
+    emptyGrid, bounds, res, gpuOpts({ weatherOn: 1 }));
+  const refG = finishPoint(mkB({ weather: {} }), Object.assign({}, P0, { m: mG }), mG, [1, 1, 1], KEY, 1, 1, null);
+  rel3([glow.col[0], glow.col[1], glow.col[2]], [refG.r, refG.g, refG.b], 1e-4, 'glow');
+
+  // (e) TSL noise2 == JS noise2 exactly (port proof; includes negatives)
   {
     const { storage } = await import('three/tsl');
+    const spots = [[1.7, -2.3, 311], [-4.1, 7.7, 503], [8.3, -5.6, 701], [0, 0, 0], [-0.5, -0.5, 12345], [100.25, -300.7, 99999]];
     const outN = new THREE.StorageBufferAttribute(new Float32Array(spots.length * 4), 4);
     const outW = storage(outN, 'vec4', spots.length);
     const nk = Fn(() => {
@@ -803,40 +873,8 @@ await step('bakeMatch', async () => {
     outN.dispose();
     if (!(worstN < 1e-5)) throw new Error('noise2 port mismatch: ' + worstN);
   }
-  // (e) weathered end-to-end: GPU noises through CPU finishPoint match
-  // JS-noise finishPoint (isolates float32-noise error, not the ao model)
-  {
-    const { finishPoint } = await import('../src/gen/bakeCPU.js');
-    const { C } = await import('../src/core/index.js');
-    const mE = { dbl: false, noAO: false, glow: 0, vary: 0, strata: 0, bark: 0, moss: 1, wear: 0, erosion: 0, wetness: 0 };
-    const BE = {
-      rng: () => 0.5, macro: () => 1, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
-      shadow: false, aoAmt: 1, aoDetail: false, tintSeed: 0,
-      weather: {}, weatherMoss: [0.5, 0.4, 0.3], weatherDust: null, scene: null
-    };
-    const PE = { x: 0, y: -0.5, z: 0, nx: 0, ny: 1, nz: 0, m: mE, c0: [1, 1, 1] };
-    const keyE = 1;
-    const jsNz = {
-      low: C.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311),
-      high: C.noise2(0 * 1.17 - 4.1, 0 * 1.13 + 7.7, 503),
-      ero: C.noise2(0 * 0.74 + 8.3, 0 * 0.69 - 5.6, 701)
-    };
-    const refE = finishPoint(BE, PE, mE, [1, 1, 1], keyE, 1, 1, jsNz);
-    const gE = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 1 });
-    const gotE = finishPoint(BE, PE, mE, [1, 1, 1], keyE, 1, 1,
-      { low: gE.noises[0], high: gE.noises[1], ero: gE.noises[2] });
-    if (!(Math.abs(gotE.r - refE.r) < 1e-4)) {
-      throw new Error('weathered path mismatch: ' + gotE.r + ' vs ' + refE.r);
-    }
-    if (!(Math.abs(refE.r - 1.164) > 1e-3)) throw new Error('moss did not apply: ' + refE.r);
-  }
-  // (c) gainG monotonic
-  const lo = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 0.5 });
-  const hi = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 2.0 });
-  if (!(lo.ao[0] > shad.ao[0] + 0.03 && shad.ao[0] > hi.ao[0] + 0.03)) {
-    throw new Error('gainG not monotonic: ' + [lo.ao[0], shad.ao[0], hi.ao[0]]);
-  }
-  return { openAo: open.ao[0], openSh: +open.sh[0].toFixed(4), occAo: +shad.ao[0].toFixed(4), blockedSh: +shad.sh[0].toFixed(4) };
+
+  return { openAo: open.ao[0], openSh: +open.sh[0].toFixed(4), occAo: +shad.ao[0].toFixed(4), blockedSh: +shad.sh[0].toFixed(4), sideSh: +side.sh[0].toFixed(4) };
 });
 
 /* ---------- frame timing ---------- */
