@@ -5,10 +5,8 @@
 import { flags } from '../core/flags.js';
 import { normalize } from '../art/materials.js';
 import { localRng } from '../art/geometry.js';
-
-  var HA = [0.02, 0.09, 0.24, 0.55, 1.10];   // AO tap heights
-  var AO_W = [1.0, 0.72, 0.52, 0.37, 0.27];
-  var SUN_T = [0.5, 1.04, 1.80, 2.90, 4.40, 6.60, 9.80];
+import { HA, AO_W, SUN_T } from './bakeTerms.js';
+import { bakePoint } from './bakeCPU.js';
 
   function makeCloud(cap) {
     var B = {
@@ -22,6 +20,10 @@ import { localRng } from '../art/geometry.js';
       pha: new Float32Array(cap),
       ao: new Float32Array(cap),
       ori: new Float32Array(cap),
+      alb: new Float32Array(cap * 4),   // c0.rgb + mult (M2.1; GPU bake input, not hashed)
+      wx: new Float32Array(cap * 4),    // mossAmt, dustAmt, postMul, glowG (M2.1)
+      aoCPU: null, shCPU: null,         // separate ao/sh, only when bake === 'both' (M2.4)
+      bakeMode: 'cpu',
       mat: new Uint16Array(cap),
       rng: Math.random,
       scene: null, macro: null, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
@@ -35,6 +37,8 @@ import { localRng } from '../art/geometry.js';
       B.pos = d(B.pos, 3); B.nor = d(B.nor, 3); B.col = d(B.col, 3);
       B.rad = d(B.rad, 1); B.alp = d(B.alp, 1); B.ani = d(B.ani, 1); B.pha = d(B.pha, 1);
       B.ao = d(B.ao, 1); B.ori = d(B.ori, 1);
+      B.alb = d(B.alb, 4); B.wx = d(B.wx, 4);
+      if (B.aoCPU) { B.aoCPU = d(B.aoCPU, 1); B.shCPU = d(B.shCPU, 1); }
       var nm = new Uint16Array(nc); nm.set(B.mat); B.mat = nm;
       B.cap = nc;
     }
@@ -82,91 +86,19 @@ import { localRng } from '../art/geometry.js';
         nx *= nl; ny *= nl; nz *= nl;
       }
 
-      var L = B.L;
-      var key = nx * L[0] + ny * L[1] + nz * L[2];
-      if (key < 0) key = m.dbl ? -key : 0;
-
-      var ao = 1;
-      if (!m.noAO && B.aoAmt > 0) {
-        var occ = 0, h, macro = B.macro;
-        for (var k = 0; k < 5; k++) {
-          h = HA[k];
-          occ += (h - macro(x + nx * h, y + ny * h, z + nz * h)) * AO_W[k];
-        }
-        // Two low tangent taps catch root/stone/ruin contact that the normal
-        // ray misses. Cost is restricted to hero points per the gen budget.
-        if (B.aoDetail) {
-          var tx = -nz, ty = 0, tz = nx;
-          var tl = Math.hypot(tx, ty, tz) || 1;
-          tx /= tl; tz /= tl;
-          var h1 = 0.11, h2 = 0.19;
-          occ += 0.28 * (h1 - macro(x + tx * h1, y + h1 * 0.35, z + tz * h1));
-          occ += 0.22 * (h2 - macro(x - tx * h2, y + h2 * 0.35, z - tz * h2));
-        }
-        ao = 1 - 1.95 * occ;
-        if (ao < 0.10) ao = 0.10; else if (ao > 1) ao = 1;
-        ao = Math.pow(ao, 1.32);
-        if (B.aoAmt < 1) ao = 1 + (ao - 1) * B.aoAmt;
-      }
-
-      var sh = 1;
-      if (B.shadow) {
-        var macro2 = B.macro, pen = 1;
-        for (var s = 0; s < 7; s++) {
-          var d = macro2(x + L[0] * SUN_T[s], y + L[1] * SUN_T[s], z + L[2] * SUN_T[s]);
-          if (d < 0.015) { pen = 0; break; }
-          pen = Math.min(pen, 7.5 * d / SUN_T[s]);
-        }
-        sh = (flags.softshadow === false)
-          ? (pen < 0.001 ? 0.20 : 1)
-          : 0.22 + 0.78 * C.clamp(pen, 0, 1);
-      }
-
-      var sky = 0.5 + 0.5 * ny;
-      var bounce = Math.max(0, -ny) * 0.14;
-      // Three-point light balance: warm directional key, sky hemisphere, and
-      // warm/cool ground bounce so undersides keep sculptural clarity.
-      var kd = (0.08 + 0.92 * key) * (0.50 + 0.50 * sh) * ao;
-      var ka = (0.34 + 0.48 * sky + bounce) * (0.44 + 0.56 * sh) * ao;
-      var lr = B.lc[0] * kd + B.ac[0] * ka;
-      var lg = B.lc[1] * kd + B.ac[1] * ka;
-      var lb = B.lc[2] * kd + B.ac[2] * ka;
-
-      // Glow keeps its own hue instead of collapsing every emissive surface
-      // toward the same chalk-white core.
-      var g = m.glow * 0.44; if (g > 1) g = 1;
-      if (g > 0) {
-        var tgtR = c0[0] * 2.45 + 0.12;
-        var tgtG = c0[1] * 1.68 + 0.08;
-        var tgtB = c0[2] * 1.06 + 0.04;
-        lr += (tgtR - lr) * g; lg += (tgtG - lg) * g; lb += (tgtB - lb) * g;
-      }
-
-      var jit = 0.970 + B.rng() * 0.060;
-      var cr = c0[0] * lr * jit, cg = c0[1] * lg * jit, cb = c0[2] * lb * jit;
-      if (m.vary) {
-        var tv = 0.82 + 0.34 * C.noise2(x * 0.23, z * 0.23, B.tintSeed);
-        cr *= tv; cg *= tv; cb *= tv;
-      }
-      if (m.strata) {
-        var warp = C.snoise2(x * 0.28, z * 0.28, 97) * 0.65;
-        var band = 0.5 + 0.5 * Math.sin((y + warp) * 5.2);
-        var st = 1 - m.strata * 0.24 + m.strata * 0.34 * band;
-        cr *= st; cg *= st; cb *= st;
-      }
-      if (m.bark) {
-        var ang = Math.atan2(z, x);
-        var flute = 0.5 + 0.5 * Math.sin(ang * 22.0 + y * 0.9 + C.snoise2(ang * 3.0, y * 0.4, 51) * 1.6);
-        var bk = 1 - m.bark * 0.22 + m.bark * 0.28 * flute;
-        cr *= bk; cg *= bk; cb *= bk;
-      }
+      // Light loop lives in bakeCPU (M2.1): same segment, same RNG order
+      // (jit first), single B.rng() draw. Weathering below is untouched.
+      var L = bakePoint(B, { x: x, y: y, z: z, nx: nx, ny: ny, nz: nz, m: m, c0: c0 });
+      var ao = L.ao, sh = L.sh;
+      var cr = L.r, cg = L.g, cb = L.b;
 
       var up = Math.max(0, ny);
       var weather = B.weather;
+      var mossAmt = 0, dustAmt = 0, postMul = 1;
       if (weather) {
         var lowNoise = C.noise2(x * 0.31 + 1.7, z * 0.27 - 2.3, 311);
         if (m.moss > 0 && B.weatherMoss) {
-          var mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
+          mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
           mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
           cr += (B.weatherMoss[0] - cr) * mossAmt;
           cg += (B.weatherMoss[1] - cg) * mossAmt;
@@ -174,7 +106,7 @@ import { localRng } from '../art/geometry.js';
         }
         var activity = m.moss + m.wear + m.erosion;
         if (activity > 0 && B.weatherDust && weather.dust > 0) {
-          var dustAmt = weather.dust * up * up * (0.35 + 0.65 * lowNoise) * 0.34;
+          dustAmt = weather.dust * up * up * (0.35 + 0.65 * lowNoise) * 0.34;
           cr += (B.weatherDust[0] - cr) * dustAmt;
           cg += (B.weatherDust[1] - cg) * dustAmt;
           cb += (B.weatherDust[2] - cb) * dustAmt;
@@ -184,12 +116,14 @@ import { localRng } from '../art/geometry.js';
           var wearAmt = m.wear * Math.max(0, (highNoise - 0.58) / 0.42) * (0.25 + 0.75 * (1 - ao));
           var wearLift = 1 + wearAmt * 0.22;
           cr *= wearLift; cg *= wearLift; cb *= wearLift;
+          postMul *= wearLift;
         }
         if (m.erosion > 0) {
           var eroNoise = C.noise2(x * 0.74 + 8.3, z * 0.69 - 5.6, 701);
           var eroAmt = m.erosion * (0.30 + 0.70 * (1 - ao)) * (0.35 + 0.65 * eroNoise);
           var eroDark = 1 - eroAmt * 0.20;
           cr *= eroDark; cg *= eroDark; cb *= eroDark;
+          postMul *= eroDark;
         }
       }
       if (m.wetness > 0) {
@@ -200,11 +134,15 @@ import { localRng } from '../art/geometry.js';
         var wetAmt = m.wetness * (0.45 + 0.55 * localWet);
         var wetDark = 1 - wetAmt * 0.24;
         cr *= wetDark; cg *= wetDark; cb *= wetDark;
+        postMul *= wetDark;
       }
 
       B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
       B.nor[i3] = nx; B.nor[i3 + 1] = ny; B.nor[i3 + 2] = nz;
       B.col[i3] = cr; B.col[i3 + 1] = cg; B.col[i3 + 2] = cb;
+      var i4 = i * 4;
+      B.alb[i4] = c0[0]; B.alb[i4 + 1] = c0[1]; B.alb[i4 + 2] = c0[2]; B.alb[i4 + 3] = L.mult;
+      B.wx[i4] = mossAmt; B.wx[i4 + 1] = dustAmt; B.wx[i4 + 2] = postMul; B.wx[i4 + 3] = L.glowG;
       var rJit = m.solid ? (0.90 + B.rng() * 0.20) : (0.78 + B.rng() * 0.44);
       var aJit = m.solid ? (0.94 + B.rng() * 0.12) : (0.86 + B.rng() * 0.26);
       B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * rJit;
@@ -212,6 +150,7 @@ import { localRng } from '../art/geometry.js';
       B.ani[i] = anim || 0;
       B.pha[i] = phase === undefined ? B.rng() * C.TAU : phase;
       B.ao[i] = ao * sh;
+      if (B.bakeMode === 'both') { B.aoCPU[i] = ao; B.shCPU[i] = sh; }
       B.ori[i] = anim ? 0 : (m.noAO ? 0.55 : 0.92);
       B.mat[i] = m.id;
       return i;
@@ -241,6 +180,12 @@ import { localRng } from '../art/geometry.js';
       B.pha[dst] = B.pha[src];
       B.ao[dst] = B.ao[src];
       B.ori[dst] = B.ori[src];
+      var s4 = src * 4, d4 = dst * 4;
+      B.alb[d4] = B.alb[s4]; B.alb[d4 + 1] = B.alb[s4 + 1];
+      B.alb[d4 + 2] = B.alb[s4 + 2]; B.alb[d4 + 3] = B.alb[s4 + 3];
+      B.wx[d4] = B.wx[s4]; B.wx[d4 + 1] = B.wx[s4 + 1];
+      B.wx[d4 + 2] = B.wx[s4 + 2]; B.wx[d4 + 3] = B.wx[s4 + 3];
+      if (B.aoCPU) { B.aoCPU[dst] = B.aoCPU[src]; B.shCPU[dst] = B.shCPU[src]; }
       B.mat[dst] = B.mat[src];
       made++;
     }
@@ -366,6 +311,11 @@ import { localRng } from '../art/geometry.js';
     B.weatherDust = B.weather && B.weather.dustColor ? C.hexLin(B.weather.dustColor) : null;
     B.seedText = seedText;
     B.target = target;
+    B.bakeMode = (opts && opts.bake) || 'cpu';
+    if (B.bakeMode === 'both') {
+      B.aoCPU = new Float32Array(B.cap);
+      B.shCPU = new Float32Array(B.cap);
+    }
     B.shared = {};
     B.fillStats = { perEmitter: [], retried: 0, cloned: 0 };
     B.structRng = function (path) {

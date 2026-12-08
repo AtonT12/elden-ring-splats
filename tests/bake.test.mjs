@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { C } from '../src/core/index.js';
 import { flags } from '../src/core/flags.js';
 import { bakePoint } from '../src/gen/bakeCPU.js';
+import { build } from '../src/gen/sample.js';
 import { HA, AO_W, SUN_T } from '../src/gen/bakeTerms.js';
 
 function fakeB(over) {
@@ -86,8 +87,125 @@ test('shadow: open sky is pen-limited by the farthest tap, hard flag kills', () 
 
 test('moss/weathering lives in sample.js, not bakePoint (split boundary)', () => {
   // bakePoint returns the pre-weather base; sample.js applies moss/dust/
-  // wear/erosion/wetness byte-identically (Task 2 pins it through build()).
+  // wear/erosion/wetness byte-identically (pinned through build() below).
   const B = fakeB({ weather: {}, weatherMoss: [0.1, 0.2, 0.3] });
   const L = bakePoint(B, pt({ m: fakeM({ moss: 1 }) }));
   assert.ok(Math.abs(L.r - 1.164) < 1e-9, 'base r=' + L.r);
+});
+
+function tinyScene(extraMats, extraEmit, extra) {
+  return Object.assign({
+    id: 'baketest',
+    label: 'baketest',
+    sub: 'baketest',
+    macro: function () { return 1; },
+    mats: Object.assign({ ROCK: { color: '#808080', r: 0.1, a: 0.9 } }, extraMats || {}),
+    light: [0, 1, 0],
+    lightCol: '#ffffff',
+    ambient: '#333333',
+    emit: extraEmit || [{
+      name: 'fixed', weight: 1, min: 8,
+      fn: function (B, q) {
+        for (var i = 0; i < q; i++) B.push(0, 1, 0, 0, 1, 0, 'ROCK');
+      }
+    }]
+  }, extra || {});
+}
+
+test('build is deterministic across runs (RNG order preserved)', async () => {
+  const s = tinyScene();
+  const a = await build(s, 'seed', 8);
+  const b = await build(s, 'seed', 8);
+  assert.deepEqual(Array.from(a.col), Array.from(b.col));
+  assert.equal(a.hash, b.hash);
+  assert.equal(a.count, 8);
+});
+
+test('first-point col/rad/alp/pha follow the legacy draw sequence', async () => {
+  const s = tinyScene();
+  const cloud = await build(s, 'seed', 8);
+  // emitter draws nothing; push draws per point: jit, rJit, aJit, pha
+  const rng = C.mulberry32(C.fnv1a('baketest|seed|fixed|8'));
+  const d0 = rng(), d1 = rng(), d2 = rng(), d3 = rng();
+  const jit = 0.970 + d0 * 0.060;
+  const c0 = C.hexLin('#808080');
+  const ac = C.hexLin('#333333');
+  const lr = 1 * 1.0 + ac[0] * 0.82; // kd=1 (key=1,sh=1,ao=1), ka=0.82
+  for (let k = 0; k < 3; k++) {
+    assert.ok(Math.abs(cloud.col[k] - c0[k] * lr * jit) < 1e-6, 'col[' + k + ']=' + cloud.col[k]);
+  }
+  assert.ok(Math.abs(cloud.rad[0] - 0.1 * (0.78 + d1 * 0.44)) < 1e-6, 'rad=' + cloud.rad[0]);
+  assert.ok(Math.abs(cloud.alp[0] - 0.9 * (0.86 + d2 * 0.26)) < 1e-6, 'alp=' + cloud.alp[0]);
+  assert.ok(Math.abs(cloud.pha[0] - d3 * C.TAU) < 1e-6, 'pha=' + cloud.pha[0]);
+  // alb carries c0 + mult(=jit, no variance); ao combined as before
+  assert.ok(Math.abs(cloud.alb[3] - jit) < 1e-6, 'alb mult=' + cloud.alb[3]);
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(cloud.alb[k] - c0[k]) < 1e-6);
+  assert.equal(cloud.ao[0], 1);
+  assert.equal(cloud.aoCPU, null);
+});
+
+test('bake=both keeps ao/sh separate while ao stays combined', async () => {
+  const s = tinyScene({ SHADE: { color: '#ffffff', r: 0.2, a: 1 } }, [{
+    name: 'shade', weight: 1, min: 4, shadow: true,
+    fn: function (B, q) {
+      for (var i = 0; i < q; i++) B.push(0, 1, 0, 0, 1, 0, 'SHADE');
+    }
+  }]);
+  s.macro = function () { return 0; };
+  const cloud = await build(s, 'seed', 4, null, { bake: 'both' });
+  assert.ok(cloud.aoCPU && cloud.shCPU, 'both-mode arrays present');
+  for (let i = 0; i < 4; i++) {
+    assert.ok(Math.abs(cloud.aoCPU[i] * cloud.shCPU[i] - cloud.ao[i]) < 1e-6,
+      'i=' + i + ' ' + cloud.aoCPU[i] + '*' + cloud.shCPU[i] + ' vs ' + cloud.ao[i]);
+    assert.ok(cloud.aoCPU[i] < 1 && cloud.shCPU[i] < 1, 'actually separated');
+  }
+});
+
+test('shortfall clones carry alb/wx with identical rebuilds', async () => {
+  const s = tinyScene(null, [
+    {
+      name: 'full', weight: 1, min: 6,
+      fn: function (B, q) {
+        for (var i = 0; i < q; i++) B.push(i * 0.01, 1, 0, 0, 1, 0, 'ROCK');
+      }
+    },
+    {
+      name: 'short', weight: 1, min: 6,
+      fn: function (B, q) {
+        for (var i = 0; i < 2; i++) B.push(9 + i * 0.01, 1, 0, 0, 1, 0, 'ROCK');
+      }
+    }
+  ]);
+  const a = await build(s, 'seed', 12);
+  const b = await build(s, 'seed', 12);
+  assert.equal(a.count, 12);
+  assert.deepEqual(Array.from(a.col), Array.from(b.col));
+  assert.equal(a.hash, b.hash);
+  for (let i = 0; i < 12; i++) {
+    assert.ok(isFinite(a.alb[i * 4 + 3]) && isFinite(a.wx[i * 4]), 'alb/wx finite at ' + i);
+  }
+});
+
+test('moss weathers the base through build (moved order pin)', async () => {
+  const s = tinyScene({ MOSS: { color: '#808080', r: 0.1, a: 0.9, moss: 1 } }, [{
+    name: 'mossy', weight: 1, min: 2,
+    fn: function (B, q) {
+      for (var i = 0; i < q; i++) B.push(0, 1, 0, 0, 1, 0, 'MOSS');
+    }
+  }], { weather: { mossColor: '#3a5f2a' } });
+  const C2 = (await import('../src/core/index.js')).C;
+  const mossC = C2.hexLin('#3a5f2a');
+  const cloud = await build(s, 'seed', 2);
+  const lowNoise = C2.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311);
+  let mossAmt = 0.5 * (0.35 + 0.65 * lowNoise);
+  mossAmt = C2.clamp(mossAmt * 0.78, 0, 0.78);
+  const rng = C2.mulberry32(C2.fnv1a('baketest|seed|mossy|2'));
+  const jit = 0.970 + rng() * 0.060;
+  const c0 = C2.hexLin('#808080');
+  const ac = C2.hexLin('#333333');
+  const lr = 1 + ac[0] * 0.82;
+  const base = c0[0] * lr * jit;
+  const expect = base + (mossC[0] - base) * mossAmt;
+  assert.ok(Math.abs(cloud.col[0] - expect) < 1e-6, 'col=' + cloud.col[0] + ' expect=' + expect);
+  assert.ok(cloud.wx[0] > 0, 'wx mossAmt recorded');
 });

@@ -60,7 +60,8 @@ M0 结果：`.plan/m0-report.md`。
 - ~~M1.7 动态分辨率~~（已完成，见上表）
 - ~~M1.8 WebGL2 回退~~（已完成，见上表）
 - ~~M1.9 UI 重设计~~（已完成，见上表）
-- **M2 GPU 烘焙**：`bakeCPU.js` 拆分（hash 不变，RNG 顺序 `jit` 先行）；3D 密度场 + 锥形 AO + 太阳透射率体 + compute 合成（公式对齐 M2.1）；`?bake=cpu|gpu|both` + `bake-compare.mjs`；M2c Worker 池（hash 一致）；过渡期默认 `cpu`。
+- **M2.1 bake 拆分已完成**：`src/gen/{bakeTerms,bakeCPU}.js` + `B.push` 委托 + `alb/wx` 常驻 + `both` 模式 `aoCPU/shCPU` 分离；`tests/bake.test.mjs` 12 项；`test:slow` 3/3（hash.json 不变）。M2.2 起：3D 密度场/AO/透射率体/compute 合成。
+- **M2 GPU 烘焙（M2.2 起）**：3D 密度场（hash 不变，RNG 顺序 `jit` 先行）；3D 密度场 + 锥形 AO + 太阳透射率体 + compute 合成（公式对齐 M2.1）；`?bake=cpu|gpu|both` + `bake-compare.mjs`；M2c Worker 池（hash 一致）；过渡期默认 `cpu`。
 - **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
 - **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。
