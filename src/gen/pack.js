@@ -26,5 +26,5 @@ export function packCloud(cloud) {
     extra[i * 4 + 2] = cloud.ori[i];
     extra[i * 4 + 3] = cloud.mat[i];
   }
-  return { center, normal, color, extra, alb, wx, wpar, bakeAux };
+  return { center, normal, color, extra, alb, wx, wpar, bakeAux, count: n };
 }
