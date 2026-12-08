@@ -39,6 +39,13 @@ test('trilinear sample peaks at the splat center, ~0 far away', () => {
   assert.ok(far < 1e-12, 'far=' + far);
 });
 
+test('footprint scatter reaches two cells out (not point-collapsed)', () => {
+  const { field } = scatterDensity(oneSplat(0.5, 1.0), BOUNDS, RES);
+  const dims = { nx: 8, ny: 8, nz: 8 };
+  const twoOut = sampleField(field, dims, BOUNDS, 0.5, 0, 0);
+  assert.ok(twoOut > 0, 'two cells out must carry splat mass, got ' + twoOut);
+});
+
 test('u32 fixed-point quantization meets the error budget', () => {
   const pts = {
     center: new Float32Array([0, 0, 0, 0.2, 0.1, -0.3, -0.4, 0.5, 0.2]),

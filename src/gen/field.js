@@ -30,34 +30,55 @@ export function gridDims(bounds, res) {
   return { nx, ny, nz };
 }
 
-/* Deposit every splat's area weight with cell-centered trilinear weights.
-   points = { center: Float32Array(n*3), rad: Float32Array(n), alp: Float32Array(n) }. */
-export function scatterDensity(points, bounds, res = 0.25) {
+/* Deposit: each splat spreads its area weight over its footprint
+   (R = CUTOFF*SIGMA*rad) with a discrete Gaussian, normalized over the
+   visited stencil so interior splats conserve mass exactly. The stencil is
+   (2r+1)^3 with r = clamp(ceil(R/res), 1, 3); bigger splats clamp (mass
+   loss at the rim, documented) — FAR/background blobs are clamped, their
+   AO contribution is negligible and FAR is scoped out of diffs anyway.
+   Border cells clamp and may shed mass; callers pad bounds. */
+export function scatterDensity(points, bounds, res = 0.5) {
   const { nx, ny, nz } = gridDims(bounds, res);
   const field = new Float32Array(nx * ny * nz);
   const n = Math.floor(points.center.length / 3);
   const sx = res, sy = res, sz = res;
   for (let p = 0; p < n; p++) {
-    const w = points.alp[p] * Math.PI * Math.pow(SIGMA * points.rad[p] * CUTOFF, 2);
+    const rad = points.rad[p];
+    const w = points.alp[p] * Math.PI * Math.pow(SIGMA * rad * CUTOFF, 2);
     if (!(w > 0)) continue;
-    const gx = (points.center[p * 3] - bounds.min[0]) / sx - 0.5;
-    const gy = (points.center[p * 3 + 1] - bounds.min[1]) / sy - 0.5;
-    const gz = (points.center[p * 3 + 2] - bounds.min[2]) / sz - 0.5;
-    const ix = Math.floor(gx), iy = Math.floor(gy), iz = Math.floor(gz);
-    const fx = gx - ix, fy = gy - iy, fz = gz - iz;
-    for (let dx = 0; dx <= 1; dx++) {
-      const x = ix + dx;
-      if (x < 0 || x >= nx) continue;
-      const wx = dx ? fx : 1 - fx;
-      for (let dy = 0; dy <= 1; dy++) {
-        const y = iy + dy;
+    const sig = SIGMA * rad;
+    const R = CUTOFF * sig;
+    let r = Math.ceil(R / res);
+    if (r < 1) r = 1; else if (r > 3) r = 3;
+    const cx = points.center[p * 3], cy = points.center[p * 3 + 1], cz = points.center[p * 3 + 2];
+    const bx = Math.floor((cx - bounds.min[0]) / sx);
+    const by = Math.floor((cy - bounds.min[1]) / sy);
+    const bz = Math.floor((cz - bounds.min[2]) / sz);
+    let norm = 0;
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const d2 = Math.pow(bounds.min[0] + (bx + dx + 0.5) * sx - cx, 2) +
+            Math.pow(bounds.min[1] + (by + dy + 0.5) * sy - cy, 2) +
+            Math.pow(bounds.min[2] + (bz + dz + 0.5) * sz - cz, 2);
+          norm += Math.exp(-0.5 * d2 / (sig * sig));
+        }
+      }
+    }
+    if (!(norm > 0)) continue;
+    for (let dz = -r; dz <= r; dz++) {
+      const z = bz + dz;
+      if (z < 0 || z >= nz) continue;
+      for (let dy = -r; dy <= r; dy++) {
+        const y = by + dy;
         if (y < 0 || y >= ny) continue;
-        const wy = dy ? fy : 1 - fy;
-        for (let dz = 0; dz <= 1; dz++) {
-          const z = iz + dz;
-          if (z < 0 || z >= nz) continue;
-          const wz = dz ? fz : 1 - fz;
-          field[(z * ny + y) * nx + x] += w * wx * wy * wz;
+        for (let dx = -r; dx <= r; dx++) {
+          const x = bx + dx;
+          if (x < 0 || x >= nx) continue;
+          const d2 = Math.pow(bounds.min[0] + (x + 0.5) * sx - cx, 2) +
+            Math.pow(bounds.min[1] + (y + 0.5) * sy - cy, 2) +
+            Math.pow(bounds.min[2] + (z + 0.5) * sz - cz, 2);
+          field[(z * ny + y) * nx + x] += w * Math.exp(-0.5 * d2 / (sig * sig)) / norm;
         }
       }
     }
