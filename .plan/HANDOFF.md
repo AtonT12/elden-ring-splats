@@ -60,7 +60,7 @@ M0 结果：`.plan/m0-report.md`。
 - ~~M1.7 动态分辨率~~（已完成，见上表）
 - ~~M1.8 WebGL2 回退~~（已完成，见上表）
 - ~~M1.9 UI 重设计~~（已完成，见上表）
-- **M2 全部完成**：M2.1 bake 拆分（`bakeTerms/bakeCPU` + `push` 委托 + `alb/wx` + both 分离，bake.test 15 项）；P0 compute 探针（atomicSum 1024/1024 + field3D/fieldMatch TSL-JS 一致）；P1 `packCloud`；P2 体素密度场（JS 参考 + TSL mirror，field.test 6 项）；M2a `?bake=gpu` + 太阳可动（`sunDirFromAzEl/resolveSunDir`，gpu bake-smoke 5 项，app-cover gpu 主口径通过）；M2b GPU noise2 直传 + finishPoint nz 接缝（CPU 参考不动）；M2c worker 池（worker.test 2 项，hash 一致）；M2.4 `?bake` 全接线（`bake-compare.mjs` + `baselines/bake-compare.json`：meanAbs 0.038/p95 0.143/ao 0.277/sh 0.295/excludedFAR 8172，默认 `cpu`）。全门禁绿（含 test:slow 3/3 hash 不变、app-cover 12/12、capture 9/9）。
+- **M2 全部完成**：M2.1 bake 拆分（`bakeTerms/bakeCPU` + `push` 委托 + `alb/wx` + both 分离，bake.test 15 项）；P0 compute 探针（atomicSum 1024/1024 + field3D/fieldMatch TSL-JS 一致）；P1 `packCloud`；P2 体素密度场（JS 参考 + TSL mirror，field.test 6 项）；M2a `?bake=gpu` + 太阳可动（`sunDirFromAzEl/resolveSunDir`，gpu bake-smoke 5 项，app-cover gpu 主口径通过）；M2b GPU noise2 直传（TSL noise2 精确 <1e-5）+ finishPoint nz 接缝（CPU 参考不动）；M2c worker 池（worker.test 3 项，hash 一致，gpu 按 emitter 全局偏移预切片）；M2.4 `?bake` 全接线（`bake-compare.mjs` + `baselines/bake-compare.json`：meanAbs 0.027/p95 0.109/ao 0.277/sh 0.295/excludedFAR 8172，默认 `cpu`）。全门禁绿（含 test:slow 3/3 hash 不变、app-cover 12/12、capture 9/9）。终审 fix：C1 pool gpu 索引按 quota 前缀预切片（RED→GREEN）、C2 缓存键含 bake+sun（hash 变化实证）、I1 bakeGPU 改用 FIXED_SCALE（基线 meanAbs 0.038→0.027 后重录）。
 - **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
 - **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。

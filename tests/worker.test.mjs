@@ -88,3 +88,30 @@ test('same seed twice -> identical pooled buffers', async (t) => {
   assert.equal(a.hash, b.hash);
   assert.deepEqual(Array.from(a.col), Array.from(b.col));
 });
+
+test('pooled gpu bake matches single-thread gpu bake (global gpu-index alignment)', async (t) => {
+  const s = scene();
+  sdf.scenes.pooltest = s;
+  t.after(() => { delete sdf.scenes.pooltest; });
+  // position-dependent gpu values: any global/local index confusion changes col
+  const N = 60;
+  const gpuAO = new Float32Array(N), gpuSH = new Float32Array(N), gpuNz = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    gpuAO[i] = 0.2 + 0.6 * ((i * 37) % 100) / 100;
+    gpuSH[i] = 0.5 + 0.5 * ((i * 53) % 100) / 100;
+    gpuNz[i * 3] = 0.1 + 0.8 * ((i * 11) % 100) / 100;
+    gpuNz[i * 3 + 1] = 0.1 + 0.8 * ((i * 17) % 100) / 100;
+    gpuNz[i * 3 + 2] = 0.1 + 0.8 * ((i * 29) % 100) / 100;
+  }
+  const opts = { bake: 'gpu', gpuAO: gpuAO, gpuSH: gpuSH, gpuNz: gpuNz };
+  const ref = await build(s, 'seed', 30, null, opts);
+  const fake = fakeSpawnReverse();
+  const pool = createPool({ workers: 3, spawn: fake.spawn });
+  const p = pool.build(s, 'seed', 30, null, opts);
+  fake.flushReverse();
+  const got = await p;
+  assert.equal(got.count, ref.count);
+  assert.deepEqual(Array.from(got.col), Array.from(ref.col), 'gpu-baked col identical');
+  assert.deepEqual(Array.from(got.ao), Array.from(ref.ao), 'gpu-baked ao identical');
+  assert.equal(got.hash, ref.hash);
+});

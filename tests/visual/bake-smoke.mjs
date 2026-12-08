@@ -22,18 +22,23 @@ try {
     const b = await page.evaluate(() => window.__bakediff || null);
     check('gpu-bakediff', !!b && b.mode === 'gpu' && isFinite(b.meanAbs) && isFinite(b.p95) && b.count === 50000,
       JSON.stringify(b));
-    // two rapid sun changes: the latest wins (debounced single rebuild)
+    // two rapid sun changes: the latest wins (debounced single rebuild) AND
+    // the baked cloud actually changes (guards a sun-blind build cache:
+    // sky uniforms moving while baked light stays frozen is the bug).
     const sun = await page.evaluate(async () => {
+      const hashBefore = window.__app.renderer.cloud.hash;
       const bus = window.__app.bus;
       bus.emit('param', { key: 'sunAzimuth', value: 10 });
       bus.emit('param', { key: 'sunAzimuth', value: 20 });
       await new Promise((r) => setTimeout(r, 8000));
       const R = window.__app.renderer;
-      return { sunDir: R.skyP.sunDir, override: window.__app.app.sunOverride };
+      return { sunDir: R.skyP.sunDir, override: window.__app.app.sunOverride, hashBefore, hashAfter: R.cloud.hash };
     });
     const az = Math.atan2(sun.sunDir[0], sun.sunDir[2]) * 180 / Math.PI;
     check('sun-latest-wins', sun.override.azimuth === 20 && Math.abs(az - 20) < 1.0,
       `az=${az.toFixed(2)} override=${JSON.stringify(sun.override)}`);
+    check('sun-rebakes-cloud', sun.hashBefore !== sun.hashAfter,
+      `hash ${sun.hashBefore} -> ${sun.hashAfter}`);
     const c = await page.evaluate(async () => {
       const app = window.__app;
       return app.coverStats(app.COVER_ROI.erdtree);

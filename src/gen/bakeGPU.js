@@ -12,7 +12,7 @@ import {
   bitXor, shiftRight
 } from 'three/tsl';
 import { StorageBufferAttribute } from 'three/webgpu';
-import { gridDims, SUN_MARCH } from './field.js';
+import { gridDims, SUN_MARCH, FIXED_SCALE } from './field.js';
 import { WEATHER_NOISE } from './bakeTerms.js';
 import { flags } from '../core/flags.js';
 
@@ -54,7 +54,7 @@ for (let k = 0; k < 5; k++) {
 const TAPS = [{ du: 0, dv: 0, dist: 2.0, wt: 0.5 }, ...RING];
 const TAP_WT = TAPS.reduce((s, t) => s + t.wt, 0);
 
-/* Manual trilinear of the u32 grid (fixed-point /4096), clamped at borders
+/* Manual trilinear of the u32 grid (fixed-point /FIXED_SCALE), clamped at borders
    exactly like the JS sampleField. */
 function sampleDensityTSL(gridRead, nx, ny, nz, minX, minY, minZ, rX, rY, rZ, px, py, pz) {
   const gx = px.sub(minX).div(rX).sub(float(0.5));
@@ -66,7 +66,7 @@ function sampleDensityTSL(gridRead, nx, ny, nz, minX, minY, minZ, rX, rY, rZ, px
     const cx = min(max(x, int(0)), nx.sub(1));
     const cy = min(max(y, int(0)), ny.sub(1));
     const cz = min(max(z, int(0)), nz.sub(1));
-    return float(gridRead.element(cz.mul(ny).add(cy).mul(nx).add(cx))).div(float(4096));
+    return float(gridRead.element(cz.mul(ny).add(cy).mul(nx).add(cx))).div(float(FIXED_SCALE));
   };
   let acc = float(0).toVar('fbAcc');
   const corners = [
@@ -112,7 +112,7 @@ export async function bakeAOGPU(renderer, packed, grid, bounds, res = 0.25, opts
   const nrmAttr = new StorageBufferAttribute(nrmA, 4);
   const gridAttr = new StorageBufferAttribute(new Uint32Array(grid.nx * grid.ny * grid.nz), 1, Uint32Array);
   for (let i = 0; i < grid.field.length; i++) {
-    gridAttr.array[i] = Math.round(grid.field[i] * 4096);
+    gridAttr.array[i] = Math.round(grid.field[i] * FIXED_SCALE);
   }
   const outAttr = new StorageBufferAttribute(new Float32Array(n * 4), 4);
   const posRead = storage(posAttr, 'vec4', n).toReadOnly();

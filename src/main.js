@@ -379,7 +379,14 @@ async function boot() {
 }
 
 /* ---------------- build ---------------- */
-function cacheKey(id, seed, count) { return id + '|' + seed + '|' + count; }
+function cacheKey(realm, seed, count) {
+  // Baked light is cloud content: the key must include everything the bake
+  // depends on (mode + effective sun), or a sun drag would serve the stale
+  // cloud while the sky uniforms move on (silent half-working sun).
+  var sun = currentSunDir();
+  var sunKey = sun ? sun.map(function (v) { return Math.round(v * 1000) / 1000; }).join(',') : '';
+  return [realm, seed, count, app.bakePref || 'cpu', sunKey].join('|');
+}
 
 function cacheCloud(req, cloud) {
   var key = cacheKey(req.realm, req.seed, req.count);
