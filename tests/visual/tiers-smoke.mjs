@@ -3,6 +3,10 @@
    - setQuality alone changes knobs but NOT canvas/RT sizes (caller relayouts)
    - user feature switches survive setQuality (no-override contract)
    - R.sort(cam, time, hz): explicit hz recorded; default = tier Hz
+   - boot ?quality=1: auto never fights fixed tier (stays 1)
+   - boot ?cover=1: benchmark skipped (didBenchmark false, cover written)
+   - boot normal: benchmark runs (didBenchmark true)
+   - boot ?sortHz=4: loop passes explicit hz (lastSortHz 4); default: tier Hz
    Usage: node tests/visual/tiers-smoke.mjs */
 import assert from 'node:assert/strict';
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
@@ -46,6 +50,62 @@ try {
     check('no-pageerrors', errs.length === 0, errs.slice(0, 2).join(' | '));
   } finally {
     await page.context().close();
+  }
+  // fixed ?quality=1 never moves, even idle (auto must not fight fixed tier)
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=1`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      await new Promise((r) => setTimeout(r, 10000));
+      const q = await page.evaluate(() => ({ q: window.__app.renderer.quality, d: window.__app.app.didBenchmark }));
+      check('fixed-quality-stays', q.q === 1, JSON.stringify(q));
+      check('fixed-skips-benchmark', q.d === false, JSON.stringify(q));
+    } finally {
+      await ctx.close();
+    }
+  }
+  // ?cover=1 skips the startup benchmark
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&cover=1`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      await page.waitForFunction(() => window.__cover, null, { timeout: 240000 });
+      const b = await page.evaluate(() => window.__app.app.didBenchmark);
+      check('cover-skips-benchmark', b === false, 'didBenchmark=' + b);
+    } finally {
+      await ctx.close();
+    }
+  }
+  // normal boot runs the benchmark; ?sortHz=4 wins over tier default
+  // (normal boots skip it on SwiftShader/software, so the body is driven
+  // directly here; the skip paths are pinned by unit + cover tests)
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      const b = await page.evaluate(async () => {
+        await window.__app.runStartupBenchmark();
+        return { d: window.__app.app.didBenchmark, q: window.__app.renderer.quality, ms: window.__app.app.didBenchmarkMs };
+      });
+      check('benchmark-runs', b.d === true && b.q >= 0 && b.q <= 3 && b.ms > 0, JSON.stringify(b));
+    } finally {
+      await ctx.close();
+    }
+  }
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&sortHz=4`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      await new Promise((r) => setTimeout(r, 3000));
+      const h = await page.evaluate(() => window.__app.renderer.lastSortHz);
+      check('sortHz-explicit-wins', h === 4, 'lastSortHz=' + h);
+    } finally {
+      await ctx.close();
+    }
   }
 } finally {
   await browser.close();

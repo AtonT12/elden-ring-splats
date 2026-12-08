@@ -35,6 +35,12 @@ export function autoStep(s) {
   return { action: null, lowFor: low, highFor: high };
 }
 
+/* Startup benchmark gate: fixed ?quality, bench/cover flows (own harnesses),
+   and software rendering (timing meaningless, tier already pinned) skip it. */
+export function shouldBenchmark(s) {
+  return !!s.first && s.quality === null && !s.bench && !s.cover && !s.isSoftware;
+}
+
 /* Startup benchmark decision: >22ms drop a tier, <8ms raise one. */
 export function benchTier(initial, avgMs) {
   if (avgMs > 22) return Math.max(0, initial - 1);

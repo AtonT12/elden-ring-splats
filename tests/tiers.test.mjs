@@ -1,7 +1,7 @@
 /* tiers.test.mjs — Task 1: pure tier table + reducers (no three import). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, clampQuality, sortHzFor, autoStep, benchTier } from '../src/render/tiers.js';
+import { TIERS, clampQuality, sortHzFor, autoStep, benchTier, shouldBenchmark } from '../src/render/tiers.js';
 
 test('tier table rises monotonically, q0 has no dof/bloom', () => {
   assert.equal(TIERS.length, 4);
@@ -47,4 +47,14 @@ test('benchTier thresholds', () => {
   assert.equal(benchTier(2, 5), 3);
   assert.equal(benchTier(2, 12), 2);
   assert.equal(benchTier(0, 30), 0);
+});
+
+test('shouldBenchmark gate', () => {
+  const open = { first: true, quality: null, bench: false, cover: false, isSoftware: false };
+  assert.equal(shouldBenchmark(open), true);
+  assert.equal(shouldBenchmark(Object.assign({}, open, { quality: 2 })), false);
+  assert.equal(shouldBenchmark(Object.assign({}, open, { bench: true })), false);
+  assert.equal(shouldBenchmark(Object.assign({}, open, { cover: true })), false);
+  assert.equal(shouldBenchmark(Object.assign({}, open, { isSoftware: true })), false);
+  assert.equal(shouldBenchmark(Object.assign({}, open, { first: false })), false);
 });

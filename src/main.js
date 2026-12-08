@@ -8,6 +8,7 @@ import { C } from './core/index.js';
 import { bus } from './core/bus.js';
 import { flags } from './core/flags.js';
 import { nextFrameDelay, frameDelayInputs } from './core/schedule.js';
+import { sortHzFor, autoStep, benchTier, shouldBenchmark } from './render/tiers.js';
 import * as THREE from 'three/webgpu';
 import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
@@ -84,7 +85,7 @@ var app = {
   buildToken: 0, pending: null,
   fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
   dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
-  needsDraw: true, countTimer: 0, lastSoftDraw: 0,
+  needsDraw: true, countTimer: 0, lastSoftDraw: 0, didBenchmark: false,
   cache: {}, cacheOrder: []
 };
 
@@ -407,6 +408,13 @@ async function applyCloud(result, req, first) {
   document.body.setAttribute('data-state', 'ready');
   document.body.setAttribute('data-realm', req.realm);
 
+  /* Startup benchmark (M1.6): fixed hero, timed draws, drop/raise one tier.
+     Skipped for fixed ?quality, bench/cover flows (own harnesses), and
+     software rendering (timing meaningless, tier already pinned). */
+  if (shouldBenchmark({ quality: Q.quality, bench: Q.bench, cover: Q.cover, isSoftware: R.isSoftware, first: first })) {
+    await runStartupBenchmark();
+  }
+
   if (Q.bench) {
     UI.hideLoading();
     UI.compact(false);
@@ -723,11 +731,13 @@ async function loopBody(t) {
   var justResized = app.needsDraw;
 
   if (Q.sort && (moved || app.dirtySort) && app.time !== undefined) {
-    var interval = 1000 / Math.max(4, Q.sortHz);
+    /* Explicit ?sortHz wins; otherwise the tier's rate (sortHzFor). */
+    var sortHzEff = qp.get('sortHz') !== null ? Q.sortHz : sortHzFor(R.quality);
+    var interval = 1000 / Math.max(4, sortHzEff);
     // While orbiting, sort at a bounded rate. Once motion stops, a pending
     // dirty flag forces one final exact ordering before the frame is drawn.
     if ((app.dirtySort && !moved) || now - lastSort >= interval) {
-      R.sort(syncCam(), app.time);
+      R.sort(syncCam(), app.time, sortHzEff);
       lastSort = now;
       app.dirtySort = false;
     }
@@ -784,26 +794,39 @@ function autoQuality(now) {
   app.lastAutoAt = now;
   if (!elapsed) return;
 
-  if (app.fps < 34) { app.lowFor += elapsed; app.highFor = 0; }
-  else if (app.fps > 56) { app.highFor += elapsed; app.lowFor = 0; }
-  else {
-    app.lowFor = Math.max(0, app.lowFor - elapsed * 0.45);
-    app.highFor = Math.max(0, app.highFor - elapsed * 0.25);
-  }
+  /* Thresholds + accumulators live in tiers.autoStep (pure, unit-tested);
+     gating, side effects and relayout stay here (legacy wiring intact). */
+  var r = autoStep({ fps: app.fps, elapsed: elapsed, quality: R.quality, lowFor: app.lowFor, highFor: app.highFor });
+  app.lowFor = r.lowFor;
+  app.highFor = r.highFor;
+  if (!r.action) return;
+  R.setQuality(R.quality + (r.action === 'down' ? -1 : 1));
+  UI.setScaleLabel(S.pixelArt, R.quality, S.px);
+  relayout();
+}
 
-  if (app.lowFor > 3.0 && R.quality > 0) {
-    R.setQuality(R.quality - 1);
+/* Startup benchmark (M1.6): fixed hero shot, 1 warmup + 12 timed draws
+   through benchFrame (1px async readback forces a real GPU drain — plain
+   draws only time CPU dispatch), then step one tier via benchTier.
+   Accumulation leftovers are dropped by the relayout reset when the tier
+   changes (no-op otherwise). */
+async function runStartupBenchmark() {
+  app.didBenchmark = true;
+  const cam = syncCam();
+  R.accumReset();
+  await R.benchFrame(cam, 0, R.w / R.h);
+  const N = 12;
+  const t0 = C.now();
+  for (let i = 0; i < N; i++) await R.benchFrame(cam, 0, R.w / R.h);
+  const avgMs = (C.now() - t0) / N;
+  app.didBenchmarkMs = avgMs;
+  const q = benchTier(R.quality, avgMs);
+  if (q !== R.quality) {
+    R.setQuality(q);
     UI.setScaleLabel(S.pixelArt, R.quality, S.px);
     relayout();
-    app.lowFor = 0;
-    app.highFor = 0;
-  } else if (app.highFor > 6.0 && R.quality < 3) {
-    R.setQuality(R.quality + 1);
-    UI.setScaleLabel(S.pixelArt, R.quality, S.px);
-    relayout();
-    app.highFor = 0;
-    app.lowFor = 0;
   }
+  R.accumReset();
 }
 
 /* ---------------- selftest (v4 §10.3) ----------------
@@ -942,6 +965,9 @@ window.__app = { boot: boot, app: app, selftest: selftest, coverStats: coverStat
 /* Dev/testing handles: the synced THREE camera the facade draws with. */
 window.__app.syncCam = syncCam;
 window.__app.bus = bus;
+/* Dev/testing handle: drives the startup-benchmark body on demand (the boot
+   flow skips it on SwiftShader, so headless integration covers it here). */
+window.__app.runStartupBenchmark = runStartupBenchmark;
 if (Q.selftest) {
   window.addEventListener('load', function () {
     var tries = 0;
