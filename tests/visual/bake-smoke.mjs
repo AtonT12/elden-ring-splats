@@ -15,13 +15,29 @@ const check = (name, cond, detail) => {
 };
 try {
   const { page, logs, ctx } = await openPage(browser,
-    `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=gpu`,
+    `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=gpu&sunAzimuth=150&sunElevation=40`,
     { width: 1280, height: 720 });
   try {
     await waitReady(page, 240000);
     const b = await page.evaluate(() => window.__bakediff || null);
     check('gpu-bakediff', !!b && b.mode === 'gpu' && isFinite(b.meanAbs) && isFinite(b.p95) && b.count === 50000,
       JSON.stringify(b));
+    // cpu/gpu hash equality on identical inputs (sun pinned 150/40 on both
+    // pages): GPU products must not enter the hash.
+    // Pre-one-pass: gpu E706B030 vs cpu 7561CFB8 (RED).
+    const gpuHash = await page.evaluate(() => window.__app.renderer.cloud.hash);
+    {
+      const { page: cpuPage, ctx: cpuCtx } = await openPage(browser,
+        `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=cpu&sunAzimuth=150&sunElevation=40`,
+        { width: 1280, height: 720 });
+      try {
+        await waitReady(cpuPage, 240000);
+        const cpuHash = await cpuPage.evaluate(() => window.__app.renderer.cloud.hash);
+        check('cpu-gpu-hash-equal', cpuHash === gpuHash, `cpu=${cpuHash} gpu=${gpuHash}`);
+      } finally {
+        await cpuCtx.close();
+      }
+    }
     // two rapid sun changes: the latest wins (debounced single rebuild) AND
     // the baked cloud actually changes (guards a sun-blind build cache:
     // sky uniforms moving while baked light stays frozen is the bug).

@@ -34,11 +34,6 @@ export function handleBuild(msg) {
   const scene = sdf.scenes[msg.realm];
   if (!scene) throw new Error('unknown realm: ' + msg.realm);
   const opts = { bake: msg.bake || 'cpu', sunDir: msg.sunDir };
-  if (msg.gpuAO) {
-    opts.gpuAO = new Float32Array(msg.gpuAO);
-    opts.gpuSH = new Float32Array(msg.gpuSH);
-    if (msg.gpuNz) opts.gpuNz = new Float32Array(msg.gpuNz);
-  }
   const builder = createBuilder(scene, msg.seed, msg.target, opts);
   const B = builder.B;
   const segments = [];

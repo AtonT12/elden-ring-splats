@@ -38,6 +38,7 @@ test('packCloud mirrors the splat buffer layout with exact lengths', async () =>
   assert.deepEqual(Array.from(p.wx), Array.from(cloud.wx.subarray(0, cloud.count * 4)));
   assert.deepEqual(Array.from(p.wpar), Array.from(cloud.wpar.subarray(0, cloud.count * 4)));
   assert.deepEqual(Array.from(p.bakeAux), Array.from(cloud.bakeAux.subarray(0, cloud.count * 4)));
+  assert.equal(p.count, cloud.count, 'count carried');
   for (let i = 0; i < cloud.count; i++) {
     assert.equal(p.extra[i * 4], cloud.pha[i], 'pha at ' + i);
     assert.equal(p.extra[i * 4 + 1], cloud.ao[i], 'ao at ' + i);

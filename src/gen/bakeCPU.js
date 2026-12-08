@@ -1,16 +1,16 @@
-/* bakeCPU.js — the lighting segment of B.push, split out verbatim (M2.1,
-   restructured M2a): bakeLight computes key/AO/shadow (skippable when the
-   GPU supplies ao/sh); finishPoint runs kd/ka balance, glow, the jit draw,
-   vary/strata/bark and weathering (moved here from sample.js so the GPU
-   path shares one synthesis). rJit/aJit/pha draws stay in sample.js AFTER
-   this call, preserving the legacy RNG order (jit first).
+/* bakeCPU.js — the lighting segment of B.push, split out verbatim (M2.1).
+   bakeLight computes key/AO/shadow; finishPoint runs kd/ka balance, glow,
+   the jit draw, vary/strata/bark and weathering (moved here from sample.js).
+   rJit/aJit/pha draws stay in sample.js AFTER this call, preserving the
+   legacy RNG order (jit first). CPU always self-computes its noises via
+   C.noise2; the GPU one-pass synthesis lives separately in bakeGPU.js
+   (finishPointTSL mirrors this file's order) and never injects here.
 
    bakePoint(B, P) -> { r, g, b, ao, sh, jit, mult, glowG } (legacy shape)
    bakeLight(B, P, m) -> { key, ao, sh }
    finishPoint(B, P, m, c0, key, ao, sh)
-     -> { r, g, b, jit, mult, glowG, mossAmt, dustAmt, postMul }
-   P = { x, y, z, nx, ny, nz }: bakeLight/finishPoint take m/c0 separately
-   so the GPU path can inject ao/sh without re-running the macro taps.
+     -> { r, g, b, jit, mult, glowG, mossAmt, dustAmt, postMul, localWet }
+   P = { x, y, z, nx, ny, nz }: bakeLight/finishPoint take m/c0 separately.
    Draws EXACTLY ONE B.rng() value (in finishPoint). */
 import { C } from '../core/index.js';
 import { flags } from '../core/flags.js';
@@ -66,7 +66,7 @@ export function bakeLight(B, P, m) {
   return { key: key, ao: ao, sh: sh };
 }
 
-export function finishPoint(B, P, m, c0, key, ao, sh, nz) {
+export function finishPoint(B, P, m, c0, key, ao, sh) {
   var x = P.x, y = P.y, ny = P.ny, z = P.z;
   var sky = 0.5 + 0.5 * ny;
   var bounce = Math.max(0, -ny) * 0.14;
@@ -113,7 +113,7 @@ export function finishPoint(B, P, m, c0, key, ao, sh, nz) {
   var weather = B.weather;
   var mossAmt = 0, dustAmt = 0, postMul = 1;
   if (weather) {
-    var lowNoise = nz ? nz.low : C.noise2(x * WEATHER_NOISE.low.fx + WEATHER_NOISE.low.ox, z * WEATHER_NOISE.low.fz + WEATHER_NOISE.low.oz, WEATHER_NOISE.low.seed);
+    var lowNoise = C.noise2(x * WEATHER_NOISE.low.fx + WEATHER_NOISE.low.ox, z * WEATHER_NOISE.low.fz + WEATHER_NOISE.low.oz, WEATHER_NOISE.low.seed);
     if (m.moss > 0 && B.weatherMoss) {
       mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
       mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
@@ -129,14 +129,14 @@ export function finishPoint(B, P, m, c0, key, ao, sh, nz) {
       cb += (B.weatherDust[2] - cb) * dustAmt;
     }
     if (m.wear > 0) {
-      var highNoise = nz ? nz.high : C.noise2(x * WEATHER_NOISE.high.fx + WEATHER_NOISE.high.ox, z * WEATHER_NOISE.high.fz + WEATHER_NOISE.high.oz, WEATHER_NOISE.high.seed);
+      var highNoise = C.noise2(x * WEATHER_NOISE.high.fx + WEATHER_NOISE.high.ox, z * WEATHER_NOISE.high.fz + WEATHER_NOISE.high.oz, WEATHER_NOISE.high.seed);
       var wearAmt = m.wear * Math.max(0, (highNoise - 0.58) / 0.42) * (0.25 + 0.75 * (1 - ao));
       var wearLift = 1 + wearAmt * 0.22;
       cr *= wearLift; cg *= wearLift; cb *= wearLift;
       postMul *= wearLift;
     }
     if (m.erosion > 0) {
-      var eroNoise = nz ? nz.ero : C.noise2(x * WEATHER_NOISE.ero.fx + WEATHER_NOISE.ero.ox, z * WEATHER_NOISE.ero.fz + WEATHER_NOISE.ero.oz, WEATHER_NOISE.ero.seed);
+      var eroNoise = C.noise2(x * WEATHER_NOISE.ero.fx + WEATHER_NOISE.ero.ox, z * WEATHER_NOISE.ero.fz + WEATHER_NOISE.ero.oz, WEATHER_NOISE.ero.seed);
       var eroAmt = m.erosion * (0.30 + 0.70 * (1 - ao)) * (0.35 + 0.65 * eroNoise);
       var eroDark = 1 - eroAmt * 0.20;
       cr *= eroDark; cg *= eroDark; cb *= eroDark;

@@ -251,26 +251,6 @@ test('finishPoint with injected ao/sh equals bakePoint (M2a split)', () => {
   assert.ok(G.r < r1.r && G.r > 0, 'dimmer with weaker light: ' + G.r);
 });
 
-test('finishPoint honors precomputed noises (nz seam for the GPU path)', () => {
-  const P = pt({ m: fakeM({ moss: 1, wear: 0.5 }) });
-  const key = surfaceKey([0, 1, 0], 0, 1, 0, false);
-  const mkB = () => fakeB({ weather: {}, weatherMoss: [0.1, 0.2, 0.3], weatherDust: [0.4, 0.3, 0.2] });
-  const ref = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, null);
-  // wrong noises must move the output (seam is live, not ignored)
-  const G = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, { low: 0.999, high: 0.999, ero: 0.999 });
-  assert.ok(Math.abs(G.r - ref.r) > 1e-6, 'nz=0.999 must differ: ' + G.r + ' vs ' + ref.r);
-  // float32-rounded true noises must match to < 1e-6 (seam is exact)
-  const C2 = C;
-  const nz = {
-    low: Math.fround(C2.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311)),
-    high: Math.fround(C2.noise2(0 * 1.17 - 4.1, 0 * 1.13 + 7.7, 503)),
-    ero: Math.fround(C2.noise2(0 * 0.74 + 8.3, 0 * 0.69 - 5.6, 701))
-  };
-  const H = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, nz);
-  assert.ok(Math.abs(H.r - ref.r) < 1e-6 && Math.abs(H.mult - ref.mult) < 1e-9,
-    'f32 noises match: ' + H.r + ' vs ' + ref.r);
-});
-
 test('finishPoint returns localWet without changing col (wpar/bakeAux input)', () => {
   // flat white point, no AO/shadow/glow/variance: base light term is 1.164
   const P = pt();
@@ -329,4 +309,20 @@ test('build writes wpar/bakeAux per point (masks + weathering params)', async ()
   }
   for (let i = 10; i < 12; i++) close4(i, cloud.bakeAux, [1, 1, 0, 0], 'NOAO bakeAux');
   for (let i = 12; i < 14; i++) close4(i, cloud.bakeAux, [1, 0, 0, 1], 'CLOTH bakeAux');
+});
+
+test('build 层 gpu 选项不改变 CPU hash/col（GPU 只做后处理）', async () => {
+  const s = tinyScene();
+  const ref = await build(s, 'seed', 8);
+  const got = await build(s, 'seed', 8, null, {
+    bake: 'gpu',
+    gpuAO: new Float32Array(8).fill(0.1),
+    gpuSH: new Float32Array(8).fill(0.2),
+    gpuNz: new Float32Array(24).fill(0.3)
+  });
+  assert.equal(got.hash, ref.hash, 'gpu opts must not change the hash');
+  assert.deepEqual(Array.from(got.col), Array.from(ref.col), 'gpu opts must not change col');
+  const both = await build(s, 'seed', 8, null, { bake: 'both' });
+  assert.equal(both.hash, ref.hash, 'both-mode hash is the CPU hash');
+  assert.deepEqual(Array.from(both.col), Array.from(ref.col), 'both-mode col is the CPU col');
 });

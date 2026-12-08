@@ -15,7 +15,7 @@ import { build, sortPosition } from './gen/sample.js';
 import { packCloud } from './gen/pack.js';
 import { boundsFromCloud } from './gen/field.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
-import { bakeAOGPU } from './gen/bakeGPU.js';
+import { bakeCloudGPU } from './gen/bakeGPU.js';
 import { createPool } from './gen/pool.js';
 import { materials } from './art/materials.js';
 import { resolveSunDir } from './render/sky/skyParams.js';
@@ -453,32 +453,38 @@ function runBuild(scene, seed, count, onProgress, opts) {
   return build(scene, seed, count, onProgress, opts);
 }
 
-/* M2a/M2.4 gpu paths: scatter the CPU cloud's own positions, bake GPU
-   ao/sh (+M2b noises), then rebuild deterministically with preloaded values
-   (two-pass gen; the hash stays the CPU one, recorded before this runs).
-   forCompare (both-mode): display the CPU reference, record full diffs. */
+/* M2 one-pass: CPU build() records the hash first; the GPU only overwrites the
+   display col (plus ao = ao*sh for the debug views). forCompare (both-mode):
+   display the CPU reference, record full diffs. */
 async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress, forCompare) {
   var packed = packCloud(cloudA);
   var bounds = boundsFromCloud(cloudA, 2.0);
   var grid = await scatterDensityGPU(R.three,
     { center: packed.center, rad: cloudA.rad, alp: cloudA.alp }, bounds, 0.5);
-  var gh = await bakeAOGPU(R.three,
-    { center: packed.center, normal: packed.normal, count: cloudA.count },
-    grid, bounds, 0.5, { sunDir: sunDir, gainG: 1 });
-  var cloudB = await runBuild(scene, req.seed, req.count, onProgress,
-    { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, gpuNz: gh.noises, sunDir: sunDir });
+  var gpu = await bakeCloudGPU(R.three, packed, grid, bounds, 0.5, {
+    sunDir: sunDir, gainG: 1, aoAmt: scene.aoAmt === undefined ? 1 : scene.aoAmt,
+    lc: C.hexLin(scene.lightCol || '#ffffff'),
+    ac: C.hexLin(scene.ambient || '#333333'),
+    weatherOn: scene.weather ? 1 : 0,
+    weatherMoss: scene.weather && scene.weather.mossColor ? C.hexLin(scene.weather.mossColor) : null,
+    weatherDust: scene.weather && scene.weather.dustColor ? C.hexLin(scene.weather.dustColor) : null,
+    dust: scene.weather ? scene.weather.dust : 0
+  });
   if (forCompare) {
-    window.__bakediff = diffCloudsFull(scene, cloudA, gh, cloudB);
+    window.__bakediff = diffCloudsFull(scene, cloudA, gpu);
     return { cloud: cloudA, diff: window.__bakediff };
   }
-  window.__bakediff = diffClouds(cloudA, cloudB);
-  return { cloud: cloudB, diff: window.__bakediff };
+  var ao = new Float32Array(gpu.ao.length);
+  for (var i = 0; i < ao.length; i++) ao[i] = gpu.ao[i] * gpu.sh[i];
+  var display = Object.assign({}, cloudA, { col: gpu.col, ao: ao, hash: cloudA.hash });
+  window.__bakediff = diffClouds(cloudA, gpu);
+  return { cloud: display, diff: window.__bakediff };
 }
 
 /* M2.4 both-mode comparison: per-point CPU-vs-GPU ao/sh + color diffs.
-   noAO-material splats (FAR/MIST/HAZE: CPU skips macro AO, GPU would not —
-   v4 §12.5) are counted into excludedFAR and left out of the means. */
-function diffCloudsFull(scene, a, gh, b) {
+   noAO-material splats (FAR/MIST/HAZE: CPU skips macro AO) are counted into
+   excludedFAR and left out of the means (mask-aware stats land in Task 4). */
+function diffCloudsFull(scene, a, gpu) {
   var table = materials.normalize(scene.mats);
   var noAO = {};
   for (var k in scene.mats) {
@@ -487,17 +493,17 @@ function diffCloudsFull(scene, a, gh, b) {
       if (id !== undefined) noAO[id] = 1;
     }
   }
-  var n = Math.min(a.count, b.count), diffs = [], aoD = [], shD = [], sum = 0, aoSum = 0, shSum = 0, excl = 0;
+  var n = Math.min(a.count, gpu.count), diffs = [], aoD = [], shD = [], sum = 0, aoSum = 0, shSum = 0, excl = 0;
   for (var i = 0; i < n; i++) {
     if (noAO[a.mat[i]]) { excl++; continue; }
-    var da = Math.abs(a.aoCPU[i] - gh.ao[i]);
-    var ds = Math.abs(a.shCPU[i] - gh.sh[i]);
+    var da = Math.abs(a.aoCPU[i] - gpu.ao[i]);
+    var ds = Math.abs(a.shCPU[i] - gpu.sh[i]);
     aoSum += da; shSum += ds;
     aoD.push(da); shD.push(ds);
     if (i % 7 === 0) {
-      var d = (Math.abs(a.col[i * 3] - b.col[i * 3]) +
-        Math.abs(a.col[i * 3 + 1] - b.col[i * 3 + 1]) +
-        Math.abs(a.col[i * 3 + 2] - b.col[i * 3 + 2])) / 3;
+      var d = (Math.abs(a.col[i * 3] - gpu.col[i * 3]) +
+        Math.abs(a.col[i * 3 + 1] - gpu.col[i * 3 + 1]) +
+        Math.abs(a.col[i * 3 + 2] - gpu.col[i * 3 + 2])) / 3;
       sum += d;
       diffs.push(d);
     }

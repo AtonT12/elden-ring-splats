@@ -160,6 +160,7 @@ function finishPointTSL(o) {
 
 export async function bakeCloudGPU(renderer, packed, grid, bounds, res = 0.5, opts = {}) {
   const n = packed.count;
+  if (!(n > 0)) throw new Error('bakeCloudGPU: bad packed count ' + n);
   const sunDir = opts.sunDir || [0, 1, 0];
   const gainG = opts.gainG === undefined ? 1 : opts.gainG;
   const aoAmt = opts.aoAmt === undefined ? 1 : opts.aoAmt;
@@ -304,24 +305,5 @@ export async function bakeCloudGPU(renderer, packed, grid, bounds, res = 0.5, op
   gridAttr.dispose();
   colAttr.dispose();
   dbgAttr.dispose();
-  return { col, ao, sh };
-}
-
-/* Transition wrapper for the old two-pass main.js (Task 2 only; Task 3
-   deletes it): ao/sh from the one-pass kernel, noises forced null so the
-   CPU second pass falls back to C.noise2. Callers pass the new packed shape
-   (wpar/bakeAux present); missing fields get neutral defaults. */
-export async function bakeAOGPU(renderer, packed, grid, bounds, res = 0.25, opts = {}) {
-  const n = packed.count;
-  const alb = packed.alb || new Float32Array(n * 4);
-  if (!packed.alb) for (let i = 0; i < n; i++) alb[i * 4 + 3] = 1;
-  const wx = packed.wx || new Float32Array(n * 4);
-  if (!packed.wx) for (let i = 0; i < n; i++) wx[i * 4 + 2] = 1;
-  const wpar = packed.wpar || new Float32Array(n * 4);
-  const bakeAux = packed.bakeAux || new Float32Array(n * 4);
-  if (!packed.bakeAux) for (let i = 0; i < n; i++) { bakeAux[i * 4] = 1; bakeAux[i * 4 + 2] = 1; }
-  const r = await bakeCloudGPU(renderer,
-    { center: packed.center, normal: packed.normal, alb, wx, wpar, bakeAux, count: n },
-    grid, bounds, res, opts);
-  return { ao: r.ao, sh: r.sh, noises: null };
+  return { col, ao, sh, count: n };
 }

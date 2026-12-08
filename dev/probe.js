@@ -782,7 +782,7 @@ await step('bakeMatch', async () => {
   allFinite(open, 'open');
   if (Math.abs(open.ao[0] - 1) > 1e-6) throw new Error('open-sky ao ' + open.ao[0]);
   if (Math.abs(open.sh[0] - 1) > 1e-6) throw new Error('open-sky sh ' + open.sh[0]);
-  const refA = finishPoint(mkB(), P0, P0.m, P0.c0, KEY, 1, 1, null);
+  const refA = finishPoint(mkB(), P0, P0.m, P0.c0, KEY, 1, 1);
   rel3([open.col[0], open.col[1], open.col[2]], [refA.r, refA.g, refA.b], 1e-4, 'open-sky col');
 
   // (b) occluder field: shadow on drops ao+sh; masks force exactly 1; gainG monotonic; sun direction matters
@@ -821,7 +821,7 @@ await step('bakeMatch', async () => {
     const m = mkM(mOver);
     const B = mkB(Object.assign({ weather: {}, weatherMoss: [0.5, 0.4, 0.3] }, bOver || {}));
     const P = Object.assign({}, P0, { m });
-    const ref = finishPoint(B, P, m, P.c0, KEY, 1, 1, null);
+    const ref = finishPoint(B, P, m, P.c0, KEY, 1, 1);
     const got = await bakeCloudGPU(renderer,
       mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0],
         [m.moss, m.wear, m.erosion, m.wetness], aux),
@@ -840,7 +840,7 @@ await step('bakeMatch', async () => {
   const offM = await bakeCloudGPU(renderer,
     mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 0], [1, 0, 0, 0], [1, 0, 0, 0]),
     emptyGrid, bounds, res, gpuOpts({ weatherOn: 0, weatherMoss: [0.5, 0.4, 0.3] }));
-  const refOff = finishPoint(mkB(), Object.assign({}, P0, { m: mOff }), mOff, [1, 1, 1], KEY, 1, 1, null);
+  const refOff = finishPoint(mkB(), Object.assign({}, P0, { m: mOff }), mOff, [1, 1, 1], KEY, 1, 1);
   rel3([offM.col[0], offM.col[1], offM.col[2]], [refOff.r, refOff.g, refOff.b], 1e-4, 'weatherOn=0 moss');
 
   // (d) glow: wx.w flows through under weatherOn=1, plain material
@@ -848,7 +848,7 @@ await step('bakeMatch', async () => {
   const glow = await bakeCloudGPU(renderer,
     mkPacked([0, -0.5, 0], [0, 1, 0], [1, 1, 1, 1], [0, 0, 1, 1.35 * 0.44], [0, 0, 0, 0], [1, 0, 0, 0]),
     emptyGrid, bounds, res, gpuOpts({ weatherOn: 1 }));
-  const refG = finishPoint(mkB({ weather: {} }), Object.assign({}, P0, { m: mG }), mG, [1, 1, 1], KEY, 1, 1, null);
+  const refG = finishPoint(mkB({ weather: {} }), Object.assign({}, P0, { m: mG }), mG, [1, 1, 1], KEY, 1, 1);
   rel3([glow.col[0], glow.col[1], glow.col[2]], [refG.r, refG.g, refG.b], 1e-4, 'glow');
 
   // (e) TSL noise2 == JS noise2 exactly (port proof; includes negatives)

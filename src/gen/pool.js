@@ -46,23 +46,6 @@ export function spliceSegments(builder, results, emitCount) {
   };
 }
 
-/* Slice full-length per-point arrays into one concatenated chunk buffer per
-   worker chunk, in chunk order. Offsets are quota prefix sums: every emitter
-   produces exactly its quota (overruns trim, shortfalls clone-fill), so the
-   global index of an emitter's first point is known before any worker runs.
-   Workers index their chunk buffer from zero, which then lines up exactly. */
-function sliceFor(idxs, arr, stride, starts, quotas) {
-  let total = 0;
-  for (const i of idxs) total += quotas[i];
-  const out = new arr.constructor(total * stride);
-  let o = 0;
-  for (const i of idxs) {
-    out.set(arr.subarray(starts[i] * stride, (starts[i] + quotas[i]) * stride), o);
-    o += quotas[i] * stride;
-  }
-  return out;
-}
-
 export function createPool(opts) {
   const workers = (opts && opts.workers) || 4;
   const spawn = opts && opts.spawn;
@@ -73,14 +56,6 @@ export function createPool(opts) {
     for (let w = 0; w < workers; w++) chunks.push([]);
     for (let i = 0; i < scene.emit.length; i++) chunks[i % workers].push(i);
     const active = chunks.filter((c) => c.length);
-    /* Prefix offsets from quotas: every emitter produces exactly its quota
-       (overruns trim, shortfalls clone-fill), so the global index of an
-       emitter's first point is known before any worker runs. GPU arrays are
-       pre-sliced per chunk in chunk order, so worker-local indexing in
-       push() lines up with the right points. */
-    const starts = [];
-    let acc = 0;
-    for (let i = 0; i < scene.emit.length; i++) { starts.push(acc); acc += master.qs[i]; }
     let done = 0;
     const results = await Promise.all(active.map((idxs) => {
       const msg = {
@@ -89,11 +64,6 @@ export function createPool(opts) {
         sunDir: (buildOpts && buildOpts.sunDir) || null,
         indices: idxs
       };
-      if (buildOpts && buildOpts.gpuAO) {
-        msg.gpuAO = sliceFor(idxs, buildOpts.gpuAO, 1, starts, master.qs);
-        msg.gpuSH = sliceFor(idxs, buildOpts.gpuSH, 1, starts, master.qs);
-        if (buildOpts.gpuNz) msg.gpuNz = sliceFor(idxs, buildOpts.gpuNz, 3, starts, master.qs);
-      }
       return spawn(msg).then((r) => {
         done++;
         if (onProgress) onProgress(0.04 + 0.78 * (done / active.length), done, scene.emit.length);
