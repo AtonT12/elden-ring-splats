@@ -15,13 +15,10 @@ import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.
 import { createSorter } from './splat/sort.js';
 import { createPipeline } from './post/pipeline.js';
 import { skyParams } from './sky/skyParams.js';
+import { TIERS, clampQuality, sortHzFor } from './tiers.js';
 
-const QUALITY = [
-  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00 },
-  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05 },
-  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10 },
-  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14 }
-];
+/* Tier table is single-sourced from tiers.js (render-knobs-only, M1.6). */
+const QUALITY = TIERS;
 
 function detectGLRenderer(threeRenderer) {
   try {
@@ -111,10 +108,10 @@ export async function init(canvas, opts = {}) {
      must go through the R.* surface and never touch this. */
   R.pipe = null;
 
-  R.qualitySpec = (q) => QUALITY[Math.max(0, Math.min(3, q | 0))];
+  R.qualitySpec = (q) => QUALITY[clampQuality(q)];
 
   R.setQuality = (q) => {
-    R.quality = Math.max(0, Math.min(3, q | 0));
+    R.quality = clampQuality(q);
     const spec = R.qualitySpec(R.quality);
     R.maxPx = spec.maxPx;
     R.qDof = spec.dof;
@@ -211,11 +208,13 @@ export async function init(canvas, opts = {}) {
     };
   };
 
-  R.sort = (cam, time) => {
+  R.sort = (cam, time, hz) => {
     if (!sorter || !sorter.cloud) return 0;
     const t0 = performance.now();
     const animating = R.opts.animate > 0.5;
-    sorter.update(renderer, cam, { force: true, now: 0, animating, time: time || 0 });
+    const h = (hz === undefined || hz === null) ? sortHzFor(R.quality) : hz;
+    R.lastSortHz = h;
+    sorter.update(renderer, cam, { force: true, now: 0, animating, time: time || 0, sortHz: h });
     if (renderer.backend && renderer.backend.isWebGLBackend !== true) {
       /* GPU path is async; report the CPU-side dispatch cost here (bench
          measures end-to-end latency separately). */
