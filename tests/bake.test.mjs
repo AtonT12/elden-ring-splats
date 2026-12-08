@@ -165,18 +165,21 @@ test('bake=both keeps ao/sh separate while ao stays combined', async () => {
   }
 });
 
-test('shortfall clones carry alb/wx with identical rebuilds', async () => {
-  const s = tinyScene(null, [
+test('shortfall clones carry alb/wx/wpar/bakeAux with identical rebuilds', async () => {
+  // Nonzero moss/wear/erosion/wetness: an all-zero material cannot catch a
+  // wpar clone-copy miss (zeros copy as zeros either way).
+  const MOSS = { color: '#6a7a5a', r: 0.1, a: 0.9, moss: 0.5, wear: 0.25, erosion: 0.4, wetness: 0.3 };
+  const s = tinyScene({ MOSS }, [
     {
       name: 'full', weight: 1, min: 6,
       fn: function (B, q) {
-        for (var i = 0; i < q; i++) B.push(i * 0.01, 1, 0, 0, 1, 0, 'ROCK');
+        for (var i = 0; i < q; i++) B.push(i * 0.01, 1, 0, 0, 1, 0, 'MOSS');
       }
     },
     {
       name: 'short', weight: 1, min: 6,
       fn: function (B, q) {
-        for (var i = 0; i < 2; i++) B.push(9 + i * 0.01, 1, 0, 0, 1, 0, 'ROCK');
+        for (var i = 0; i < 2; i++) B.push(9 + i * 0.01, 1, 0, 0, 1, 0, 'MOSS');
       }
     }
   ]);
@@ -186,14 +189,22 @@ test('shortfall clones carry alb/wx with identical rebuilds', async () => {
   assert.ok(a.fillStats.cloned > 0, 'clones happened: ' + a.fillStats.cloned);
   assert.deepEqual(Array.from(a.col), Array.from(b.col));
   assert.equal(a.hash, b.hash);
-  // alb.w (mult >= 0.79 by construction) and wx postMul (exactly 1 here)
-  // are structurally nonzero: a missing cloneRange copy leaves zeros and fails.
+  // alb.w (mult >= 0.79 by construction) is structurally nonzero: a missing
+  // cloneRange copy leaves zeros and fails. wx postMul is wear/erosion
+  // dependent here, so equality is pinned by deepEqual below, not by value.
   for (let i = 0; i < 12; i++) {
     assert.ok(a.alb[i * 4 + 3] > 0.5, 'alb mult carried at ' + i);
-    assert.strictEqual(a.wx[i * 4 + 2], 1, 'wx postMul carried at ' + i);
+    for (let k = 0; k < 4; k++) {
+      assert.ok(Math.abs(a.wpar[i * 4 + k] - [0.5, 0.25, 0.4, 0.3][k]) < 1e-6, 'wpar carried at ' + i + '[' + k + ']');
+    }
+    assert.deepEqual(
+      [a.bakeAux[i * 4], a.bakeAux[i * 4 + 1], a.bakeAux[i * 4 + 2], a.bakeAux[i * 4 + 3]],
+      [1, 0, 0, 0], 'bakeAux carried at ' + i);
   }
   assert.deepEqual(Array.from(a.alb), Array.from(b.alb));
   assert.deepEqual(Array.from(a.wx), Array.from(b.wx));
+  assert.deepEqual(Array.from(a.wpar), Array.from(b.wpar));
+  assert.deepEqual(Array.from(a.bakeAux), Array.from(b.bakeAux));
 });
 
 test('moss weathers the base through build (moved order pin)', async () => {
@@ -258,4 +269,64 @@ test('finishPoint honors precomputed noises (nz seam for the GPU path)', () => {
   const H = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, nz);
   assert.ok(Math.abs(H.r - ref.r) < 1e-6 && Math.abs(H.mult - ref.mult) < 1e-9,
     'f32 noises match: ' + H.r + ' vs ' + ref.r);
+});
+
+test('finishPoint returns localWet without changing col (wpar/bakeAux input)', () => {
+  // flat white point, no AO/shadow/glow/variance: base light term is 1.164
+  const P = pt();
+  const key = surfaceKey([0, 1, 0], 0, 1, 0, false);
+  // (i) wetness>0 + scene.wetness -> sampled value; col follows the old formula
+  const A = finishPoint(fakeB({ scene: { wetness: () => 0.7 } }), P, fakeM({ wetness: 0.5 }), P.c0, key, 1, 1);
+  assert.equal(A.localWet, 0.7);
+  assert.ok(Math.abs(A.r - 1.164 * (1 - 0.5 * (0.45 + 0.55 * 0.7) * 0.24)) < 1e-9, 'r=' + A.r);
+  // (ii) wetness>0 + no scene.wetness -> 1
+  const B = finishPoint(fakeB(), P, fakeM({ wetness: 0.5 }), P.c0, key, 1, 1);
+  assert.equal(B.localWet, 1);
+  assert.ok(Math.abs(B.r - 1.164 * (1 - 0.5 * 0.24)) < 1e-9, 'r=' + B.r);
+  // (iii) wetness=0 -> field exists as 1, col untouched
+  const C0 = finishPoint(fakeB(), P, fakeM({ wetness: 0 }), P.c0, key, 1, 1);
+  assert.equal(C0.localWet, 1);
+  assert.ok(Math.abs(C0.r - 1.164) < 1e-9, 'r=' + C0.r);
+});
+
+test('build writes wpar/bakeAux per point (masks + weathering params)', async () => {
+  const mats = {
+    ROCK: { color: '#808080', r: 0.1, a: 0.9 },
+    MOSS2: { color: '#6a7a5a', r: 0.15, a: 0.9, moss: 0.5, wear: 0.25, erosion: 0.4, wetness: 0.3 },
+    GLOW: { color: '#ffcc88', r: 0.1, a: 0.9, glow: 1.35 },
+    NOAO: { color: '#909090', r: 0.1, a: 0.9, noAO: true },
+    CLOTH: { color: '#a0a0a0', r: 0.1, a: 0.9, doubleSided: true }
+  };
+  const mk = (mat, x0) => function (B, q) {
+    for (var i = 0; i < q; i++) B.push(x0 + i * 0.01, 1, 0, 0, 1, 0, mat);
+  };
+  const s = tinyScene(mats, [
+    { name: 'rock', weight: 1, min: 4, fn: mk('ROCK', 0) },
+    { name: 'mossy', weight: 1, min: 4, shadow: true, fn: mk('MOSS2', 5) },
+    { name: 'glow', weight: 1, min: 2, fn: mk('GLOW', 9) },
+    { name: 'noao', weight: 1, min: 2, fn: mk('NOAO', 12) },
+    { name: 'cloth', weight: 1, min: 2, fn: mk('CLOTH', 15) }
+  ], { wetness: () => 0.7 });
+  const cloud = await build(s, 'seed', 14);
+  assert.equal(cloud.count, 14);
+  // wpar/bakeAux live in Float32Array storage: compare with tolerance.
+  const close4 = (i, arr, exp, what) => {
+    for (let k = 0; k < 4; k++) {
+      assert.ok(Math.abs(arr[i * 4 + k] - exp[k]) < 1e-6, what + ' at ' + i + '[' + k + ']=' + arr[i * 4 + k]);
+    }
+  };
+  for (let i = 0; i < 4; i++) {
+    close4(i, cloud.wpar, [0, 0, 0, 0], 'ROCK wpar');
+    close4(i, cloud.bakeAux, [1, 0, 0, 0], 'ROCK bakeAux');
+  }
+  for (let i = 4; i < 8; i++) {
+    close4(i, cloud.wpar, [0.5, 0.25, 0.4, 0.3], 'MOSS2 wpar');
+    close4(i, cloud.bakeAux, [0.7, 0, 1, 0], 'MOSS2 bakeAux');
+  }
+  for (let i = 8; i < 10; i++) {
+    assert.ok(Math.abs(cloud.wx[i * 4 + 3] - Math.min(1.35 * 0.44, 1)) < 1e-6, 'GLOW glowG at ' + i);
+    close4(i, cloud.bakeAux, [1, 0, 0, 0], 'GLOW bakeAux');
+  }
+  for (let i = 10; i < 12; i++) close4(i, cloud.bakeAux, [1, 1, 0, 0], 'NOAO bakeAux');
+  for (let i = 12; i < 14; i++) close4(i, cloud.bakeAux, [1, 0, 0, 1], 'CLOTH bakeAux');
 });

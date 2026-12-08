@@ -71,6 +71,8 @@ test('pool matches single-thread build despite reversed completion', async (t) =
   assert.deepEqual(sl(got.mat, 1), rl(ref.mat, 1), 'mat');
   assert.deepEqual(sl(got.alb, 4), rl(ref.alb, 4), 'alb');
   assert.deepEqual(sl(got.wx, 4), rl(ref.wx, 4), 'wx');
+  assert.deepEqual(sl(got.wpar, 4), rl(ref.wpar, 4), 'wpar');
+  assert.deepEqual(sl(got.bakeAux, 4), rl(ref.bakeAux, 4), 'bakeAux');
   assert.equal(got.hash, ref.hash);
   assert.equal(got.radHash, ref.radHash);
 });

@@ -22,6 +22,8 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
       ori: new Float32Array(cap),
       alb: new Float32Array(cap * 4),   // c0.rgb + mult (M2.1; GPU bake input, not hashed)
       wx: new Float32Array(cap * 4),    // mossAmt, dustAmt, postMul, glowG (M2.1)
+      wpar: new Float32Array(cap * 4),  // moss, wear, erosion, wetness (M2 synthesis input, not hashed)
+      bakeAux: new Float32Array(cap * 4), // localWet, noAO, shadow, dbl (per-point bake masks, not hashed)
       aoCPU: null, shCPU: null,         // separate ao/sh, only when bake === 'both' (M2.4)
       bakeMode: 'cpu',
       gpuAO: null, gpuSH: null, gpuNz: null, // pre-baked GPU ao/sh/noises (M2a/M2b gpu path only)
@@ -39,6 +41,7 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
       B.rad = d(B.rad, 1); B.alp = d(B.alp, 1); B.ani = d(B.ani, 1); B.pha = d(B.pha, 1);
       B.ao = d(B.ao, 1); B.ori = d(B.ori, 1);
       B.alb = d(B.alb, 4); B.wx = d(B.wx, 4);
+      B.wpar = d(B.wpar, 4); B.bakeAux = d(B.bakeAux, 4);
       if (B.aoCPU) { B.aoCPU = d(B.aoCPU, 1); B.shCPU = d(B.shCPU, 1); }
       var nm = new Uint16Array(nc); nm.set(B.mat); B.mat = nm;
       B.cap = nc;
@@ -111,6 +114,9 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
       var i4 = i * 4;
       B.alb[i4] = c0[0]; B.alb[i4 + 1] = c0[1]; B.alb[i4 + 2] = c0[2]; B.alb[i4 + 3] = F.mult;
       B.wx[i4] = mossAmt; B.wx[i4 + 1] = dustAmt; B.wx[i4 + 2] = postMul; B.wx[i4 + 3] = F.glowG;
+      B.wpar[i4] = m.moss; B.wpar[i4 + 1] = m.wear; B.wpar[i4 + 2] = m.erosion; B.wpar[i4 + 3] = m.wetness;
+      B.bakeAux[i4] = F.localWet; B.bakeAux[i4 + 1] = m.noAO ? 1 : 0;
+      B.bakeAux[i4 + 2] = B.shadow ? 1 : 0; B.bakeAux[i4 + 3] = m.dbl ? 1 : 0;
       var rJit = m.solid ? (0.90 + B.rng() * 0.20) : (0.78 + B.rng() * 0.44);
       var aJit = m.solid ? (0.94 + B.rng() * 0.12) : (0.86 + B.rng() * 0.26);
       B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * rJit;
@@ -153,6 +159,10 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
       B.alb[d4 + 2] = B.alb[s4 + 2]; B.alb[d4 + 3] = B.alb[s4 + 3];
       B.wx[d4] = B.wx[s4]; B.wx[d4 + 1] = B.wx[s4 + 1];
       B.wx[d4 + 2] = B.wx[s4 + 2]; B.wx[d4 + 3] = B.wx[s4 + 3];
+      B.wpar[d4] = B.wpar[s4]; B.wpar[d4 + 1] = B.wpar[s4 + 1];
+      B.wpar[d4 + 2] = B.wpar[s4 + 2]; B.wpar[d4 + 3] = B.wpar[s4 + 3];
+      B.bakeAux[d4] = B.bakeAux[s4]; B.bakeAux[d4 + 1] = B.bakeAux[s4 + 1];
+      B.bakeAux[d4 + 2] = B.bakeAux[s4 + 2]; B.bakeAux[d4 + 3] = B.bakeAux[s4 + 3];
       if (B.aoCPU) { B.aoCPU[dst] = B.aoCPU[src]; B.shCPU[dst] = B.shCPU[src]; }
       B.mat[dst] = B.mat[src];
       made++;

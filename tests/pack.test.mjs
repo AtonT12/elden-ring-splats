@@ -27,7 +27,7 @@ function tinyScene(extra) {
 test('packCloud mirrors the splat buffer layout with exact lengths', async () => {
   const cloud = await build(tinyScene(), 'seed', 6);
   const p = packCloud(cloud);
-  for (const [k, stride] of [['center', 3], ['normal', 3], ['color', 3], ['extra', 4], ['alb', 4], ['wx', 4]]) {
+  for (const [k, stride] of [['center', 3], ['normal', 3], ['color', 3], ['extra', 4], ['alb', 4], ['wx', 4], ['wpar', 4], ['bakeAux', 4]]) {
     assert.ok(p[k] instanceof Float32Array, k + ' is Float32Array');
     assert.equal(p[k].length, cloud.count * stride, k + ' length');
   }
@@ -36,6 +36,8 @@ test('packCloud mirrors the splat buffer layout with exact lengths', async () =>
   assert.deepEqual(Array.from(p.color), Array.from(cloud.col.subarray(0, cloud.count * 3)));
   assert.deepEqual(Array.from(p.alb), Array.from(cloud.alb.subarray(0, cloud.count * 4)));
   assert.deepEqual(Array.from(p.wx), Array.from(cloud.wx.subarray(0, cloud.count * 4)));
+  assert.deepEqual(Array.from(p.wpar), Array.from(cloud.wpar.subarray(0, cloud.count * 4)));
+  assert.deepEqual(Array.from(p.bakeAux), Array.from(cloud.bakeAux.subarray(0, cloud.count * 4)));
   for (let i = 0; i < cloud.count; i++) {
     assert.equal(p.extra[i * 4], cloud.pha[i], 'pha at ' + i);
     assert.equal(p.extra[i * 4 + 1], cloud.ao[i], 'ao at ' + i);

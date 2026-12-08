@@ -30,6 +30,8 @@ export function spliceSegments(builder, results, emitCount) {
     B.ori.set(s.arrays.ori.subarray(0, n), B.count);
     B.alb.set(s.arrays.alb.subarray(0, n * 4), B.count * 4);
     B.wx.set(s.arrays.wx.subarray(0, n * 4), B.count * 4);
+    B.wpar.set(s.arrays.wpar.subarray(0, n * 4), B.count * 4);
+    B.bakeAux.set(s.arrays.bakeAux.subarray(0, n * 4), B.count * 4);
     B.mat.set(s.arrays.mat.subarray(0, n), B.count);
     if (B.aoCPU && s.arrays.aoCPU) {
       B.aoCPU.set(s.arrays.aoCPU.subarray(0, n), B.count);

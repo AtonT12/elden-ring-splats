@@ -143,8 +143,8 @@ export function finishPoint(B, P, m, c0, key, ao, sh, nz) {
       postMul *= eroDark;
     }
   }
+  var localWet = 1;
   if (m.wetness > 0) {
-    var localWet = 1;
     if (B.scene && typeof B.scene.wetness === 'function') {
       localWet = C.clamp(B.scene.wetness(x, y, z), 0, 1);
     }
@@ -154,7 +154,7 @@ export function finishPoint(B, P, m, c0, key, ao, sh, nz) {
     postMul *= wetDark;
   }
 
-  return { r: cr, g: cg, b: cb, jit: jit, mult: jit * tv * st * bk, glowG: g, mossAmt: mossAmt, dustAmt: dustAmt, postMul: postMul };
+  return { r: cr, g: cg, b: cb, jit: jit, mult: jit * tv * st * bk, glowG: g, mossAmt: mossAmt, dustAmt: dustAmt, postMul: postMul, localWet: localWet };
 }
 
 /* Legacy entry: identical output to the pre-split push segment. */

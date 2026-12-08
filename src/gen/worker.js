@@ -12,6 +12,7 @@ function sliceArrays(B, start, count) {
     rad: sub(B.rad, 1), alp: sub(B.alp, 1), ani: sub(B.ani, 1),
     pha: sub(B.pha, 1), ao: sub(B.ao, 1), ori: sub(B.ori, 1),
     alb: sub(B.alb, 4), wx: sub(B.wx, 4),
+    wpar: sub(B.wpar, 4), bakeAux: sub(B.bakeAux, 4),
     mat: B.mat.slice(start, start + count)
   };
   if (B.aoCPU && B.shCPU) {
@@ -23,7 +24,7 @@ function sliceArrays(B, start, count) {
 
 function transferList(arrays) {
   const list = [];
-  for (const k of ['pos', 'nor', 'col', 'rad', 'alp', 'ani', 'pha', 'ao', 'ori', 'alb', 'wx', 'mat', 'aoCPU', 'shCPU']) {
+  for (const k of ['pos', 'nor', 'col', 'rad', 'alp', 'ani', 'pha', 'ao', 'ori', 'alb', 'wx', 'wpar', 'bakeAux', 'mat', 'aoCPU', 'shCPU']) {
     if (arrays[k] && arrays[k].buffer) list.push(arrays[k].buffer);
   }
   return list;
