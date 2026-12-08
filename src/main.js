@@ -17,7 +17,6 @@ import { boundsFromCloud } from './gen/field.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
 import { bakeCloudGPU } from './gen/bakeGPU.js';
 import { createPool } from './gen/pool.js';
-import { materials } from './art/materials.js';
 import { resolveSunDir } from './render/sky/skyParams.js';
 import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
@@ -471,7 +470,7 @@ async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress, forCompare) {
     dust: scene.weather ? scene.weather.dust : 0
   });
   if (forCompare) {
-    window.__bakediff = diffCloudsFull(scene, cloudA, gpu);
+    window.__bakediff = diffCloudsFull(cloudA, gpu);
     return { cloud: cloudA, diff: window.__bakediff };
   }
   var ao = new Float32Array(gpu.ao.length);
@@ -481,65 +480,72 @@ async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress, forCompare) {
   return { cloud: display, diff: window.__bakediff };
 }
 
-/* M2.4 both-mode comparison: per-point CPU-vs-GPU ao/sh + color diffs.
-   noAO-material splats (FAR/MIST/HAZE: CPU skips macro AO) are counted into
-   excludedFAR and left out of the means (mask-aware stats land in Task 4). */
-function diffCloudsFull(scene, a, gpu) {
-  var table = materials.normalize(scene.mats);
-  var noAO = {};
-  for (var k in scene.mats) {
-    if (scene.mats[k] && scene.mats[k].noAO) {
-      var id = table.byKey[k] && table.byKey[k].id;
-      if (id !== undefined) noAO[id] = 1;
-    }
-  }
-  var n = Math.min(a.count, gpu.count), diffs = [], aoD = [], shD = [], sum = 0, aoSum = 0, shSum = 0, excl = 0;
+/* Mask-aware bake stats shared by the both/gpu diffs. Per-point masks come
+   from cloudA.bakeAux: [localWet, noAO, shadow, dbl]. Color over ALL points
+   (no sampling); ao diffs only over noAO=0 points (needs a.aoCPU, i.e. both
+   mode); sh diffs only over shadow=1 points. Masked points must read exactly
+   1 (noAOAoMax/nonShadowShMax). gpu mode has no CPU reference: ao/sh means
+   stay 0, mask maxes and counts still apply. */
+function bakeStats(a, gpu) {
+  var gcount = (gpu && gpu.count) || a.count;
+  var n = Math.min(a.count, gcount);
+  var diffs = [], sum = 0;
+  var aoSum = 0, aoN = 0;
+  var shSum = 0, shN = 0;
+  var noAOCount = 0, shadowCount = 0;
+  var noAOAoMax = 0, nonShadowShMax = 0;
   for (var i = 0; i < n; i++) {
-    if (noAO[a.mat[i]]) { excl++; continue; }
-    var da = Math.abs(a.aoCPU[i] - gpu.ao[i]);
-    var ds = Math.abs(a.shCPU[i] - gpu.sh[i]);
-    aoSum += da; shSum += ds;
-    aoD.push(da); shD.push(ds);
-    if (i % 7 === 0) {
-      var d = (Math.abs(a.col[i * 3] - gpu.col[i * 3]) +
-        Math.abs(a.col[i * 3 + 1] - gpu.col[i * 3 + 1]) +
-        Math.abs(a.col[i * 3 + 2] - gpu.col[i * 3 + 2])) / 3;
-      sum += d;
-      diffs.push(d);
+    var noAO = a.bakeAux[i * 4 + 1] > 0.5;
+    var shadow = a.bakeAux[i * 4 + 2] > 0.5;
+    if (noAO) {
+      noAOCount++;
+      var m1 = Math.abs(gpu.ao[i] - 1);
+      if (m1 > noAOAoMax) noAOAoMax = m1;
+    } else if (a.aoCPU) {
+      var da = Math.abs(a.aoCPU[i] - gpu.ao[i]);
+      aoSum += da; aoN++;
     }
-  }
-  function pct(arr, q) {
-    if (!arr.length) return 0;
-    arr.sort(function (x, y) { return x - y; });
-    return arr[Math.floor(arr.length * q)];
-  }
-  return {
-    mode: 'both',
-    meanAbs: diffs.length ? sum / diffs.length : 0,
-    p95: pct(diffs, 0.95),
-    aoMean: aoD.length ? aoSum / aoD.length : 0,
-    shMean: shD.length ? shSum / shD.length : 0,
-    excludedFAR: excl,
-    count: n
-  };
-}
-
-function diffClouds(a, b) {
-  var n = Math.min(a.count, b.count), diffs = [], sum = 0;
-  for (var i = 0; i < n; i += 7) {
-    var d = (Math.abs(a.col[i * 3] - b.col[i * 3]) +
-      Math.abs(a.col[i * 3 + 1] - b.col[i * 3 + 1]) +
-      Math.abs(a.col[i * 3 + 2] - b.col[i * 3 + 2])) / 3;
-    sum += d;
-    diffs.push(d);
+    if (shadow) {
+      shadowCount++;
+      if (a.shCPU) {
+        var ds = Math.abs(a.shCPU[i] - gpu.sh[i]);
+        shSum += ds; shN++;
+      }
+    } else {
+      var m2 = Math.abs(gpu.sh[i] - 1);
+      if (m2 > nonShadowShMax) nonShadowShMax = m2;
+    }
+    var dc = (Math.abs(a.col[i * 3] - gpu.col[i * 3]) +
+      Math.abs(a.col[i * 3 + 1] - gpu.col[i * 3 + 1]) +
+      Math.abs(a.col[i * 3 + 2] - gpu.col[i * 3 + 2])) / 3;
+    sum += dc;
+    diffs.push(dc);
   }
   diffs.sort(function (x, y) { return x - y; });
   return {
-    mode: 'gpu',
+    count: n,
     meanAbs: diffs.length ? sum / diffs.length : 0,
     p95: diffs.length ? diffs[Math.floor(diffs.length * 0.95)] : 0,
-    count: n
+    aoMean: aoN ? aoSum / aoN : 0,
+    shMean: shN ? shSum / shN : 0,
+    excludedFAR: noAOCount,
+    noAOCount: noAOCount,
+    shadowCount: shadowCount,
+    noAOAoMax: noAOAoMax,
+    nonShadowShMax: nonShadowShMax
   };
+}
+
+function diffCloudsFull(a, gpu) {
+  var s = bakeStats(a, gpu);
+  s.mode = 'both';
+  return s;
+}
+
+function diffClouds(a, gpu) {
+  var s = bakeStats(a, gpu);
+  s.mode = 'gpu';
+  return s;
 }
 
 /* Effective sun dir shared by bake (B.L), sky uniforms and transmittance. */

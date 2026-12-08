@@ -1,19 +1,23 @@
 {
-  "capturedAt": "2026-12-08T10:22:47.869Z",
+  "capturedAt": "2026-12-08T13:23:52.852Z",
   "realm": "erdtree",
   "count": 150000,
   "measured": {
-    "meanAbs": 0.026905935881118347,
-    "p95": 0.10943978031476338,
+    "meanAbs": 0.02376712947863118,
+    "p95": 0.10611220821738243,
     "aoMean": 0.2767197788481909,
-    "shMean": 0.2947025318958972,
-    "excludedFAR": 8172
+    "shMean": 0.17658687856749342,
+    "excludedFAR": 8172,
+    "noAOCount": 8172,
+    "shadowCount": 28814,
+    "noAOAoMax": 0,
+    "nonShadowShMax": 0
   },
   "threshold": {
-    "meanAbs": 0.036905935881118346,
-    "p95": 0.1394397803147634,
+    "meanAbs": 0.03376712947863118,
+    "p95": 0.13611220821738243,
     "aoMean": 0.2967197788481909,
-    "shMean": 0.3147025318958972
+    "shMean": 0.1965868785674934
   },
-  "note": "first-measurement padding (SwiftShader, single machine); re-measure deliberately with --record"
+  "note": "mask-aware: color over ALL points, ao over non-noAO, sh over shadow points (SwiftShader, single machine); re-measure deliberately with --record"
 }

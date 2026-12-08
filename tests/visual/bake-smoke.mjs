@@ -38,6 +38,10 @@ try {
         await cpuCtx.close();
       }
     }
+    // mask structure on the gpu page diff (gpu mode fills color + mask stats;
+    // ao/sh means stay 0 without a CPU reference).
+    check('gpu-masks', !!b && b.noAOAoMax < 1e-6 && b.nonShadowShMax < 1e-6,
+      `noAOAoMax=${b && b.noAOAoMax} nonShadowShMax=${b && b.nonShadowShMax} noAOCount=${b && b.noAOCount}`);
     // two rapid sun changes: the latest wins (debounced single rebuild) AND
     // the baked cloud actually changes (guards a sun-blind build cache:
     // sky uniforms moving while baked light stays frozen is the bug).

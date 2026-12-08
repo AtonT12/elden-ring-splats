@@ -1,7 +1,9 @@
 /* bake-compare: M2.4 both-mode comparison gate. Boots ?bake=both
    (erdtree, 150k, hero, freeze=1); the app computes window.__bakediff during
-   its two-pass build (CPU reference + GPU bake); the harness writes
+   its one-pass build (CPU reference + GPU bake); the harness writes
    baselines/bake-compare.json {measured, threshold} and gates future runs.
+   Mask semantics: color over ALL points, ao over non-noAO points, sh over
+   shadow points; masked points must read exactly 1 (noAOAoMax/nonShadowShMax).
    Usage: node tests/visual/bake-compare.mjs [--record]
    (first run, or intentional re-baseline, uses --record). */
 import fs from 'node:fs';
@@ -26,6 +28,12 @@ try {
     check('bakediff-present', !!d && d.mode === 'both' && d.count === 150000, JSON.stringify(d));
     const sane = d && isFinite(d.meanAbs) && isFinite(d.p95) && isFinite(d.aoMean) && isFinite(d.shMean) && d.excludedFAR > 0;
     check('bakediff-sane', sane, `meanAbs=${d && d.meanAbs} p95=${d && d.p95} aoMean=${d && d.aoMean} shMean=${d && d.shMean} excludedFAR=${d && d.excludedFAR}`);
+    // mask structure: masked points must read exactly 1, and the noAO
+    // aperture must match the counted noAO points (not just excludedFAR>0).
+    check('mask-noAOAoMax', d && isFinite(d.noAOAoMax) && d.noAOAoMax < 1e-6, `noAOAoMax=${d && d.noAOAoMax}`);
+    check('mask-nonShadowShMax', d && isFinite(d.nonShadowShMax) && d.nonShadowShMax < 1e-6, `nonShadowShMax=${d && d.nonShadowShMax}`);
+    check('mask-counts', d && d.excludedFAR > 0 && d.excludedFAR === d.noAOCount,
+      `excludedFAR=${d && d.excludedFAR} noAOCount=${d && d.noAOCount} shadowCount=${d && d.shadowCount}`);
     const path = 'baselines/bake-compare.json';
     let base2 = null;
     try { base2 = JSON.parse(fs.readFileSync(path, 'utf8')); } catch (e) { /* first run */ }
@@ -39,9 +47,13 @@ try {
       fs.writeFileSync(path, JSON.stringify({
         capturedAt: new Date().toISOString(),
         realm: 'erdtree', count: 150000,
-        measured: { meanAbs: d.meanAbs, p95: d.p95, aoMean: d.aoMean, shMean: d.shMean, excludedFAR: d.excludedFAR },
+        measured: {
+          meanAbs: d.meanAbs, p95: d.p95, aoMean: d.aoMean, shMean: d.shMean,
+          excludedFAR: d.excludedFAR, noAOCount: d.noAOCount, shadowCount: d.shadowCount,
+          noAOAoMax: d.noAOAoMax, nonShadowShMax: d.nonShadowShMax
+        },
         threshold: threshold,
-        note: 'first-measurement padding (SwiftShader, single machine); re-measure deliberately with --record'
+        note: 'mask-aware: color over ALL points, ao over non-noAO, sh over shadow points (SwiftShader, single machine); re-measure deliberately with --record'
       }, null, 2) + '\n');
       console.log(`INFO wrote ${path}`);
     } else {
@@ -49,6 +61,9 @@ try {
       const ok = d.meanAbs <= t.meanAbs && d.p95 <= t.p95 && d.aoMean <= t.aoMean && d.shMean <= t.shMean;
       check('bake-compare-gate', ok,
         `meanAbs ${d.meanAbs.toFixed(4)}<=${t.meanAbs.toFixed(4)}, p95 ${d.p95.toFixed(4)}<=${t.p95.toFixed(4)}, ao ${d.aoMean.toFixed(4)}<=${t.aoMean.toFixed(4)}, sh ${d.shMean.toFixed(4)}<=${t.shMean.toFixed(4)}`);
+      const mok = d.noAOAoMax < 1e-6 && d.nonShadowShMax < 1e-6 && d.excludedFAR > 0 && d.excludedFAR === d.noAOCount;
+      check('bake-compare-masks', mok,
+        `noAOAoMax ${d.noAOAoMax} <1e-6, nonShadowShMax ${d.nonShadowShMax} <1e-6, excludedFAR ${d.excludedFAR}===noAOCount ${d.noAOCount}`);
     }
     const errs = logs.filter((l) => l.includes('pageerror'));
     check('no-pageerrors', errs.length === 0, errs.slice(0, 2).join(' | '));
