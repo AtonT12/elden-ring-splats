@@ -15,7 +15,7 @@ try {
       await waitReady(page, 240000);
       const dom = await page.evaluate(() => ({
         state: document.body.getAttribute('data-state'),
-        panel: !!document.getElementById('panel'),
+        drawer: !!document.getElementById('drawer'),
         realmBtns: document.querySelectorAll('#dock-realms .dock-btn').length,
         shotBtns: document.querySelectorAll('#dock-shots .dock-btn').length,
         hasApp: !!window.__app,
@@ -23,7 +23,7 @@ try {
         count: window.__app && window.__app.app.count
       }));
       console.log('boot:', JSON.stringify(dom));
-      if (dom.state !== 'ready' || !dom.panel || dom.realmBtns !== 3 || !dom.ready) {
+      if (dom.state !== 'ready' || !dom.drawer || dom.realmBtns !== 3 || !dom.ready) {
         throw new Error('boot DOM/ready check failed');
       }
       console.log('BOOT-OK');

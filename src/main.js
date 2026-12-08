@@ -67,6 +67,7 @@ var Q = {
   cb: (function () { var v = qFloat('cb'); return v === null ? null : C.clamp(v, 1.0, 2.5); })(),
   surf: qp.get('surf') === 'smooth' ? 'smooth' : 'classic',
   backend: qp.get('backend') === 'webgl' ? 'webgl' : qp.get('backend') === 'webgpu' ? 'webgpu' : null,
+  bake: (function () { var b = qp.get('bake'); return b === 'cpu' || b === 'gpu' || b === 'both' ? b : null; })(),
   sunAzimuth: qFloat('sunAzimuth'),
   sunElevation: qFloat('sunElevation')
 };
@@ -86,7 +87,8 @@ var app = {
   fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
   dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
   needsDraw: true, countTimer: 0, lastSoftDraw: 0, didBenchmark: false,
-  scaleElapsed: 0, scaleCooldown: 0,
+  scaleElapsed: 0, scaleCooldown: 0, lastScaleAt: 0,
+  bakePref: 'cpu', debugView: false,
   cache: {}, cacheOrder: []
 };
 
@@ -160,6 +162,8 @@ async function boot() {
   UI.setSeed(app.seed);
   UI.setCount(app.count);
   UI.setRealm(app.realm);
+  app.bakePref = Q.bake || 'cpu';
+  UI.setBake(app.bakePref);
 
   try {
     R = await renderInit(canvas, { backend: Q.backend });
@@ -293,6 +297,24 @@ async function boot() {
           requestBuild({ count: app.count });
         }, 320);
       }
+    } else if (p.key === 'quality') {
+      var nq = Math.max(0, Math.min(3, p.value | 0));
+      R.setQuality(nq);
+      app.autoQuality = false;
+      UI.setQuality(nq);
+      UI.setScaleLabel(S.pixelArt, R.quality, S.px);
+      queueRelayout();
+    } else if (p.key === 'bake') {
+      if (p.value === 'cpu' || p.value === 'gpu' || p.value === 'both') {
+        app.bakePref = p.value;
+        UI.setBake(p.value);
+      }
+    } else if (p.key === 'sunAzimuth' || p.key === 'sunElevation') {
+      /* Movable sun lands with M2a (bake + sky share the sun); stored here
+         so ?sunAzimuth/?sunElevation links and the drawer sliders are stable. */
+      app.sunOverride = app.sunOverride || {};
+      if (p.key === 'sunAzimuth') app.sunOverride.azimuth = p.value;
+      else app.sunOverride.elevation = p.value;
     }
   });
   bus.on('toggle', function (t) {
@@ -315,6 +337,9 @@ async function boot() {
       S.ditherOn = t.value;
       R.opts.dither = (t.value && S.pixelArt) ? S.ditherAmount : 0;
       app.needsDraw = true; wakeLoop();
+    } else if (t.key === 'debugView') {
+      /* Stored flag only; debug views 0-3 land with the M1欠账 pass (M3). */
+      app.debugView = !!t.value;
     }
   });
   bus.on('action', function (a) {
@@ -665,6 +690,11 @@ function wireInput() {
     else if (k === 'h' || k === 'H') UI.setCollapsed(!UI.isCollapsed());
     else if (k === 'r' || k === 'R') bus.emit('action', 'reset');
     else if (k === 'v' || k === 'V') cycleShot();
+    else if (k === 'q' || k === 'Q') bus.emit('param', { key: 'quality', value: (R.quality + 1) % 4 });
+    else if (k === 'b' || k === 'B') {
+      var order = ['cpu', 'gpu', 'both'];
+      bus.emit('param', { key: 'bake', value: order[(order.indexOf(app.bakePref || 'cpu') + 1) % 3] });
+    }
     else if (k === ' ') {
       e.preventDefault();
       app.paused = !app.paused;
@@ -895,8 +925,8 @@ async function selftest() {
     for (i = 0; i < 20000; i++) s += r();
     return Math.abs(s / 20000 - 0.5) < 0.01;
   })());
-  ok('panel starts inert', !!(document.getElementById('panel') &&
-    document.getElementById('panel').hasAttribute('inert')));
+  ok('drawer starts inert', !!(document.getElementById('drawer') &&
+    document.getElementById('drawer').hasAttribute('inert')));
   ok('dock exposes realms and shots',
     document.querySelectorAll('#dock-realms .dock-btn').length === 3 &&
     document.querySelectorAll('#dock-shots .dock-btn').length >= 2);

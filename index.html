@@ -7,9 +7,6 @@
 <title>SPLATLANDS — procedural gaussian dioramas</title>
 <meta name="description" content="Three procedural gaussian-splat dioramas of the Lands Between. No textures, no images — every splat is generated from a signed distance field." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230b0910'/%3E%3Cpath d='M8 2 L9.6 6.4 L14 8 L9.6 9.6 L8 14 L6.4 9.6 L2 8 L6.4 6.4 Z' fill='%23e7c684'/%3E%3Ccircle cx='8' cy='8' r='1.4' fill='%230b0910'/%3E%3C/svg%3E" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="/src/ui/styles.css" />
 <style>
 /* Critical loading skeleton (inline so first paint isn't blank before styles.css arrives). Full rules in src/ui/styles.css. */
@@ -18,7 +15,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#09070d}
 #loading{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 45%,#221b2c,#09070e 76%)}
 #loading.hidden{opacity:0;pointer-events:none}
 #view{display:block;width:100%;height:100%;background:#0c0a12}
-#panel,#titlebar,#dock,#hint,#debug{display:none}
+#drawer,#titlebar,#dock,#hint,#debug{display:none}
 </style>
 </head>
 <body data-realm="erdtree" data-state="loading">
@@ -49,7 +46,7 @@ window.addEventListener('error', function (e) {
   <div class="rule"></div>
 </header>
 
-<div id="hint">Drag orbit &middot; Scroll zoom &middot; Right&#8209;drag pan &middot; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> realms &middot; <kbd>V</kbd> shot &middot; <kbd>H</kbd> panel &middot; <kbd>Space</kbd> pause</div>
+<div id="hint">Drag orbit &middot; Scroll zoom &middot; Right&#8209;drag pan &middot; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> realms &middot; <kbd>V</kbd> shot &middot; <kbd>H</kbd> drawer &middot; <kbd>Q</kbd> quality &middot; <kbd>Space</kbd> pause</div>
 
 <nav id="dock" aria-label="Scene and shot controls">
   <div class="dock-group" id="dock-realms">
@@ -58,26 +55,22 @@ window.addEventListener('error', function (e) {
     <button class="dock-btn" data-realm="caelid" aria-label="Caelid realm" aria-pressed="false"><i>III</i><span class="long">CAELID</span><span class="short">CAE</span></button>
   </div>
   <span class="dock-sep" aria-hidden="true"></span>
-  <div class="dock-group" id="dock-shots">
-    <button class="dock-btn on" data-shot="hero" aria-label="Hero shot" aria-pressed="true"><span class="long">HERO</span><span class="short">H</span></button>
-    <button class="dock-btn" data-shot="wide" aria-label="Wide shot" aria-pressed="false"><span class="long">WIDE</span><span class="short">W</span></button>
-    <button class="dock-btn" data-shot="detail" aria-label="Detail shot" aria-pressed="false"><span class="long">DETAIL</span><span class="short">D</span></button>
+  <div class="dock-group" id="dock-shots" data-active="hero">
+    <button class="dock-btn on" data-shot="hero" aria-label="Hero shot" aria-pressed="true"><span class="shot-ic" data-icon="hero"></span><span class="long">HERO</span><span class="short">H</span></button>
+    <button class="dock-btn" data-shot="wide" aria-label="Wide shot" aria-pressed="false"><span class="shot-ic" data-icon="wide"></span><span class="long">WIDE</span><span class="short">W</span></button>
+    <button class="dock-btn" data-shot="detail" aria-label="Detail shot" aria-pressed="false"><span class="shot-ic" data-icon="detail"></span><span class="long">DETAIL</span><span class="short">D</span></button>
   </div>
 </nav>
 
-<aside id="panel">
-  <div class="panel-head">
+<aside id="drawer">
+  <div class="drawer-head">
     <span class="sig">
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M6 0.7 L7.4 4.6 L11.3 6 L7.4 7.4 L6 11.3 L4.6 7.4 L0.7 6 L4.6 4.6 Z"
-              fill="none" stroke="currentColor" stroke-width=".9" opacity=".85"/>
-        <circle cx="6" cy="6" r="1.1" fill="currentColor"/>
-      </svg>
+      <span data-icon="badge"></span>
       CONTROLS
     </span>
-    <button id="btn-collapse" title="Hide panel (H)" aria-label="Collapse panel">&ndash;</button>
+    <button id="btn-collapse" title="Hide drawer (H)" aria-label="Collapse drawer">&ndash;</button>
   </div>
-  <div class="panel-body">
+  <div class="drawer-body">
 
     <section>
       <div class="lbl">Realm</div>
@@ -108,6 +101,16 @@ window.addEventListener('error', function (e) {
         <output id="size-out">1.00&times;</output>
       </div>
       <input id="size" type="range" min="0.5" max="2" step="0.05" value="1" />
+      <div class="rowbetween">
+        <label class="lbl" for="quality">Quality</label>
+        <output id="quality-out">Q2</output>
+      </div>
+      <div class="seg" id="quality" role="group" aria-label="Quality tier">
+        <button data-quality="0" aria-label="Quality 0 Ember">Q0</button>
+        <button data-quality="1" aria-label="Quality 1 Kindled">Q1</button>
+        <button data-quality="2" aria-label="Quality 2 Golden">Q2</button>
+        <button data-quality="3" aria-label="Quality 3 Erdtree">Q3</button>
+      </div>
       <div class="rowbetween px-row">
         <label class="lbl" for="px">Resolution <span class="mode-tag">PIXEL</span></label>
         <output id="px-out">3 px</output>
@@ -132,6 +135,30 @@ window.addEventListener('error', function (e) {
       <input id="dither" type="range" min="0" max="1" step="0.05" value="0.6" disabled />
     </section>
 
+    <section class="deep">
+      <div class="lbl">Delve deeper</div>
+      <div class="rowbetween">
+        <label class="lbl" for="bake">Bake</label>
+        <output id="bake-out">CPU</output>
+      </div>
+      <div class="seg bake" id="bake" role="group" aria-label="Bake source (M2)">
+        <button data-bake="cpu" aria-label="CPU bake">CPU</button>
+        <button data-bake="gpu" aria-label="GPU bake">GPU</button>
+        <button data-bake="both" aria-label="Both bake paths">BOTH</button>
+      </div>
+      <div class="rowbetween">
+        <label class="lbl" for="sun-az">Sun Azimuth</label>
+        <output id="sun-az-out">--</output>
+      </div>
+      <input id="sun-az" type="range" min="0" max="360" step="1" value="180" />
+      <div class="rowbetween">
+        <label class="lbl" for="sun-el">Sun Elevation</label>
+        <output id="sun-el-out">--</output>
+      </div>
+      <input id="sun-el" type="range" min="0" max="90" step="1" value="45" />
+      <button id="t-debug" class="toggle" aria-pressed="false">DEBUG VIEW</button>
+    </section>
+
     <section class="stats">
       <div><span>FPS</span><b id="s-fps">--</b></div>
       <div><span>FRAME</span><b id="s-frame">--</b></div>
@@ -142,11 +169,11 @@ window.addEventListener('error', function (e) {
       <canvas id="graph" width="196" height="36" aria-hidden="true"></canvas>
     </section>
 
-    <div class="foot">Pure SDF &middot; WebGL2 Instanced Gaussian Raster<br><span id="foot-hash">HASH &#8212;&#8212;&#8212;&#8212;&#8212;&#8212;</span></div>
+    <div class="foot">Pure SDF &middot; WebGPU gaussian splats<br><span id="foot-hash">HASH &#8212;&#8212;&#8212;&#8212;&#8212;&#8212;</span></div>
   </div>
 </aside>
 
-<button id="panel-reopen" title="Show controls (H)" aria-label="Show controls" aria-expanded="false">
+<button id="drawer-open" title="Show drawer (H)" aria-label="Show drawer" aria-expanded="false">
   <span>CONTROLS</span><b>+</b>
 </button>
 
@@ -155,7 +182,7 @@ window.addEventListener('error', function (e) {
 <div id="context-lost" role="alert" aria-live="assertive">
   <div class="ctx-card">
     <h2>GRAPHICS CONTEXT INTERRUPTED</h2>
-    <p>WebGL2 rendering was suspended by the browser. Waiting for automatic restoration&hellip;</p>
+    <p>Rendering was suspended by the browser. Waiting for automatic restoration&hellip;</p>
   </div>
 </div>
 

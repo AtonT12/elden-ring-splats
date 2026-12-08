@@ -10,6 +10,7 @@ const UI = ui.UI;
 test('UI exposes the legacy main.js surface', () => {
   for (const k of ['init', 'layout', 'setSeed', 'setCount', 'setRealm',
     'setPixelMode', 'setDither', 'setScaleLabel', 'setCollapsed', 'isCollapsed',
+    'setDrawer', 'setQuality', 'setBake',
     'stats', 'showLoading', 'progress', 'debug', 'showContextLost']) {
     assert.equal(typeof UI[k], 'function', 'UI.' + k + ' must be a function');
   }
@@ -28,17 +29,19 @@ test('UI re-exports the pure layout helpers with identical signatures', async ()
 test('index.html keeps DOM, links styles, keeps module script', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('<canvas id="view"'), 'canvas #view must stay');
-  assert.ok(html.includes('id="panel"'), '#panel must stay');
+  assert.ok(html.includes('id="drawer"'), '#drawer must stay');
+  assert.ok(html.includes('id="quality-out"'), '#quality-out readout must stay');
   assert.ok(html.includes('id="dock-realms"'), '#dock-realms must stay');
   const realmBtns = (html.match(/data-realm="(erdtree|limgrave|caelid)"/g) || []).length;
   assert.ok(realmBtns >= 6, 'realm buttons (dock 3 + tabs 3) must stay, saw ' + realmBtns);
   assert.ok(html.includes('/src/ui/styles.css'), 'styles must be linked, not inline-only');
   assert.ok(html.includes('<script type="module" src="/src/main.js">'), 'module script must stay');
+  assert.ok(!html.includes('fonts.googleapis.com'), 'no CDN font links (self-hosted)');
 });
 
-test('styles.css carries the legacy shell rules', () => {
+test('styles.css carries the drawer shell rules', () => {
   const css = fs.readFileSync(new URL('../src/ui/styles.css', import.meta.url), 'utf8');
-  for (const sel of ['#panel', '#dock', '#loading', '#context-lost', '.toggle.on', '#view.pixel']) {
+  for (const sel of ['#drawer', '#dock', '#loading', '#context-lost', '.toggle.on', '#view.pixel', '.seg']) {
     assert.ok(css.includes(sel), 'styles.css must contain ' + sel);
   }
 });

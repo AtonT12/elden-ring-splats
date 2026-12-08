@@ -1,0 +1,78 @@
+/* ui.mjs: M1.9 drawer UI over the real app.
+   - three viewports (1440x900 / 1024x768 / 390x844) boot, canvas screenshots
+   - dock realm clicks track body[data-realm]
+   - drawer opens/closes via H key (inert when closed)
+   - bus param{quality} changes R.quality (additive bus extension)
+   - zero requests to fonts.googleapis.com / fonts.gstatic.com (self-hosted)
+   Usage: node tests/visual/ui.mjs (or npm run ui-check) */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { startServer, launch, openPage, waitReady } from './lib.mjs';
+
+const { server, base } = await startServer();
+const browser = await launch();
+const allRequests = [];
+let failed = 0;
+const check = (name, cond, detail) => {
+  console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ' ' + detail : ''}`);
+  if (!cond) failed = 1;
+};
+try {
+  const shots = path.resolve('artifacts/ui');
+  fs.mkdirSync(shots, { recursive: true });
+  for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
+    const { page, ctx, requests } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1`, { width: w, height: h });
+    try {
+      await waitReady(page, 240000);
+      allRequests.push(...requests);
+      const shot = path.join(shots, `${w}x${h}.png`);
+      await page.locator('#view').screenshot({ path: shot });
+      check(`viewport-${w}x${h}`, fs.existsSync(shot), shot);
+    } finally {
+      await ctx.close();
+    }
+  }
+  // interaction block on a fresh page
+  const { page, ctx, requests } = await openPage(browser,
+    `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1`, { width: 1280, height: 720 });
+  try {
+    await waitReady(page, 240000);
+    allRequests.push(...requests);
+    // dock realm click tracks body[data-realm]
+    await page.locator('#dock-realms [data-realm="limgrave"]').click();
+    await page.waitForFunction(() => document.body.getAttribute('data-realm') === 'limgrave', null, { timeout: 30000 });
+    const realm = await page.evaluate(() => document.body.getAttribute('data-realm'));
+    check('dock-realm-tracks', realm === 'limgrave', realm);
+    // drawer opens/closes via H key
+    const closed0 = await page.evaluate(() => document.getElementById('drawer').hasAttribute('inert'));
+    await page.keyboard.press('h');
+    await page.waitForFunction(() => !document.getElementById('drawer').hasAttribute('inert'), null, { timeout: 10000 });
+    const opened = await page.evaluate(() => !document.getElementById('drawer').hasAttribute('inert'));
+    await page.keyboard.press('h');
+    await page.waitForFunction(() => document.getElementById('drawer').hasAttribute('inert'), null, { timeout: 10000 });
+    const closed1 = await page.evaluate(() => document.getElementById('drawer').hasAttribute('inert'));
+    check('drawer-h-toggle', closed0 === true && opened && closed1 === true, `${closed0}/${opened}/${closed1}`);
+    // bus param{quality} changes the live tier
+    const q = await page.evaluate(async () => {
+      window.__app.bus.emit('param', { key: 'quality', value: 1 });
+      await new Promise((r) => setTimeout(r, 500));
+      return window.__app.renderer.quality;
+    });
+    check('bus-param-quality', q === 1, `quality=${q}`);
+    const errs = [];
+    page.on('pageerror', () => {});
+    check('drawer-has-quality-readout',
+      await page.evaluate(() => !!document.getElementById('quality-out')), 'quality-out');
+  } finally {
+    await ctx.close();
+  }
+  const ext = allRequests.filter((u) => u.includes('fonts.googleapis.com') || u.includes('fonts.gstatic.com'));
+  check('no-external-fonts', ext.length === 0, ext.slice(0, 3).join(' | '));
+} finally {
+  await browser.close();
+  await server.close();
+}
+process.exitCode = failed;
+if (!failed) console.log('UI-CHECK-OK');

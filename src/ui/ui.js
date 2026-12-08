@@ -1,13 +1,17 @@
-/* ui.js — panel wiring, loading sequence, stats readout, canvas layout.
+/* ui.js — drawer wiring, loading sequence, stats readout, canvas layout.
    Talks to the rest of the app only through the bus.
-   Mechanical ESM port of js/ui.js (M1.5 Task 7): ER wrapper stripped,
-   `ER.bus` -> bus import, `ER.sdf` -> sdf import, `C.clamp` kept.
+   M1.9 redesign (v4 §8): drawer replaces the panel, per-realm theme tokens,
+   self-hosted fonts, quality/bake/sun/debug controls. Bus contract is
+   additive-only: existing events unchanged; param gains
+   quality/sunAzimuth/sunElevation/bake, toggle gains debugView.
    Pure layout helpers live in ./layout.js (single source); re-exported
-   on UI for main.js parity. Redesign deferred to M1.9 (v4 §8). */
+   on UI for main.js parity. */
 import { C } from '../core/index.js';
 import { bus } from '../core/bus.js';
 import { sdf } from '../art/sdf/index.js';
 import { computeLayout, mergeIntent, latestQueue } from './layout.js';
+import { applyTheme } from './theme.js';
+import { ICONS } from './icons.js';
 
 var $ = function (id) { return document.getElementById(id); };
 
@@ -30,7 +34,9 @@ var state = {
   autoOrbit: true,
   shot: 'hero',
   collapsed: false,
-  quality: 2
+  quality: 2,
+  bake: 'cpu',
+  debugView: false
 };
 var spark = [];
 var SPARK_N = 84;
@@ -41,9 +47,18 @@ function setToggle(btn, on) {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
+function setSeg(seg, attr, value) {
+  if (!seg) return;
+  Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
+    var on = b.getAttribute(attr) === String(value);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
 function init() {
-  el.panel = $('panel');
-  el.body = document.querySelector('.panel-body');
+  el.drawer = $('drawer');
+  el.body = document.querySelector('.drawer-body');
   el.tabs = Array.prototype.slice.call(document.querySelectorAll('.wtab'));
   el.dockRealm = Array.prototype.slice.call(document.querySelectorAll('#dock-realms .dock-btn'));
   el.dockShots = Array.prototype.slice.call(document.querySelectorAll('#dock-shots .dock-btn'));
@@ -59,14 +74,23 @@ function init() {
   el.outSize = $('size-out');
   el.outPx = $('px-out');
   el.outDither = $('dither-out');
+  el.quality = $('quality');
+  el.outQuality = $('quality-out');
+  el.bake = $('bake');
+  el.outBake = $('bake-out');
+  el.sunAz = $('sun-az');
+  el.sunEl = $('sun-el');
+  el.outSunAz = $('sun-az-out');
+  el.outSunEl = $('sun-el-out');
   el.tPixel = $('t-pixel');
   el.tSplat = $('t-splat');
   el.tDither = $('t-dither');
   el.tAnim = $('t-anim');
   el.tRotate = $('t-rotate');
+  el.tDebug = $('t-debug');
   el.btnReset = $('btn-reset');
   el.btnCollapse = $('btn-collapse');
-  el.btnReopen = $('panel-reopen');
+  el.btnReopen = $('drawer-open');
   el.pxRow = el.px.closest('section');
   el.loading = $('loading');
   el.loadBar = $('load-bar');
@@ -84,6 +108,12 @@ function init() {
   };
   el.graph = $('graph');
   el.gctx = el.graph.getContext('2d');
+
+  /* line icons for dock shots + drawer sigil */
+  Array.prototype.forEach.call(document.querySelectorAll('[data-icon]'), function (n) {
+    var k = n.getAttribute('data-icon');
+    if (ICONS[k]) n.innerHTML = ICONS[k];
+  });
 
   /* ---- realm tabs ---- */
   el.tabs.forEach(function (t) {
@@ -109,6 +139,37 @@ function init() {
   /* ---- collapse ---- */
   el.btnCollapse.addEventListener('click', function () { setCollapsed(true); });
   el.btnReopen.addEventListener('click', function () { setCollapsed(false); });
+
+  /* ---- quality + bake segmented controls ---- */
+  if (el.quality) {
+    Array.prototype.forEach.call(el.quality.querySelectorAll('button'), function (b) {
+      b.addEventListener('click', function () {
+        bus.emit('param', { key: 'quality', value: parseInt(b.getAttribute('data-quality'), 10) });
+      });
+    });
+  }
+  if (el.bake) {
+    Array.prototype.forEach.call(el.bake.querySelectorAll('button'), function (b) {
+      b.addEventListener('click', function () {
+        bus.emit('param', { key: 'bake', value: b.getAttribute('data-bake') });
+      });
+    });
+  }
+  /* ---- sun sliders (parsed in main.js; no visual effect until M2a) ---- */
+  if (el.sunAz) {
+    el.sunAz.addEventListener('input', function () {
+      var v = parseFloat(el.sunAz.value);
+      el.outSunAz.textContent = v.toFixed(0) + '°';
+      bus.emit('param', { key: 'sunAzimuth', value: v });
+    });
+  }
+  if (el.sunEl) {
+    el.sunEl.addEventListener('input', function () {
+      var v = parseFloat(el.sunEl.value);
+      el.outSunEl.textContent = v.toFixed(0) + '°';
+      bus.emit('param', { key: 'sunElevation', value: v });
+    });
+  }
 
   setModeControls();
 
@@ -171,10 +232,11 @@ function init() {
   bindToggle(el.tSplat, 'splatView');
   bindToggle(el.tAnim, 'animate');
   bindToggle(el.tRotate, 'autoOrbit');
+  bindToggle(el.tDebug, 'debugView');
   el.tDither.addEventListener('click', function () {
     var on = !state.ditherOn;
-    // Dither is a display-space operation. Turning it on from Cinematic is
-    // an explicit request for the pixel pipeline, not a no-op.
+    // Dither is a display-space operation. Turning it on from Cinematic is an
+    // explicit request for the pixel pipeline, not a no-op.
     if (on && !state.pixelArt) {
       state.pixelArt = true;
       setToggle(el.tPixel, true);
@@ -237,6 +299,7 @@ function setScaleLabel(pixelArt, quality, px) {
     el.outPx.textContent = 'Q' + quality;
     el.px.disabled = true;
   }
+  setQuality(quality);
 }
 
 function setPixelMode(on) {
@@ -263,6 +326,18 @@ function setCount(v) {
   state.count = v;
   el.count.value = v;
   el.outCount.textContent = v.toLocaleString('en-US');
+}
+
+function setQuality(q) {
+  state.quality = q;
+  if (el.outQuality) el.outQuality.textContent = 'Q' + q;
+  setSeg(el.quality, 'data-quality', q);
+}
+
+function setBake(src) {
+  state.bake = src;
+  if (el.outBake) el.outBake.textContent = String(src).toUpperCase();
+  setSeg(el.bake, 'data-bake', src);
 }
 
 /* ---------- loading ---------- */
@@ -295,7 +370,7 @@ function showLoading(title, msg) {
   el.loadBar.style.width = '2%';
 }
 
-/* ---------- panel state ---------- */
+/* ---------- drawer state ---------- */
 function setShot(name) {
   var scene = sdf && sdf.scenes ? sdf.scenes[state.realm] : null;
   var avail = scene ? scene.shots : {};
@@ -305,11 +380,13 @@ function setShot(name) {
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  var group = document.getElementById('dock-shots');
+  if (group) group.setAttribute('data-active', state.shot);
 }
 
 function setRealm(id) {
   state.realm = id;
-  document.body.setAttribute('data-realm', id);
+  applyTheme(id);
   el.tabs.forEach(function (t) {
     var active = t.getAttribute('data-realm') === id;
     t.classList.toggle('on', active);
@@ -337,14 +414,18 @@ function setRealm(id) {
   setShot(state.shot);
 }
 
-function setCollapsed(on, silent) {
-  state.collapsed = !!on;
-  el.panel.classList.toggle('collapsed', state.collapsed);
-  el.panel.setAttribute('aria-hidden', state.collapsed ? 'true' : 'false');
-  if (state.collapsed) el.panel.setAttribute('inert', '');
-  else el.panel.removeAttribute('inert');
+function setDrawer(open) {
+  state.collapsed = !open;
+  el.drawer.classList.toggle('collapsed', state.collapsed);
+  el.drawer.setAttribute('aria-hidden', state.collapsed ? 'true' : 'false');
+  if (state.collapsed) el.drawer.setAttribute('inert', '');
+  else el.drawer.removeAttribute('inert');
   el.btnReopen.setAttribute('aria-expanded', state.collapsed ? 'false' : 'true');
-  document.body.classList.toggle('panel-collapsed', state.collapsed);
+  document.body.classList.toggle('drawer-collapsed', state.collapsed);
+}
+
+function setCollapsed(on, silent) {
+  setDrawer(!on);
   if (silent) return;
   bus.emit('action', 'relayout');
   if (state.collapsed) el.btnReopen.focus({ preventScroll: true });
@@ -408,8 +489,10 @@ export var UI = {
   init: init, layout: layout, progress: progress, compact: compact,
   hideLoading: hideLoading, showLoading: showLoading, setTitle: setTitle,
   setRealm: setRealm, setShot: setShot, setCollapsed: setCollapsed, isCollapsed: isCollapsed,
+  setDrawer: setDrawer,
   setScaleLabel: setScaleLabel, setPixelMode: setPixelMode, setDither: setDither,
-  setSeed: setSeed, setCount: setCount, showContextLost: showContextLost,
+  setSeed: setSeed, setCount: setCount, setQuality: setQuality, setBake: setBake,
+  showContextLost: showContextLost,
   stats: stats, setHash: setHash, debug: debug, state: state,
   computeLayout: computeLayout, mergeIntent: mergeIntent, latestQueue: latestQueue
 };
