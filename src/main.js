@@ -16,6 +16,7 @@ import { packCloud } from './gen/pack.js';
 import { boundsFromCloud } from './gen/field.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
 import { bakeAOGPU } from './gen/bakeGPU.js';
+import { createPool } from './gen/pool.js';
 import { resolveSunDir } from './render/sky/skyParams.js';
 import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
@@ -74,7 +75,8 @@ var Q = {
   backend: qp.get('backend') === 'webgl' ? 'webgl' : qp.get('backend') === 'webgpu' ? 'webgpu' : null,
   bake: (function () { var b = qp.get('bake'); return b === 'cpu' || b === 'gpu' || b === 'both' ? b : null; })(),
   sunAzimuth: qFloat('sunAzimuth'),
-  sunElevation: qFloat('sunElevation')
+  sunElevation: qFloat('sunElevation'),
+  workers: qp.get('workers') === 'off' ? 0 : 1
 };
 
 /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -404,13 +406,43 @@ function loadCloud(req, token) {
       : 'sampling ' + (emit ? emit.name.replace(/([A-Z])/g, ' $1').toLowerCase().trim() : 'the field');
     UI.progress(0.04 + p * 0.93, label, scene.sub);
   };
-  return build(scene, req.seed, req.count, onProgress,
-    { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir }).then(function (cloud) {
+  var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir };
+  return runBuild(scene, req.seed, req.count, onProgress, bopts).then(function (cloud) {
     if (bakeMode !== 'gpu') return { cloud: cloud, genMs: C.now() - t0 };
     return gpuBakeFlow(scene, cloud, req, sunDir, onProgress).then(function (cloudB) {
       return { cloud: cloudB, genMs: C.now() - t0 };
     });
   });
+}
+
+/* M2c worker pool: shared builders, ordered splice, hash-identical.
+   Falls back to inline single-threaded build on any failure (and when
+   ?workers=off). Pool construction cost is paid once and amortized. */
+var genPool = null;
+function realSpawn(task) {
+  return new Promise(function (resolve, reject) {
+    var w;
+    try {
+      w = new Worker(new URL('./gen/worker.js', import.meta.url), { type: 'module' });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    w.onmessage = function (ev) { resolve(ev.data); try { w.terminate(); } catch (ignore) { /* noop */ } };
+    w.onerror = function (e) { try { w.terminate(); } catch (ignore) { /* noop */ } reject(e); };
+    w.postMessage(task);
+  });
+}
+function runBuild(scene, seed, count, onProgress, opts) {
+  if (Q.workers && typeof Worker !== 'undefined') {
+    try {
+      if (!genPool) genPool = createPool({ workers: 4, spawn: realSpawn });
+      return genPool.build(scene, seed, count, onProgress, opts).catch(function () {
+        return build(scene, seed, count, onProgress, opts);
+      });
+    } catch (e) { /* fall through to inline */ }
+  }
+  return build(scene, seed, count, onProgress, opts);
 }
 
 /* M2a gpu path: scatter the CPU cloud's own positions, bake GPU ao/sh,
@@ -424,7 +456,7 @@ async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress) {
   var gh = await bakeAOGPU(R.three,
     { center: packed.center, normal: packed.normal, count: cloudA.count },
     grid, bounds, 0.5, { sunDir: sunDir, gainG: 1 });
-  var cloudB = await build(scene, req.seed, req.count, onProgress,
+  var cloudB = await runBuild(scene, req.seed, req.count, onProgress,
     { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, gpuNz: gh.noises, sunDir: sunDir });
   window.__bakediff = diffClouds(cloudA, cloudB);
   return cloudB;

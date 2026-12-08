@@ -261,8 +261,11 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
     return new Promise(function (r) { setTimeout(r, 0); });
   };
 
-  /* build(scene, seedText, target, onProgress) -> Promise<cloud> */
-  function build(scene, seedText, target, onProgress, opts) {
+  /* createBuilder: the per-emitter build machinery as a reusable object.
+     M2c runs subsets of emitters in workers and splices on the main thread;
+     build() below is the single-threaded driver over the same object, so both
+     paths share every line of generation logic. */
+  function createBuilder(scene, seedText, target, opts) {
     var B = makeCloud(Math.ceil(target * 1.12));
     B.onWarn = opts && opts.onWarn;
     B.scene = scene;
@@ -301,71 +304,67 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
     }
 
     var qs = quotas(scene.emit, target);
-    var total = 0, i;
-    for (i = 0; i < qs.length; i++) total += qs[i];
 
-    var em = 0;
-    function step() {
-      var t0 = C.now();
-      while (em < scene.emit.length) {
-        var e = scene.emit[em];
-        var q = qs[em];
-        if (q > 0) {
-          var et0 = C.now();
-          var beforeGlobal = B.fillStats.cloned;
-          B.rng = C.mulberry32(C.fnv1a(scene.id + '|' + seedText + '|' + e.name + '|' + target));
-          B.shadow = !!e.shadow;
-          B.aoDetail = e.zone === 'hero';
-          var start = B.count;
-          e.fn(B, q, B.rng);
-          var raw = B.count - start;
-          var refilled = 0, retried = 0;
+    function runEmitter(em) {
+      var e = scene.emit[em];
+      var q = qs[em];
+      if (q > 0) {
+        var et0 = C.now();
+        var beforeGlobal = B.fillStats.cloned;
+        B.rng = C.mulberry32(C.fnv1a(scene.id + '|' + seedText + '|' + e.name + '|' + target));
+        B.shadow = !!e.shadow;
+        B.aoDetail = e.zone === 'hero';
+        var start = B.count;
+        e.fn(B, q, B.rng);
+        var raw = B.count - start;
+        var refilled = 0, retried = 0;
 
-          if (raw < q && typeof e.refill === 'function') {
-            while (raw < q && retried < 4) {
-              var need = q - raw;
-              var rb = B.count;
-              e.refill(B, need, B.rng);
-              var added = B.count - rb;
-              refilled += Math.max(0, added);
-              retried++;
-              B.fillStats.retried++;
-              if (B.count > start + q) B.count = start + q;
-              raw = B.count - start;
-              if (added <= 0) break;
-            }
+        if (raw < q && typeof e.refill === 'function') {
+          while (raw < q && retried < 4) {
+            var need = q - raw;
+            var rb = B.count;
+            e.refill(B, need, B.rng);
+            var added = B.count - rb;
+            refilled += Math.max(0, added);
+            retried++;
+            B.fillStats.retried++;
+            if (B.count > start + q) B.count = start + q;
+            raw = B.count - start;
+            if (added <= 0) break;
           }
-
-          var trimmed = Math.max(0, raw - q);
-          var produced = raw;
-          if (raw > q) B.count = start + q;
-          if (B.count < start + q) {
-            var clonedNow = cloneRange(B, start, start + q);
-            produced += clonedNow;
-            raw += clonedNow;
-          }
-          B.fillStats.perEmitter.push({
-            name: e.name,
-            quota: q,
-            produced: produced,
-            trimmed: trimmed,
-            refilled: refilled,
-            retried: retried,
-            cloned: B.fillStats.cloned - beforeGlobal,
-            ms: C.now() - et0
-          });
-        } else {
-          B.fillStats.perEmitter.push({
-            name: e.name, quota: 0, produced: 0, trimmed: 0,
-            refilled: 0, retried: 0, cloned: 0, ms: 0
-          });
         }
-        em++;
-        if (C.now() - t0 > 12) break;
-      }
-      if (onProgress) onProgress(0.08 + 0.78 * (em / scene.emit.length), em, scene.emit.length);
-      if (em < scene.emit.length) return nextFrame().then(step);
 
+        var trimmed = Math.max(0, raw - q);
+        var produced = raw;
+        if (raw > q) B.count = start + q;
+        if (B.count < start + q) {
+          var clonedNow = cloneRange(B, start, start + q);
+          produced += clonedNow;
+          raw += clonedNow;
+        }
+        B.fillStats.perEmitter.push({
+          name: e.name,
+          quota: q,
+          produced: produced,
+          trimmed: trimmed,
+          refilled: refilled,
+          retried: retried,
+          cloned: B.fillStats.cloned - beforeGlobal,
+          ms: C.now() - et0
+        });
+      } else {
+        B.fillStats.perEmitter.push({
+          name: e.name, quota: 0, produced: 0, trimmed: 0,
+          refilled: 0, retried: 0, cloned: 0, ms: 0
+        });
+      }
+    }
+
+    function finish() {
+      // Deterministic pad stream: the legacy leftover-emitter stream was an
+      // ordering accident; baselines never pad (all cloned: 0), so the
+      // single-threaded hash is unchanged and pooled splices agree by construction.
+      B.rng = C.mulberry32(C.fnv1a(scene.id + '|' + seedText + '|pad|' + target));
       // Safety pad. Normal operation should already be exact, but if every
       // emitter somehow lands short we copy baked points rather than assume a
       // material that the current realm may not define.
@@ -374,10 +373,33 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
 
       B.hash = hashCloud(B);
       B.radHash = digestRad(B);
-      if (onProgress) onProgress(1, scene.emit.length, scene.emit.length);
       return B;
+    }
+
+    return { B: B, qs: qs, runEmitter: runEmitter, finish: finish };
+  }
+
+  /* build(scene, seedText, target, onProgress) -> Promise<cloud> */
+  function build(scene, seedText, target, onProgress, opts) {
+    var builder = createBuilder(scene, seedText, target, opts);
+    var B = builder.B;
+
+    var em = 0;
+    function step() {
+      var t0 = C.now();
+      while (em < scene.emit.length) {
+        builder.runEmitter(em);
+        em++;
+        if (C.now() - t0 > 12) break;
+      }
+      if (onProgress) onProgress(0.08 + 0.78 * (em / scene.emit.length), em, scene.emit.length);
+      if (em < scene.emit.length) return nextFrame().then(step);
+
+      var cloud = builder.finish();
+      if (onProgress) onProgress(1, scene.emit.length, scene.emit.length);
+      return cloud;
     }
     return step();
   }
 
-  export { build, quotas, sortPosition };
+  export { build, createBuilder, quotas, sortPosition };
