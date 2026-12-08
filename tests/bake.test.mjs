@@ -179,11 +179,17 @@ test('shortfall clones carry alb/wx with identical rebuilds', async () => {
   const a = await build(s, 'seed', 12);
   const b = await build(s, 'seed', 12);
   assert.equal(a.count, 12);
+  assert.ok(a.fillStats.cloned > 0, 'clones happened: ' + a.fillStats.cloned);
   assert.deepEqual(Array.from(a.col), Array.from(b.col));
   assert.equal(a.hash, b.hash);
+  // alb.w (mult >= 0.79 by construction) and wx postMul (exactly 1 here)
+  // are structurally nonzero: a missing cloneRange copy leaves zeros and fails.
   for (let i = 0; i < 12; i++) {
-    assert.ok(isFinite(a.alb[i * 4 + 3]) && isFinite(a.wx[i * 4]), 'alb/wx finite at ' + i);
+    assert.ok(a.alb[i * 4 + 3] > 0.5, 'alb mult carried at ' + i);
+    assert.strictEqual(a.wx[i * 4 + 2], 1, 'wx postMul carried at ' + i);
   }
+  assert.deepEqual(Array.from(a.alb), Array.from(b.alb));
+  assert.deepEqual(Array.from(a.wx), Array.from(b.wx));
 });
 
 test('moss weathers the base through build (moved order pin)', async () => {
