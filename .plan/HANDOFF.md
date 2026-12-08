@@ -1,12 +1,12 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **全部完成并绿灯**（M2.1 bake 拆分 → P0 compute 探针 → P1 pack → P2 体素密度场 → M2a `?bake=gpu` + 太阳可动 → M2b GPU noise → M2c worker 池 → M2.4 `?bake` 全接线，终审 fix 已做）：`npm test` 110/110、`lint` 95/95；覆盖率 `cover.mjs` 3/3、`capture.mjs` 9/9 + PIN-OK 9/9、`app-cover` 全矩阵 12/12 + webgl smoke、`bake-compare` PASS（`baselines/bake-compare.json` 已立基线）、`npm run build` 绿。分支 `rekindle-webgpu` 领先 `origin/rekindle-webgpu` 若干提交**未 push**，工作树以 HANDOFF 提交为准保持干净。
+M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯**（M2.1 bake 拆分 → P0 compute 探针 → P1 pack → P2 体素密度场 → M2a `?bake=gpu` + 太阳可动 → M2b GPU noise → M2c worker 池 → M2.4 `?bake` 全接线 → M2 合成补齐：`bakeCloudGPU` 一次 dispatch + CPU hash 先行 + noAO/shadow 掩码 + mask-aware diff）：`npm test` 111/111、`lint` 95/95；覆盖率 `cover.mjs` 3/3、`capture.mjs` 9/9 + PIN-OK 9/9、`app-cover` 全矩阵 CPU 12/12 + GPU 路径 12/12 + webgl smoke、`bake-compare` PASS（`baselines/bake-compare.json` 已按掩码口径重录基线）、`npm run build` 绿。分支 `rekindle-webgpu` 领先 `origin/rekindle-webgpu` 若干提交**未 push**（本计划不 push，由用户决定），工作树以 HANDOFF 提交为准保持干净。
 
 计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
 M1 收尾实施计划 + 账本：`.superpowers/sdd/plans/2026-12-09-m1-closeout-plan.md`，执行记录在同名 workspace `progress.md`。
 设计文档已搬出 repo：`.superpowers/sdd/specs/`（gitignored，不污染仓库；git 历史里还留着）。
-实施计划 + 账本：M1.4/M1.5（`2026-12-08-m1-4-m1-5-plan`）、M1.6（`2026-12-09-m1-6-tiers-plan`）、M1 收尾（`2026-12-09-m1-closeout-plan`，workspace 已删、记录进 git）、M2.1（`2026-12-09-m2-1-bake-split-plan`，workspace 已删）、M2 主体（`2026-12-10-m2-gpu-bake-plan`，workspace 已删）；执行记录在同名 workspace `progress.md`（已删的以 git log 为准）。
+实施计划 + 账本：M1.4/M1.5（`2026-12-08-m1-4-m1-5-plan`）、M1.6（`2026-12-09-m1-6-tiers-plan`）、M1 收尾（`2026-12-09-m1-closeout-plan`，workspace 已删、记录进 git）、M2.1（`2026-12-09-m2-1-bake-split-plan`，workspace 已删）、M2 主体（`2026-12-10-m2-gpu-bake-plan`，workspace 已删）、M2 合成补齐（`2026-12-08-m2-gpu-synthesis-completion-plan`，workspace `.superpowers/sdd/2026-12-08-m2-gpu-synthesis-completion-plan/` 保留到终审后删）；执行记录在同名 workspace `progress.md`（已删的以 git log 为准）。
 M0 结果：`.plan/m0-report.md`。
 
 ## 已完成（已验证）
@@ -31,13 +31,13 @@ M0 结果：`.plan/m0-report.md`。
 
 | 门禁 | 口径 | 当前值 |
 |---|---|---|
-| `npm test` / `lint` | 零依赖 node --test | 110/110；95/95（含 bake 16、field 6、pack 1、worker 3、sky 7、tiers/scale/gate/ui-surface） |
-| `bake-compare.mjs`（M2.4 both 对比） | `?bake=both` erdtree 150k；阈值 = 首次实测 + pad | PASS（meanAbs 0.0269≤0.0369、p95 0.1094≤0.1394、ao 0.2767≤0.2967、sh 0.2947≤0.3147、excludedFAR 8172；基线 `baselines/bake-compare.json`） |
+| `npm test` / `lint` | 零依赖 node --test | 111/111；95/95（含 bake 17、field 6、pack 1、worker 2、sky 7、tiers/scale/gate/ui-surface） |
+| `bake-compare.mjs`（M2.4 both 对比，掩码口径） | `?bake=both` erdtree 150k；阈值 = 实测 + pad；颜色全点、ao 仅非 noAO、sh 仅 shadow 点 | PASS（meanAbs 0.0238≤0.0338、p95 0.1061≤0.1361、ao 0.2767≤0.2967、sh 0.1766≤0.1966、excludedFAR=noAOCount=8172、shadowCount 28814、noAOAoMax=0、nonShadowShMax=0；基线 `baselines/bake-compare.json` 2026-12-08 重录） |
 | `cover.mjs`（probe 直渲） | 150k 主口径 vs `cover-legacy.json` | 3/3 PASS（erdtree hole 0.0313/thin 0.390/mean 0.749；limgrave 0.0502/0.192/0.868；caelid 0.0362/0.182/0.869） |
 | `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，PIN-OK ≤0.02 | 9/9 PASS + 9/9 PIN-OK（erdtree ~0.05-0.08，limgrave ~0.08-0.10，caelid ~0.03-0.04；canvas-vs-RT ≤0.0007） |
-| `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke | 12/12 PASS + webgl smoke PASS；与 probe 路径小数点后 4 位一致 |
+| `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke；`--bake gpu` 全量 | CPU 12/12 PASS + GPU 路径 12/12 PASS + webgl smoke PASS；gpu 覆盖率与 cpu 小数点后 4 位一致（alpha 不受 col 影响）；与 probe 路径小数点后 4 位一致 |
 | `npm run build` | vite，manualChunks | 绿（~650ms） |
-| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (17) / `backend-smoke` (7) / `ui-check` (10) / `bake-smoke` (6) / `smoke-app` | 定向回归 | 全 PASS |
+| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (17) / `backend-smoke` (7) / `ui-check` (10) / `bake-smoke` (8) / `smoke-app` | 定向回归 | 全 PASS |
 
 ## 已知问题 / Deferred（非阻塞，注明归属）
 
@@ -61,14 +61,14 @@ M0 结果：`.plan/m0-report.md`。
 - ~~M1.7 动态分辨率~~（已完成，见上表）
 - ~~M1.8 WebGL2 回退~~（已完成，见上表）
 - ~~M1.9 UI 重设计~~（已完成，见上表）
-- **M2 全部完成**：M2.1 bake 拆分（`bakeTerms/bakeCPU` + `push` 委托 + `alb/wx` + both 分离，bake.test 15 项）；P0 compute 探针（atomicSum 1024/1024 + field3D/fieldMatch TSL-JS 一致）；P1 `packCloud`；P2 体素密度场（JS 参考 + TSL mirror，field.test 6 项）；M2a `?bake=gpu` + 太阳可动（`sunDirFromAzEl/resolveSunDir`，bake-smoke 6 项，app-cover gpu 主口径通过）；M2b GPU noise2 直传（TSL noise2 精确 <1e-5）+ finishPoint nz 接缝（CPU 参考不动）；M2c worker 池（worker.test 3 项，hash 一致，gpu 按 emitter 全局偏移预切片）；M2.4 `?bake` 全接线（`bake-compare.mjs` + `baselines/bake-compare.json`：meanAbs 0.027/p95 0.109/ao 0.277/sh 0.295/excludedFAR 8172，默认 `cpu`）。全门禁绿（含 test:slow 3/3 hash 不变、app-cover 12/12、capture 9/9）。终审 fix：C1 pool gpu 索引按 quota 前缀预切片（RED→GREEN）、C2 缓存键含 bake+sun（hash 变化实证）、I1 bakeGPU 改用 FIXED_SCALE（基线 meanAbs 0.038→0.027 后重录）。
+- **M2 契约完成**（在终审"门禁通过"之上补的 contract 收口，见 `2026-12-08-m2-gpu-synthesis-completion-plan.md`）：M2.1 bake 拆分（`bakeTerms/bakeCPU` + `push` 委托 + `alb/wx` + both 分离）；P0 compute 探针；P1 `packCloud`；P2 体素密度场；M2a `?bake=gpu` + 太阳可动；M2b GPU noise2 直传；M2c worker 池（worker.test 2 项，hash 一致；终审 C1 的 gpu 预切片机制随注入路径删除）；合成补齐：`packCloud` 加 `wpar`（moss/wear/erosion/wetness）+ `bakeAux`（localWet/noAO/shadow/dbl，不入 hash）→ `bakeCloudGPU` 一次 dispatch（cone AO + 7 步太阳透射率 + `finishPointTSL` 与 CPU 同序合成，掩码用 `select`：noAO→ao=1、非 shadow→sh=1，默认 res 0.5）→ CPU hash 先行、GPU 只覆盖显示 `col`（两遍 rebuild/注入路径全删，主线程/worker/pool 的 `gpuAO/gpuSH/gpuNz` 及 `sliceFor` 一并删除）；`finishPoint` 去 `nz` 形参（CPU 始终自算 `noise2`，`localWet` 入返回值）；mask-aware diff（颜色全点、ao 仅非 noAO、sh 仅 shadow 点，masked 点恒为 1：`noAOAoMax=0`、`nonShadowShMax=0`）；`bake-compare.json` 按新口径重录（meanAbs 0.0238/p95 0.1061/ao 0.2767/sh 0.1766/excludedFAR=noAOCount=8172/shadowCount 28814）；`bake=gpu` 与 `bake=cpu` hash 相同（bake-smoke 双页 36C8AFA5 实证）。全门禁绿（含 test:slow 3/3 hash 不变、app-cover CPU 12/12 + GPU 12/12、capture 9/9）。终审 fix（C1/C2/I1）保持有效；C1 的预切片纪律保留在 pool 有序拼接（produced 数组仍按 emitter 顺序 splice）。
 - **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
 - **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。
 - **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。
 
 ## 建议的下一步（按优先级，均为单机）
-1. **M3 设计+计划**：G-buffer 半分辨率加性 pass + resolve + GTAO（三类绘制/运行时阴影采样透射率体/体积雾/mip bloom）；补 M1 欠账（像素画/调试视图/selftest 重写）；GTAO 落地后把 `?bake` 默认从 `cpu` 切到 `gpu`（v4 M2.4 过渡条款）。
+1. **M3 设计+计划**：G-buffer 半分辨率加性 pass + resolve + GTAO（三类绘制/运行时阴影采样透射率体/体积雾/mip bloom）；补 M1 欠账（像素画/调试视图/selftest 重写）；GTAO 落地后把 `?bake` 默认从 `cpu` 切到 `gpu`（v4 M2.4 过渡条款；翻转前提：hash 跨模式相等已由本计划保证，翻转时再加一条 bake-smoke 默认值断言）。在此之前默认保持 `cpu`。
    - **M3 入口验证已绿（2026-12-08，临时探针跑完即删，工作树干净）**：① pass 级双附件 MRT（`PassNode.setMRT(mrt({output,aux}))` + `setBlendMode('aux', ONE/ONE)` + 显式 per-attachment clear）：WebGPU 与 WebGL2 双后端读回完全符合预测（output 常规混合 0.75 / aux 加性累积 0.8），material 级 `mrtNode` 的空 `OutputType` 失败在本设计下不出现；SwiftShader WebGL2 支持 indexed blending（无 compatibility 警告），v4 的 WebGL tier-2 cap 仍保留为政策（无 compute），但 MRT 混合不再是回退理由。② GTAO 输入编码（raw 透视 depth 纹理 + signed view-space 法线 RT，半分辨率，`resolutionScale 0.5→128²`）：法线单位+方向双断言过，天空/掠射地平线/剪影/接触线响应均符合教科书行为，墙根（2cm 处）接触变暗 WebGPU 0.047 / WebGL2 0.144（阈值 0.02）；`samples 4→12` 经 `compileAsync` 重编译干净。M3 注意三事：AO 绝对值后端敏感（同场景接触值差 ~0.1，tuning 按后端分别验）；`rand()` 引入约 ±0.01 run-to-run 抖动（像素级门禁要留 margin 或定种子）；`readRenderTargetPixelsAsync` 读 depth 纹理返回常量填充值（不支持的路径，改从 AO 场反推）。
 2. **push 分支**（rekindle-webgpu 领先 origin 一大截未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
 3. ~~刷新 `baselines/bench.json`~~（已刷新，见上）。
@@ -85,7 +85,7 @@ node tests/visual/smoke-app.mjs  # 真 app boot/cover/bench 冒烟（BOOT/COVER/
 node tests/visual/tiers-smoke.mjs # 档位+动态分辨率（17 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点/renderScale 3 项）
 npm run backend-check           # WebGL2 回退（backend/tier-cap/cover/CPU-sort/q-cap 7 项）
 npm run ui-check                # 抽屉 UI（3 视口+交互+bake seg/b键+零外部字体 10 项）
-node tests/visual/bake-smoke.mjs # M2a gpu 烘焙（__bakediff/sun-latest + rebake/webgl-fallback 6 项）
+node tests/visual/bake-smoke.mjs # M2a gpu 烘焙 + M2 契约（cpu/gpu hash 相等 + noAO/shadow 掩码 + sun-latest + rebake/webgl-fallback 8 项）
 node tests/visual/post-regress.mjs # Review-Focus 回归（resize 均匀/accum 清零/boost 旁路/无 pageerror）
 node tests/visual/composite-scale.mjs # composite 均值缩放（k1 vs k16 tree-crop <6%）
 node tests/visual/sorter-leak.mjs # 重建不泄漏（geometries 回 baseline）
@@ -103,11 +103,11 @@ node tests/visual/min.mjs       # TSL 特性二分试验台
 - 实施计划 + 账本：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`；执行记录在同名 workspace `progress.md`
 - M0 报告：`.plan/m0-report.md`；原始数据：`artifacts/m0/*.json`（`artifacts/` 被 gitignore）
 - 新渲染层：`src/render/{renderer,tiers}.js`（+`R.renderScale/baseW/baseH/setRenderScale`，`pipe.setScaledSize`）、`src/render/splat/{splatBuffers,splatUniforms,splatNodes,splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/{sky,post}/*`（skyParams 含 `sunDirFromAzEl/resolveSunDir` + `over.sunDir`）
-- 新生成层：`src/gen/{sample（+createBuilder）,anim,animNode}.js` + M2：`{bakeTerms,bakeCPU,field,fieldNode,pack,worker,pool}.js`（`bakeTerms` 单一常量表；`bakeCPU` = bakeLight/finishPoint/bakePoint/surfaceKey；`field` = scatterDensity/sampleField/boundsFromCloud/SUN_MARCH；`fieldNode` = TSL compute mirror；`packCloud`；worker 入口 + pool 有序拼接）
+- 新生成层：`src/gen/{sample（+createBuilder）,anim,animNode}.js` + M2：`{bakeTerms,bakeCPU,field,fieldNode,pack,worker,pool}.js`（`bakeTerms` 单一常量表；`bakeCPU` = bakeLight/finishPoint（+localWet）/bakePoint/surfaceKey，无 nz 注入；`field` = scatterDensity/sampleField/boundsFromCloud/SUN_MARCH；`fieldNode` = TSL compute mirror；`packCloud`（+wpar/bakeAux/count）；`bakeGPU` = bakeCloudGPU + finishPointTSL（单 dispatch，输入交错 (alb,wx)+(wpar,aux) 以 fit 8-buffer 上限）；worker 入口 + pool 有序拼接（无 gpu 数组传输））
 - 应用壳：`src/main.js`（+autoScale/`param{quality,bake,sun*}`/`q`/`b` 键 + worker 池 + `?workers=off` + sun-aware 缓存键 + `__bakediff`） + `src/ui/{ui,layout,styles,theme,icons}.js/css` + `src/ui/fonts/*.woff2` + `index.html` + `dev/app.html`（dev 镜像，同体）
 - 门面 dev handle：`R.pipe`、`window.__app.{syncCam,bus,runStartupBenchmark,camera,renderer,queue?}`
-- 测试：`tests/*.test.mjs`（纯逻辑：tiers/scale/gate/bake 16/field/pack/worker/sky/ui-* 等）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,backend-smoke,bake-smoke,bake-compare,ui,post-regress,composite-scale,sorter-leak,probe,min}.mjs`
-- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（M2 全程未变）、`baselines/visual/thresholds.json`（C1 后收紧重录，M1.9 后复测仍过无需重录）、`baselines/bench.json`（2026-12-09 SwiftShader 刷新）、`baselines/bake-compare.json`（2026-12-10 首测+pad：meanAbs 0.027/p95 0.109/ao 0.277/sh 0.295）
+- 测试：`tests/*.test.mjs`（纯逻辑：tiers/scale/gate/bake 17/field 6/pack 1/worker 2/sky/ui-* 等）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,backend-smoke,bake-smoke,bake-compare,ui,post-regress,composite-scale,sorter-leak,probe,min}.mjs`
+- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（M2 全程未变，合成补齐后仍 3/3）、`baselines/visual/thresholds.json`（C1 后收紧重录，M1.9 后复测仍过无需重录）、`baselines/bench.json`（2026-12-09 SwiftShader 刷新）、`baselines/bake-compare.json`（2026-12-08 掩码口径重录：meanAbs 0.0238/p95 0.1061/ao 0.2767/sh 0.1766/excludedFAR=noAOCount=8172/shadowCount 28814/maxes 0）
 - 旧渲染器：`js/*` + `dev/legacy.html`（对照用；M1.5 后可删——尚未删）
 
 ## 注意事项（踩过的坑，别再踩）
@@ -128,7 +128,9 @@ node tests/visual/min.mjs       # TSL 特性二分试验台
 - `artifacts/`、`node_modules/`、`.superpowers/` 已被 gitignore；`baselines/` 会进提交；`dist/` 已忽略（build 产物不进仓）。
 - **单机决策**：覆盖率/性能/视觉门禁只对本机，不做跨机型适配与真机复测（见 v4 §2/§7）。
 - 计划里"主门禁参考 `cover-attribution.json`"的说法已更正：用 `baselines/cover-legacy.json`。
-- **worker pool 传 gpu 预烘焙数组必须按 emitter 预切片**（主线程按 quota 前缀算全局偏移；直接传整数组会让各 worker 从局部 0 开始错位取数，颜色静默全错，覆盖率门禁还查不出来——C1 实锤；pool/reducer 测试必须用位置相关的 gpu 值）。
+- **worker pool 的 gpu 注入路径已随两遍 rebuild 删除**（C1 的"按 emitter 预切片"纪律完成历史使命：当时是主线程按 quota 前缀算全局偏移预切片 gpu 数组；现在 pool 只传 `realm/seed/target/bake/sunDir/indices`，produced 数组按 emitter 顺序 splice；pool 测试保留位置相关值断言传统）。
+- **compute kernel 的 storage buffer 上限是 8（默认 device）**：bakeCloudGPU 输入 vec4 以 (alb,wx)+(wpar,aux) 交错进 2 个 buffer，总共 7 个（pos/nrm/inA/inB/grid/col/dbg）；9 buffer 在 SwiftShader 报 `Binding size ... is zero`（Ruling 7 实锤）。M3 及以后所有 compute kernel 必须按 ≤8 设计。
+- **体素场用 `boundsFromCloud(cloud, 2.0) + res 0.5`，不是 v4 原文的 `scene.bounds + 0.25`**：cloud  bounds 是实际 splat 范围 + 2.0 margin（FAR 也在场内，不用 scene 级大包络换精度）；noAO/shadow 点不靠场外剔除，靠掩码处理（Task 4 口径）。M3 运行时采样同一张透射率体时沿用此约定。
 - **缓存键必须包含一切影响 baked 内容的输入**（realm/seed/count+bake 模式+有效 sun；太阳动了但键不变会命中旧 cloud，出现"太阳盘动了阴影不动"——C2 实锤；断言必须检查 baked 产物变化，不只检查 uniform）。
 - **TSL mirror 与 JS 参考的边界语义必须逐字一致**：`Math.round` half-up 与 `int(floor())` 在负数/`.5` 处不同；clamp（把越界质量堆到边 cell）vs skip（丢弃）会差出 27x——fieldMatch 抓到过；probe 断言要覆盖 border splat。
 - 不要用材质级 `mrtNode` 做 G-buffer（已验证在本后端失败）；M3 走 pass 级 MRT。
