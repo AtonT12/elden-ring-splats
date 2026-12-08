@@ -2,7 +2,7 @@
    Renders a real cloud with the new splat material and reports everything the
    plan's M0 list asks for. Results land on window.__probe. */
 import * as THREE from 'three/webgpu';
-import { Fn, instanceIndex, mrt, textureStore, texture3D, uniform, vec2, vec3, vec4, float, uv, screenUV } from 'three/tsl';
+import { Fn, instanceIndex, mrt, textureStore, texture3D, texture3DLoad, uniform, vec2, vec3, vec4, ivec3, float, uv, screenUV, storage, atomicAdd, uint, Loop } from 'three/tsl';
 import { build } from '../src/gen/sample.js';
 import { sdf } from '../src/art/sdf/index.js';
 import { camera as camMod } from '../src/camera/camera.js';
@@ -634,6 +634,59 @@ await step('storage3D', async () => {
   renderer.render(s2, c2);
   const b = await renderer.readRenderTargetPixelsAsync(rt2, 4, 4, 1, 1);
   return [0, 1, 2].map((k) => +THREE.DataUtils.fromHalfFloat(b[k]).toFixed(3));
+});
+
+/* ---------- u32 atomicAdd scatter (M2.2 field-scatter primitive) ---------- */
+await step('atomicSum', async () => {
+  if (renderer.backend && renderer.backend.isWebGLBackend === true) return 'skipped (webgl backend)';
+  const N = 1024;
+  const attr = new THREE.StorageBufferAttribute(new Uint32Array(1), 1, Uint32Array);
+  const atomic = storage(attr, 'uint', 1).toAtomic();
+  const scatter = Fn(() => {
+    atomicAdd(atomic.element(uint(0)), uint(1));
+  })().compute(N, [64]);
+  renderer.compute(scatter);
+  const arr = new Uint32Array(await renderer.getArrayBufferAsync(attr));
+  if (arr[0] !== N) throw new Error('atomic sum mismatch: ' + arr[0] + ' !== ' + N);
+  return { sum: arr[0], invocations: N };
+});
+
+/* ---------- Storage3DTexture exact roundtrip (M2.2 field primitive) ----------
+   The older storage3D step above writes a 1D line but samples another slice,
+   so it can only ever read zeros — kept as history. This step writes every
+   voxel of an 8^3 field and reads exact texels back via texture3DLoad. */
+await step('field3D', async () => {
+  if (renderer.backend && renderer.backend.isWebGLBackend === true) return 'skipped (webgl backend)';
+  const S = 8;
+  const tex = new THREE.Storage3DTexture(S, S, S);
+  tex.type = THREE.FloatType;
+  const write = Fn(() => {
+    Loop({ start: 0, end: S, type: 'int', name: 'px', condition: '<' }, ({ px }) => {
+      Loop({ start: 0, end: S, type: 'int', name: 'py', condition: '<' }, ({ py }) => {
+        Loop({ start: 0, end: S, type: 'int', name: 'pz', condition: '<' }, ({ pz }) => {
+          const coords = ivec3(px, py, pz);
+          textureStore(tex, coords, vec4(float(px).div(S), float(py).div(S), float(pz).div(S), float(1)));
+        });
+      });
+    });
+  })().compute(1);
+  renderer.compute(write);
+  const outAttr = new THREE.StorageBufferAttribute(new Float32Array(3 * 4), 4, Float32Array);
+  const outWrite = storage(outAttr, 'vec4', 3);
+  const read = Fn(() => {
+    outWrite.element(uint(0)).assign(texture3DLoad(tex, ivec3(0, 0, 0)));
+    outWrite.element(uint(1)).assign(texture3DLoad(tex, ivec3(7, 7, 7)));
+    outWrite.element(uint(2)).assign(texture3DLoad(tex, ivec3(4, 4, 4)));
+  })().compute(1);
+  renderer.compute(read);
+  const arr = new Float32Array(await renderer.getArrayBufferAsync(outAttr));
+  const expect = [0, 0, 0, 1, 7 / 8, 7 / 8, 7 / 8, 1, 0.5, 0.5, 0.5, 1];
+  for (let i = 0; i < 12; i++) {
+    if (Math.abs(arr[i] - expect[i]) > 1e-6) {
+      throw new Error('3D roundtrip mismatch at ' + i + ': ' + arr[i] + ' !== ' + expect[i]);
+    }
+  }
+  return { voxels: S * S * S, exact: true };
 });
 
 /* ---------- frame timing ---------- */
