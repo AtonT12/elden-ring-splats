@@ -178,6 +178,9 @@ async function boot() {
   } else {
     initialQuality = window.innerWidth >= 1100 ? 3 : 2;
   }
+  /* WebGL2 fallback caps at tier 2 (M1.8); the facade clamps too, this keeps
+     the boot label honest without a relayout round-trip. */
+  if (R.diagnose().backend === 'webgl2') initialQuality = Math.min(initialQuality, 2);
   R.setQuality(initialQuality);
   R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : Q.view === 'cover' ? 4 : 0;
   var startPixel = qp.get('pa') === '1';
@@ -826,7 +829,11 @@ function autoQuality(now) {
   app.lowFor = r.lowFor;
   app.highFor = r.highFor;
   if (!r.action) return;
-  R.setQuality(R.quality + (r.action === 'down' ? -1 : 1));
+  var next = R.quality + (r.action === 'down' ? -1 : 1);
+  /* WebGL2 fallback never steps above tier 2 (facade clamps too; this skips
+     the pointless relayout). */
+  if (R.diagnose().backend === 'webgl2' && next > 2) return;
+  R.setQuality(next);
   UI.setScaleLabel(S.pixelArt, R.quality, S.px);
   relayout();
 }

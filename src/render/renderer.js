@@ -135,6 +135,8 @@ export async function init(canvas, opts = {}) {
   };
 
   R.setQuality = (q) => {
+    /* WebGL2 fallback caps at tier 2 (M1.8): no GPU sort/bake above it. */
+    if (isGL && q > 2) q = 2;
     R.quality = clampQuality(q);
     /* Scale number resets with the tier; sizing follows on relayout(). */
     R.renderScale = 1;
