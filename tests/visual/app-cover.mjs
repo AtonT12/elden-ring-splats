@@ -2,8 +2,11 @@
    with the §2 main口径 (internal 1600x900, quality 3, count 150000,
    seed aster, hero shot, freeze=1) measures ?cover=1 through the facade's
    accumRT readback, gated vs baselines/cover-legacy.json.
-   Usage: node tests/visual/app-cover.mjs [--realm erdtree] [--counts 50000,150000]
-   150k gates; 50k records vs artifacts/m0/app-cover-legacy.json (warn-only).
+   M1.6: --quality N[,..] adds the tier dimension (default 0,1,2,3).
+   150k gates every listed tier (q2+q3 strict §2 limits, q0+q1 relaxed x2);
+   50k is recorded-only at q3 (legacy-ref comparison).
+   Usage: node tests/visual/app-cover.mjs [--realm erdtree] [--counts 50000,150000] [--quality 0,1,2,3]
+   Full matrix ≈ 40 min; iterate with --realm/--quality subsets.
    Also boots ?backend=webgl once (asserts ready + webgl2 backend, no pixels). */
 import fs from 'node:fs';
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
@@ -21,6 +24,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 const REALMS = args.realm ? [args.realm] : ['erdtree', 'limgrave', 'caelid'];
 const COUNTS = (args.counts || '50000,150000').split(',').map(Number);
+const QUALITIES = (args.quality || '0,1,2,3').split(',').map(Number);
 const gate = JSON.parse(fs.readFileSync('baselines/cover-legacy.json', 'utf8'));
 
 const { server, base } = await startServer();
@@ -31,26 +35,32 @@ try {
   for (const realm of REALMS) {
     out.cover[realm] = {};
     for (const count of COUNTS) {
-      const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=3&cover=1`;
-      const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
-      try {
-        await waitReady(page, 240000);
-        await page.waitForFunction((r) => window.__cover && window.__cover[r], realm, { timeout: 240000 });
-        const cov = await page.evaluate((r) => window.__cover[r], realm);
-        out.cover[realm][count] = cov;
-        if (count === 150000) {
-          const { ok, holeLim, thinLim } = gateCheck(cov, gate.realms[realm]);
-          console.log(`${ok ? 'PASS' : 'FAIL'} ${realm} ${count} hole=${cov.hole.toFixed(4)} (lim ${holeLim.toFixed(4)}) thin=${cov.thin.toFixed(4)} (lim ${thinLim.toFixed(4)}) mean=${cov.mean.toFixed(4)}`);
-          if (!ok) failed++;
-        } else {
-          console.log(`INFO ${realm} ${count} hole=${cov.hole.toFixed(4)} thin=${cov.thin.toFixed(4)} mean=${cov.mean.toFixed(4)} (recorded only)`);
+      /* 50k stays recorded-only at q3 (legacy-ref comparison); tiers gate at 150k. */
+      const qs = count === 150000 ? QUALITIES : [3];
+      for (const q of qs) {
+        const key = count === 150000 ? `q${q}` : 'q3-50k';
+        const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=${q}&cover=1`;
+        const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
+        try {
+          await waitReady(page, 240000);
+          await page.waitForFunction((r) => window.__cover && window.__cover[r], realm, { timeout: 240000 });
+          const cov = await page.evaluate((r) => window.__cover[r], realm);
+          out.cover[realm][key] = cov;
+          if (count === 150000) {
+            const relaxed = q < 2;
+            const { ok, holeLim, thinLim } = gateCheck(cov, gate.realms[realm], relaxed);
+            console.log(`${ok ? 'PASS' : 'FAIL'} ${realm} ${count} q${q}${relaxed ? ' (relaxed)' : ''} hole=${cov.hole.toFixed(4)} (lim ${holeLim.toFixed(4)}) thin=${cov.thin.toFixed(4)} (lim ${thinLim.toFixed(4)}) mean=${cov.mean.toFixed(4)}`);
+            if (!ok) failed++;
+          } else {
+            console.log(`INFO ${realm} ${count} q${q} hole=${cov.hole.toFixed(4)} thin=${cov.thin.toFixed(4)} mean=${cov.mean.toFixed(4)} (recorded only)`);
+          }
+        } catch (err) {
+          out.cover[realm][key] = { error: String(err && err.message || err) };
+          console.log(`FAIL ${realm} ${count} q${q} ${String(err && err.message || err)}`);
+          if (count === 150000) failed++;
+        } finally {
+          await ctx.close();
         }
-      } catch (err) {
-        out.cover[realm][count] = { error: String(err && err.message || err) };
-        console.log(`FAIL ${realm} ${count} ${String(err && err.message || err)}`);
-        if (count === 150000) failed++;
-      } finally {
-        await ctx.close();
       }
     }
   }
