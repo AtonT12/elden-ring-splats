@@ -689,6 +689,43 @@ await step('field3D', async () => {
   return { voxels: S * S * S, exact: true };
 });
 
+/* ---------- TSL density-field mirror check (M2.2 fieldNode) ----------
+   JS reference (field.js) vs compute scatter on identical synthetic points.
+   Throws on mismatch beyond the fixed-point budget — this is the gate. */
+await step('fieldMatch', async () => {
+  if (renderer.backend && renderer.backend.isWebGLBackend === true) return 'skipped (webgl backend)';
+  const { scatterDensity, FIXED_SCALE } = await import('../src/gen/field.js');
+  const { scatterDensityGPU } = await import('../src/gen/fieldNode.js');
+  const pts = {
+    center: new Float32Array([0, 0, 0, 0.2, 0.1, -0.3, -0.4, 0.5, 0.2, 0.6, -0.6, 0.6]),
+    rad: new Float32Array([0.5, 0.3, 0.2, 0.4]),
+    alp: new Float32Array([1.0, 0.8, 0.6, 1.0])
+  };
+  const bounds = { min: [-1, -1, -1], max: [1, 1, 1] };
+  const ref = scatterDensity(pts, bounds, 0.25);
+  const gpu = await scatterDensityGPU(renderer, pts, bounds, 0.25);
+  if (gpu.nx !== ref.nx || gpu.ny !== ref.ny || gpu.nz !== ref.nz) {
+    throw new Error('grid mismatch ' + [gpu.nx, gpu.ny, gpu.nz] + ' vs ' + [ref.nx, ref.ny, ref.nz]);
+  }
+  const Q = 1 / FIXED_SCALE;
+  let maxRel = 0, maxAbs = 0, checked = 0;
+  for (let i = 0; i < ref.field.length; i++) {
+    if (ref.field[i] === 0) {
+      if (gpu.field[i] !== 0) throw new Error('gpu nonzero where ref zero at ' + i);
+      continue;
+    }
+    checked++;
+    maxAbs = Math.max(maxAbs, Math.abs(gpu.field[i] - ref.field[i]));
+    if (ref.field[i] >= 50 * Q) {
+      maxRel = Math.max(maxRel, Math.abs(gpu.field[i] - ref.field[i]) / ref.field[i]);
+    }
+  }
+  if (checked === 0) throw new Error('no taps covered');
+  if (maxRel >= 0.01) throw new Error('relative error ' + maxRel);
+  if (maxAbs > Q) throw new Error('absolute error ' + maxAbs + ' exceeds quantum ' + Q);
+  return { taps: checked, maxRel: +maxRel.toFixed(5), maxAbs: +maxAbs.toExponential(2) };
+});
+
 /* ---------- frame timing ---------- */
 await step('frameMs', async () => {
   const N = 20;
