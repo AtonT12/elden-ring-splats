@@ -35,7 +35,17 @@ v4 M1.6 让画质档位真实可用：手动 `?quality=N` 瞬间切换渲染旋�
 
 - 采用 A；count 上限 deferred 到 M2。
 
-## 留给 builder
+## 留给 builder（已决，2026-12-08 builder-check 后；均为我的调用）
 
-- 启动基准的具体帧数/取均值方式；档位表数值照抄 v4 §7 q0–q3；q0–q2 的 2× 规则比较基准取 q2 同 count。
-- `setResolutionScale` 死代码不动（M1.7 再 spec，reviewer M1 已记账）。
+- 模块边界：`tiers.js` 纯数据+纯函数（档位表、`clampQuality`、`sortHzFor`、`autoStep` reducer），零依赖可 `node --test` import；副作用留在 `renderer.js`（`setQuality` 只做查表+写 uniform，保持 `R.*` 面不变）和 `main.js`（状态+relayout）。
+- sortHz：档位 Hz 取 v4 §7 数字（8/10/15/20），后端跟 `?backend` 走（M1.8 事）；生效链：主循环节流用“显式 `?sortHz` 优先否则档位值”，`R.sort(cam,time,hz=档位值)` 透传给 `sorter.update`；pipeline 内部 update 保持默认。
+- 启动基准：首次 cloud 落地 + hero 固定后、wakeLoop 前，仅首启跑；1 次 warmup draw + 12 次计时 draw（不 readback，相对吞吐，SwiftShader 上 readback 主导耗时故只做相对比较）；均值 >22ms 从 initialQuality 降一档、<8ms 升一档；`?quality/?bench/?cover` 各有流程时跳过（`?quality` 固定档并关闭自动，v4 原文）。
+- autoQuality：`tiers.js` 导出无状态 `autoStep({fps,elapsed,quality,lowFor,highFor,paused})`；`lowFor/highFor/lastAutoAt` 状态、`relayout/setScaleLabel` 副作用、`wakeLoop` 清零与 paused/hidden 短帧忽略全部保留在 main.js 现有代码路径。
+- 用户开关：不新增 toggle；`features.dof/bloom`（`?dof=0/?bloom=0`）赢档位值（现状已成立，测试只 pin 住）；反向冲突不存在（没有显式 ON 开关）。
+- `setQuality` 契约：只改数值+uniform，不 resize 不 reset；resize+reset 统一走现有 `relayout()` 路径（boot/autoQuality/手动一致）；测试断言单调 `setQuality` 不动 canvas/RT 尺寸。
+- `setResolutionScale` 死代码不动（M1.7 再 spec）。
+- 档位覆盖率矩阵与阻塞策略：**已定（用户 2026-12-08）：全矩阵阻塞**。
+  `app-cover --quality` 跑 3 realm × q0–q3 @150k 全阻塞；q3 按 §2 主口径，
+  q0–q2 按放宽口径（hole/thin 限取主口径 2× 与 §2 档位规则的较宽者）；
+  density 取 shipped 默认（150k 下各 realm 固定，无需 pin）；mean 不 gate。
+  全矩阵约 40 分钟，只在门禁时跑，日常用 `--realm/--quality` 抽测。
