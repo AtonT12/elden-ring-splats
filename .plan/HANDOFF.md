@@ -42,7 +42,7 @@ M0 结果：`.plan/m0-report.md`。
 
 - **M1 欠账（M3 之前补齐）**：像素画路径（`pa/px/dith` + 16 色 Bayer）；调试视图 0–3 + `splatView`；静态累积完整语义；selftest 的 DOM 断言按 §8.6 更新。
 - **天空/曝光（M3 抛光）**：limgrave 月亮不在 hero 框内（v4 只保太阳盘）；新图比 legacy 暗（G 通道残差 ~-12%，边缘团块已随 C1 修复消失大半）；legacy mean 仍高一截。
-- **`sunAzimuth/sunElevation` 已解析暂无效果**（等 M2a 太阳可动）。
+- **`sunAzimuth/sunElevation` 已解析暂无效果**（M2a 已接通：抽屉滑杆/`?sunAzimuth|sunElevation` 驱动 bake+sky+透射率体，debounced 重建）。
 - **`window.__app.{syncCam,bus,runStartupBenchmark}` + `R.pipe`**：dev/testing handle，应用代码走 `R.*` 面（facade 注释已标）。
 - **`uSkyTime` 写不用**（留给 M4 粒子/TAAU，不在本轮加行为）。
 - **`setResolutionScale` 死代码**（M1.7 再 spec；reviewer M1 记账）。
@@ -60,18 +60,17 @@ M0 结果：`.plan/m0-report.md`。
 - ~~M1.7 动态分辨率~~（已完成，见上表）
 - ~~M1.8 WebGL2 回退~~（已完成，见上表）
 - ~~M1.9 UI 重设计~~（已完成，见上表）
-- **M2.1 bake 拆分已完成**：`src/gen/{bakeTerms,bakeCPU}.js` + `B.push` 委托 + `alb/wx` 常驻 + `both` 模式 `aoCPU/shCPU` 分离；`tests/bake.test.mjs` 12 项；`test:slow` 3/3（hash.json 不变）。M2.2 起：3D 密度场/AO/透射率体/compute 合成。
-- **M2 GPU 烘焙（M2.2 起）**：3D 密度场（hash 不变，RNG 顺序 `jit` 先行）；3D 密度场 + 锥形 AO + 太阳透射率体 + compute 合成（公式对齐 M2.1）；`?bake=cpu|gpu|both` + `bake-compare.mjs`；M2c Worker 池（hash 一致）；过渡期默认 `cpu`。
+- **M2 全部完成**：M2.1 bake 拆分（`bakeTerms/bakeCPU` + `push` 委托 + `alb/wx` + both 分离，bake.test 15 项）；P0 compute 探针（atomicSum 1024/1024 + field3D/fieldMatch TSL-JS 一致）；P1 `packCloud`；P2 体素密度场（JS 参考 + TSL mirror，field.test 6 项）；M2a `?bake=gpu` + 太阳可动（`sunDirFromAzEl/resolveSunDir`，gpu bake-smoke 5 项，app-cover gpu 主口径通过）；M2b GPU noise2 直传 + finishPoint nz 接缝（CPU 参考不动）；M2c worker 池（worker.test 2 项，hash 一致）；M2.4 `?bake` 全接线（`bake-compare.mjs` + `baselines/bake-compare.json`：meanAbs 0.038/p95 0.143/ao 0.277/sh 0.295/excludedFAR 8172，默认 `cpu`）。全门禁绿（含 test:slow 3/3 hash 不变、app-cover 12/12、capture 9/9）。
 - **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
 - **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。
 - **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。
 
 ## 建议的下一步（按优先级，均为单机）
-1. **M2 设计+计划**：先做 `bakeCPU.js` 拆分设计（M2.1，hash 不变是硬约束，RNG `jit` 先行）；M1 收尾终审（本计划自带 whole-branch reviewer，一次即可）。
+1. **M3 设计+计划**：G-buffer 半分辨率加性 pass + resolve + GTAO（三类绘制/运行时阴影采样透射率体/体积雾/mip bloom）；补 M1 欠账（像素画/调试视图/selftest 重写）；M2 收尾终审（本计划自带 whole-branch reviewer，一次即可）。
 2. **push 分支**（rekindle-webgpu 领先 origin 一大截未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
 3. ~~刷新 `baselines/bench.json`~~（已刷新，见上）。
-4. M2（M2 开始前本计划自带一次全分支终审）。
+4. M3（M3 开始前建议先做一次全分支终审，M2 改动面大：gen 拆分/worker/TSL bake）。
 
 ## 常用命令
 ```

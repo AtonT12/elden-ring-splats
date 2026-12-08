@@ -61,6 +61,23 @@ try {
       return window.__app.renderer.quality;
     });
     check('bus-param-quality', q === 1, `quality=${q}`);
+    // bake seg switches mode; b key cycles cpu -> gpu -> both (drawer first)
+    await page.keyboard.press('h');
+    await page.waitForFunction(() => !document.getElementById('drawer').hasAttribute('inert'), null, { timeout: 10000 });
+    await page.locator('#bake [data-bake="gpu"]').click();
+    await page.waitForFunction(() => window.__app.app.bakePref === 'gpu', null, { timeout: 10000 });
+    const bake1 = await page.evaluate(() => ({
+      pref: window.__app.app.bakePref,
+      out: document.getElementById('bake-out').textContent
+    }));
+    check('bake-seg-switches', bake1.pref === 'gpu' && bake1.out === 'GPU', JSON.stringify(bake1));
+    await page.keyboard.press('b');
+    await page.waitForFunction(() => window.__app.app.bakePref === 'both', null, { timeout: 10000 });
+    const bake2 = await page.evaluate(() => ({
+      pref: window.__app.app.bakePref,
+      out: document.getElementById('bake-out').textContent
+    }));
+    check('bake-b-key-cycles', bake2.pref === 'both' && bake2.out === 'BOTH', JSON.stringify(bake2));
     const errs = [];
     page.on('pageerror', () => {});
     check('drawer-has-quality-readout',

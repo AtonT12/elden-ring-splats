@@ -1,0 +1,19 @@
+{
+  "capturedAt": "2026-12-08T09:58:30.360Z",
+  "realm": "erdtree",
+  "count": 150000,
+  "measured": {
+    "meanAbs": 0.03833210393135124,
+    "p95": 0.1426638619353374,
+    "aoMean": 0.2767199266025423,
+    "shMean": 0.29470713367376206,
+    "excludedFAR": 8172
+  },
+  "threshold": {
+    "meanAbs": 0.04833210393135124,
+    "p95": 0.1726638619353374,
+    "aoMean": 0.2967199266025423,
+    "shMean": 0.3147071336737621
+  },
+  "note": "first-measurement padding (SwiftShader, single machine); re-measure deliberately with --record"
+}

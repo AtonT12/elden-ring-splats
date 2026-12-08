@@ -17,6 +17,7 @@ import { boundsFromCloud } from './gen/field.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
 import { bakeAOGPU } from './gen/bakeGPU.js';
 import { createPool } from './gen/pool.js';
+import { materials } from './art/materials.js';
 import { resolveSunDir } from './render/sky/skyParams.js';
 import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
@@ -408,9 +409,9 @@ function loadCloud(req, token) {
   };
   var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir };
   return runBuild(scene, req.seed, req.count, onProgress, bopts).then(function (cloud) {
-    if (bakeMode !== 'gpu') return { cloud: cloud, genMs: C.now() - t0 };
-    return gpuBakeFlow(scene, cloud, req, sunDir, onProgress).then(function (cloudB) {
-      return { cloud: cloudB, genMs: C.now() - t0 };
+    if (bakeMode === 'cpu') return { cloud: cloud, genMs: C.now() - t0 };
+    return gpuBakeFlow(scene, cloud, req, sunDir, onProgress, bakeMode === 'both').then(function (res) {
+      return { cloud: res.cloud, genMs: C.now() - t0 };
     });
   });
 }
@@ -445,10 +446,11 @@ function runBuild(scene, seed, count, onProgress, opts) {
   return build(scene, seed, count, onProgress, opts);
 }
 
-/* M2a gpu path: scatter the CPU cloud's own positions, bake GPU ao/sh,
-   then rebuild deterministically with preloaded ao/sh (two-pass gen;
-   the hash stays the CPU one, recorded before this runs). */
-async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress) {
+/* M2a/M2.4 gpu paths: scatter the CPU cloud's own positions, bake GPU
+   ao/sh (+M2b noises), then rebuild deterministically with preloaded values
+   (two-pass gen; the hash stays the CPU one, recorded before this runs).
+   forCompare (both-mode): display the CPU reference, record full diffs. */
+async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress, forCompare) {
   var packed = packCloud(cloudA);
   var bounds = boundsFromCloud(cloudA, 2.0);
   var grid = await scatterDensityGPU(R.three,
@@ -458,8 +460,55 @@ async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress) {
     grid, bounds, 0.5, { sunDir: sunDir, gainG: 1 });
   var cloudB = await runBuild(scene, req.seed, req.count, onProgress,
     { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, gpuNz: gh.noises, sunDir: sunDir });
+  if (forCompare) {
+    window.__bakediff = diffCloudsFull(scene, cloudA, gh, cloudB);
+    return { cloud: cloudA, diff: window.__bakediff };
+  }
   window.__bakediff = diffClouds(cloudA, cloudB);
-  return cloudB;
+  return { cloud: cloudB, diff: window.__bakediff };
+}
+
+/* M2.4 both-mode comparison: per-point CPU-vs-GPU ao/sh + color diffs.
+   noAO-material splats (FAR/MIST/HAZE: CPU skips macro AO, GPU would not —
+   v4 §12.5) are counted into excludedFAR and left out of the means. */
+function diffCloudsFull(scene, a, gh, b) {
+  var table = materials.normalize(scene.mats);
+  var noAO = {};
+  for (var k in scene.mats) {
+    if (scene.mats[k] && scene.mats[k].noAO) {
+      var id = table.byKey[k] && table.byKey[k].id;
+      if (id !== undefined) noAO[id] = 1;
+    }
+  }
+  var n = Math.min(a.count, b.count), diffs = [], aoD = [], shD = [], sum = 0, aoSum = 0, shSum = 0, excl = 0;
+  for (var i = 0; i < n; i++) {
+    if (noAO[a.mat[i]]) { excl++; continue; }
+    var da = Math.abs(a.aoCPU[i] - gh.ao[i]);
+    var ds = Math.abs(a.shCPU[i] - gh.sh[i]);
+    aoSum += da; shSum += ds;
+    aoD.push(da); shD.push(ds);
+    if (i % 7 === 0) {
+      var d = (Math.abs(a.col[i * 3] - b.col[i * 3]) +
+        Math.abs(a.col[i * 3 + 1] - b.col[i * 3 + 1]) +
+        Math.abs(a.col[i * 3 + 2] - b.col[i * 3 + 2])) / 3;
+      sum += d;
+      diffs.push(d);
+    }
+  }
+  function pct(arr, q) {
+    if (!arr.length) return 0;
+    arr.sort(function (x, y) { return x - y; });
+    return arr[Math.floor(arr.length * q)];
+  }
+  return {
+    mode: 'both',
+    meanAbs: diffs.length ? sum / diffs.length : 0,
+    p95: pct(diffs, 0.95),
+    aoMean: aoD.length ? aoSum / aoD.length : 0,
+    shMean: shD.length ? shSum / shD.length : 0,
+    excludedFAR: excl,
+    count: n
+  };
 }
 
 function diffClouds(a, b) {
