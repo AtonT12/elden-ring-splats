@@ -24,7 +24,7 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
       wx: new Float32Array(cap * 4),    // mossAmt, dustAmt, postMul, glowG (M2.1)
       aoCPU: null, shCPU: null,         // separate ao/sh, only when bake === 'both' (M2.4)
       bakeMode: 'cpu',
-      gpuAO: null, gpuSH: null, // pre-baked GPU ao/sh (M2a gpu path only)
+      gpuAO: null, gpuSH: null, gpuNz: null, // pre-baked GPU ao/sh/noises (M2a/M2b gpu path only)
       mat: new Uint16Array(cap),
       rng: Math.random,
       scene: null, macro: null, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
@@ -100,7 +100,8 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
         var L0 = bakeLight(B, P, m);
         ao = L0.ao; sh = L0.sh;
       }
-      var F = finishPoint(B, P, m, c0, key, ao, sh);
+      var F = finishPoint(B, P, m, c0, key, ao, sh,
+        B.gpuNz ? { low: B.gpuNz[i * 3], high: B.gpuNz[i * 3 + 1], ero: B.gpuNz[i * 3 + 2] } : null);
       var cr = F.r, cg = F.g, cb = F.b;
       var mossAmt = F.mossAmt, dustAmt = F.dustAmt, postMul = F.postMul;
 
@@ -281,6 +282,7 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
     B.bakeMode = (opts && opts.bake) || 'cpu';
     B.gpuAO = (opts && opts.gpuAO) || null;
     B.gpuSH = (opts && opts.gpuSH) || null;
+    B.gpuNz = (opts && opts.gpuNz) || null;
     if (B.bakeMode === 'both') {
       B.aoCPU = new Float32Array(B.cap);
       B.shCPU = new Float32Array(B.cap);

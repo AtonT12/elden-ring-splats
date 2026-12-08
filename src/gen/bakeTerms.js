@@ -19,3 +19,12 @@ export var STRATA = { freq: 0.28, warpAmp: 0.65, warpSeed: 97, bandFreq: 5.2, de
 
 /* Bark fluting around the Y axis. */
 export var BARK = { flutes: 22.0, yFreq: 0.9, nFreq: 3.0, nYFreq: 0.4, nSeed: 51, nAmp: 1.6, depth: 0.22, gain: 0.28 };
+
+/* Weathering noise call sites (M2b): x = px*fx + ox, z = pz*fz + oz, seed.
+   JS (finishPoint) and TSL (bakeGPU) read this one table so the two paths
+   cannot drift. */
+export var WEATHER_NOISE = {
+  low: { fx: 0.31, ox: 1.7, fz: 0.27, oz: -2.3, seed: 311 },
+  high: { fx: 1.17, ox: -4.1, fz: 1.13, oz: 7.7, seed: 503 },
+  ero: { fx: 0.74, ox: 8.3, fz: 0.69, oz: -5.6, seed: 701 }
+};

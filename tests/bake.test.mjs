@@ -239,3 +239,23 @@ test('finishPoint with injected ao/sh equals bakePoint (M2a split)', () => {
   const G = finishPoint(mkB(), P, P.m, P.c0, key, 0.5, 0.8);
   assert.ok(G.r < r1.r && G.r > 0, 'dimmer with weaker light: ' + G.r);
 });
+
+test('finishPoint honors precomputed noises (nz seam for the GPU path)', () => {
+  const P = pt({ m: fakeM({ moss: 1, wear: 0.5 }) });
+  const key = surfaceKey([0, 1, 0], 0, 1, 0, false);
+  const mkB = () => fakeB({ weather: {}, weatherMoss: [0.1, 0.2, 0.3], weatherDust: [0.4, 0.3, 0.2] });
+  const ref = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, null);
+  // wrong noises must move the output (seam is live, not ignored)
+  const G = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, { low: 0.999, high: 0.999, ero: 0.999 });
+  assert.ok(Math.abs(G.r - ref.r) > 1e-6, 'nz=0.999 must differ: ' + G.r + ' vs ' + ref.r);
+  // float32-rounded true noises must match to < 1e-6 (seam is exact)
+  const C2 = C;
+  const nz = {
+    low: Math.fround(C2.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311)),
+    high: Math.fround(C2.noise2(0 * 1.17 - 4.1, 0 * 1.13 + 7.7, 503)),
+    ero: Math.fround(C2.noise2(0 * 0.74 + 8.3, 0 * 0.69 - 5.6, 701))
+  };
+  const H = finishPoint(mkB(), P, P.m, P.c0, key, 1, 1, nz);
+  assert.ok(Math.abs(H.r - ref.r) < 1e-6 && Math.abs(H.mult - ref.mult) < 1e-9,
+    'f32 noises match: ' + H.r + ' vs ' + ref.r);
+});

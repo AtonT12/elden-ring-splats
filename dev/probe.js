@@ -780,6 +780,56 @@ await step('bakeMatch', async () => {
   if (!(shad.sh[0] < open.sh[0] - 0.05)) throw new Error('blocked sh did not drop: ' + shad.sh[0]);
   const side = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [1, 0, 0], gainG: 1 });
   if (!(side.sh[0] > shad.sh[0] + 0.05)) throw new Error('side sun should be less blocked: ' + side.sh[0]);
+  // (d) TSL noise2 == JS noise2 exactly (port proof; includes negatives)
+  const { noise2Node } = await import('../src/gen/bakeGPU.js');
+  const spots = [[1.7, -2.3, 311], [-4.1, 7.7, 503], [8.3, -5.6, 701], [0, 0, 0], [-0.5, -0.5, 12345], [100.25, -300.7, 99999]];
+  {
+    const { storage } = await import('three/tsl');
+    const outN = new THREE.StorageBufferAttribute(new Float32Array(spots.length * 4), 4);
+    const outW = storage(outN, 'vec4', spots.length);
+    const nk = Fn(() => {
+      for (let k = 0; k < spots.length; k++) {
+        outW.element(uint(k)).assign(vec4(noise2Node(float(spots[k][0]), float(spots[k][1]), uint(spots[k][2])), 0, 0, 1));
+      }
+    })().compute(1, [1]);
+    renderer.compute(nk);
+    const nb = new Float32Array(await renderer.getArrayBufferAsync(outN));
+    const { noise2 } = await import('../src/core/index.js').then((m) => ({ noise2: m.C.noise2 }));
+    let worstN = 0;
+    for (let k = 0; k < spots.length; k++) {
+      const expect = noise2(spots[k][0], spots[k][1], spots[k][2]);
+      worstN = Math.max(worstN, Math.abs(nb[k * 4] - expect));
+    }
+    outN.dispose();
+    if (!(worstN < 1e-5)) throw new Error('noise2 port mismatch: ' + worstN);
+  }
+  // (e) weathered end-to-end: GPU noises through CPU finishPoint match
+  // JS-noise finishPoint (isolates float32-noise error, not the ao model)
+  {
+    const { finishPoint } = await import('../src/gen/bakeCPU.js');
+    const { C } = await import('../src/core/index.js');
+    const mE = { dbl: false, noAO: false, glow: 0, vary: 0, strata: 0, bark: 0, moss: 1, wear: 0, erosion: 0, wetness: 0 };
+    const BE = {
+      rng: () => 0.5, macro: () => 1, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
+      shadow: false, aoAmt: 1, aoDetail: false, tintSeed: 0,
+      weather: {}, weatherMoss: [0.5, 0.4, 0.3], weatherDust: null, scene: null
+    };
+    const PE = { x: 0, y: -0.5, z: 0, nx: 0, ny: 1, nz: 0, m: mE, c0: [1, 1, 1] };
+    const keyE = 1;
+    const jsNz = {
+      low: C.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311),
+      high: C.noise2(0 * 1.17 - 4.1, 0 * 1.13 + 7.7, 503),
+      ero: C.noise2(0 * 0.74 + 8.3, 0 * 0.69 - 5.6, 701)
+    };
+    const refE = finishPoint(BE, PE, mE, [1, 1, 1], keyE, 1, 1, jsNz);
+    const gE = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 1 });
+    const gotE = finishPoint(BE, PE, mE, [1, 1, 1], keyE, 1, 1,
+      { low: gE.noises[0], high: gE.noises[1], ero: gE.noises[2] });
+    if (!(Math.abs(gotE.r - refE.r) < 1e-4)) {
+      throw new Error('weathered path mismatch: ' + gotE.r + ' vs ' + refE.r);
+    }
+    if (!(Math.abs(refE.r - 1.164) > 1e-3)) throw new Error('moss did not apply: ' + refE.r);
+  }
   // (c) gainG monotonic
   const lo = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 0.5 });
   const hi = await bakeAOGPU(renderer, packed, grid, bounds, res, { sunDir: [0, 1, 0], gainG: 2.0 });

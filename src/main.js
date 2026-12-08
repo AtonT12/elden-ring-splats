@@ -425,7 +425,7 @@ async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress) {
     { center: packed.center, normal: packed.normal, count: cloudA.count },
     grid, bounds, 0.5, { sunDir: sunDir, gainG: 1 });
   var cloudB = await build(scene, req.seed, req.count, onProgress,
-    { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, sunDir: sunDir });
+    { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, gpuNz: gh.noises, sunDir: sunDir });
   window.__bakediff = diffClouds(cloudA, cloudB);
   return cloudB;
 }
