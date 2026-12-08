@@ -25,6 +25,18 @@ for (let i = 0; i < argv.length; i++) {
 const REALMS = args.realm ? [args.realm] : ['erdtree', 'limgrave', 'caelid'];
 const COUNTS = (args.counts || '50000,150000').split(',').map(Number);
 const QUALITIES = (args.quality || '0,1,2,3').split(',').map(Number);
+for (const q of QUALITIES) {
+  if (!Number.isInteger(q) || q < 0 || q > 3) {
+    console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] (got --quality ${args.quality})`);
+    process.exit(2);
+  }
+}
+for (const c of COUNTS) {
+  if (!Number.isInteger(c) || c <= 0) {
+    console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] (got --counts ${args.counts})`);
+    process.exit(2);
+  }
+}
 const gate = JSON.parse(fs.readFileSync('baselines/cover-legacy.json', 'utf8'));
 
 const { server, base } = await startServer();
@@ -38,7 +50,7 @@ try {
       /* 50k stays recorded-only at q3 (legacy-ref comparison); tiers gate at 150k. */
       const qs = count === 150000 ? QUALITIES : [3];
       for (const q of qs) {
-        const key = count === 150000 ? `q${q}` : 'q3-50k';
+        const key = count === 150000 ? `q${q}` : `q3-${count}`;
         const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=${q}&cover=1`;
         const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
         try {

@@ -19,6 +19,8 @@ test('clampQuality + sortHzFor explicit wins', () => {
   assert.equal(sortHzFor(0, null), 8);
   assert.equal(sortHzFor(2, null), 15);
   assert.equal(sortHzFor(2, 4), 4);
+  assert.equal(sortHzFor(2, ''), 15);
+  assert.equal(Object.isFrozen(TIERS), true);
 });
 
 test('autoStep drops after 3s low fps', () => {

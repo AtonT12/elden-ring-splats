@@ -4,7 +4,9 @@
    - user feature switches survive setQuality (no-override contract)
    - R.sort(cam, time, hz): explicit hz recorded; default = tier Hz
    - boot ?quality=1: auto never fights fixed tier (stays 1)
-   - boot ?cover=1: benchmark skipped (didBenchmark false, cover written)
+   - boot ?cover=1: benchmark skipped (didBenchmark false, cover written;
+     on SwiftShader the isSoftware leg alone already forces skip, so this
+     pins the cover leg only in combination with the unit-tested gate matrix)
    - boot normal: benchmark runs (didBenchmark true)
    - boot ?sortHz=4: loop passes explicit hz (lastSortHz 4); default: tier Hz
    Usage: node tests/visual/tiers-smoke.mjs */
@@ -51,16 +53,45 @@ try {
   } finally {
     await page.context().close();
   }
-  // fixed ?quality=1 never moves, even idle (auto must not fight fixed tier)
+  // fixed ?quality=1 never moves, even unpaused with fps forced low
+  // (isolates the Q.quality gate from the paused gate)
   {
     const { page, ctx } = await openPage(browser,
       `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=1`, { width: 1280, height: 720 });
     try {
       await waitReady(page, 240000);
-      await new Promise((r) => setTimeout(r, 10000));
+      await page.evaluate(() => { window.__app.app.paused = false; window.__app.app.fps = 0; });
+      await new Promise((r) => setTimeout(r, 5000));
       const q = await page.evaluate(() => ({ q: window.__app.renderer.quality, d: window.__app.app.didBenchmark }));
       check('fixed-quality-stays', q.q === 1, JSON.stringify(q));
       check('fixed-skips-benchmark', q.d === false, JSON.stringify(q));
+    } finally {
+      await ctx.close();
+    }
+  }
+  // default boot: loop-observed sortHz follows the live tier (99% path,
+  // no ?sortHz override)
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      await new Promise((r) => setTimeout(r, 3000));
+      const r = await page.evaluate(() => ({ hz: window.__app.renderer.lastSortHz, q: window.__app.renderer.quality }));
+      /* tier Hz table lives in src/render/tiers.js (8/10/15/20); read both sides live so auto-drops stay consistent */
+      check('loop-tier-hz-default', r.hz === ({ 0: 8, 1: 10, 2: 15, 3: 20 })[r.q], JSON.stringify(r));
+    } finally {
+      await ctx.close();
+    }
+  }
+  // ?quality=3 boot pins full internal res (other end of the q0 check)
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=3`, { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      const r = await page.evaluate(() => ({ w: window.__app.renderer.w, h: window.__app.renderer.h }));
+      check('q3-boot-size', r.w === 1600 && r.h === 900, JSON.stringify(r));
     } finally {
       await ctx.close();
     }

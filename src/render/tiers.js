@@ -8,14 +8,17 @@ export var TIERS = [
   { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15 },
   { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20 }
 ];
+for (const row of TIERS) Object.freeze(row);
+Object.freeze(TIERS);
 
 export function clampQuality(q) {
   return Math.max(0, Math.min(3, q | 0));
 }
 
-/* Explicit ?sortHz wins over the tier default. */
+/* Explicit ?sortHz wins over the tier default. Global isFinite coerces
+   ("" / null pass); Number.isFinite keeps the contract falsifiable. */
 export function sortHzFor(q, explicit) {
-  if (explicit !== null && explicit !== undefined && isFinite(explicit)) return explicit;
+  if (explicit !== null && explicit !== undefined && Number.isFinite(explicit)) return explicit;
   return TIERS[clampQuality(q)].sortHz;
 }
 

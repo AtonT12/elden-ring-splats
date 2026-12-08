@@ -812,12 +812,12 @@ function autoQuality(now) {
    changes (no-op otherwise). */
 async function runStartupBenchmark() {
   app.didBenchmark = true;
-  const cam = syncCam();
+  const tcam = syncCam();
   R.accumReset();
-  await R.benchFrame(cam, 0, R.w / R.h);
+  await R.benchFrame(tcam, 0, R.w / R.h);
   const N = 12;
   const t0 = C.now();
-  for (let i = 0; i < N; i++) await R.benchFrame(cam, 0, R.w / R.h);
+  for (let i = 0; i < N; i++) await R.benchFrame(tcam, 0, R.w / R.h);
   const avgMs = (C.now() - t0) / N;
   app.didBenchmarkMs = avgMs;
   const q = benchTier(R.quality, avgMs);

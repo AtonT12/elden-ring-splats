@@ -45,7 +45,7 @@ v4 M1.6 让画质档位真实可用：手动 `?quality=N` 瞬间切换渲染旋�
 - `setQuality` 契约：只改数值+uniform，不 resize 不 reset；resize+reset 统一走现有 `relayout()` 路径（boot/autoQuality/手动一致）；测试断言单调 `setQuality` 不动 canvas/RT 尺寸。
 - `setResolutionScale` 死代码不动（M1.7 再 spec）。
 - 档位覆盖率矩阵与阻塞策略：**已定（用户 2026-12-08）：全矩阵阻塞**。
-  `app-cover --quality` 跑 3 realm × q0–q3 @150k 全阻塞；q3 按 §2 主口径，
-  q0–q2 按放宽口径（hole/thin 限取主口径 2× 与 §2 档位规则的较宽者）；
+  `app-cover --quality` 跑 3 realm × q0–q3 @150k 全阻塞；q2+q3 按 §2 主口径，
+  q0+q1 按放宽口径阻塞（hole/thin 限取主口径限 ×2）；
   density 取 shipped 默认（150k 下各 realm 固定，无需 pin）；mean 不 gate。
   全矩阵约 40 分钟，只在门禁时跑，日常用 `--realm/--quality` 抽测。

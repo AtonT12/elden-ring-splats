@@ -16,3 +16,9 @@ test('relaxed doubles the limits', () => {
   assert.equal(strict.ok, false);
   assert.equal(relaxed.ok, true);
 });
+
+test('relaxed still fails 10x collapses', () => {
+  const old = { hole: 0.0319, thin: 0.3881 };
+  const r = gateCheck({ hole: 0.319, thin: 3.88 }, old, true);
+  assert.equal(r.ok, false);
+});

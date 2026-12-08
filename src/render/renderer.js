@@ -212,6 +212,9 @@ export async function init(canvas, opts = {}) {
     if (!sorter || !sorter.cloud) return 0;
     const t0 = performance.now();
     const animating = R.opts.animate > 0.5;
+    /* Throttling lives in the main-loop interval; hz is recorded and passed
+       through (sorter.update's internal gate can't throttle: now is always 0
+       and these calls are force:true). */
     const h = (hz === undefined || hz === null) ? sortHzFor(R.quality) : hz;
     R.lastSortHz = h;
     sorter.update(renderer, cam, { force: true, now: 0, animating, time: time || 0, sortHz: h });
