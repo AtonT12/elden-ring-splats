@@ -1,0 +1,21 @@
+/* bakeTerms.js — shared bake constant tables (M2.1, v4 §6).
+   JS (bakeCPU) and TSL (bakeGPU, M2.2) each implement the formula once;
+   both read this table so the two paths cannot drift. Values are verbatim
+   from the legacy B.push segments. */
+
+export var HA = [0.02, 0.09, 0.24, 0.55, 1.10];   // AO tap heights
+export var AO_W = [1.0, 0.72, 0.52, 0.37, 0.27];
+export var SUN_T = [0.5, 1.04, 1.80, 2.90, 4.40, 6.60, 9.80];
+
+/* Glow target = c0 * k + b per channel (keeps emissive hue). */
+export var GLOW = { kr: 2.45, br: 0.12, kg: 1.68, bg: 0.08, kb: 1.06, bb: 0.04 };
+
+/* Albedo variation: tv = base + amp * noise2(x*freq, z*freq, tintSeed). */
+export var VARY = { base: 0.82, amp: 0.34, freq: 0.23 };
+
+/* Strata bands: warp = snoise2(x*freq, z*freq, warpSeed) * warpAmp;
+   band = 0.5+0.5*sin((y+warp)*bandFreq); st = 1-depth*m+gain*m*band. */
+export var STRATA = { freq: 0.28, warpAmp: 0.65, warpSeed: 97, bandFreq: 5.2, depth: 0.24, gain: 0.34 };
+
+/* Bark fluting around the Y axis. */
+export var BARK = { flutes: 22.0, yFreq: 0.9, nFreq: 3.0, nYFreq: 0.4, nSeed: 51, nAmp: 1.6, depth: 0.22, gain: 0.28 };
