@@ -69,6 +69,7 @@ M0 结果：`.plan/m0-report.md`。
 
 ## 建议的下一步（按优先级，均为单机）
 1. **M3 设计+计划**：G-buffer 半分辨率加性 pass + resolve + GTAO（三类绘制/运行时阴影采样透射率体/体积雾/mip bloom）；补 M1 欠账（像素画/调试视图/selftest 重写）；GTAO 落地后把 `?bake` 默认从 `cpu` 切到 `gpu`（v4 M2.4 过渡条款）。
+   - **M3 入口验证已绿（2026-12-08，临时探针跑完即删，工作树干净）**：① pass 级双附件 MRT（`PassNode.setMRT(mrt({output,aux}))` + `setBlendMode('aux', ONE/ONE)` + 显式 per-attachment clear）：WebGPU 与 WebGL2 双后端读回完全符合预测（output 常规混合 0.75 / aux 加性累积 0.8），material 级 `mrtNode` 的空 `OutputType` 失败在本设计下不出现；SwiftShader WebGL2 支持 indexed blending（无 compatibility 警告），v4 的 WebGL tier-2 cap 仍保留为政策（无 compute），但 MRT 混合不再是回退理由。② GTAO 输入编码（raw 透视 depth 纹理 + signed view-space 法线 RT，半分辨率，`resolutionScale 0.5→128²`）：法线单位+方向双断言过，天空/掠射地平线/剪影/接触线响应均符合教科书行为，墙根（2cm 处）接触变暗 WebGPU 0.047 / WebGL2 0.144（阈值 0.02）；`samples 4→12` 经 `compileAsync` 重编译干净。M3 注意三事：AO 绝对值后端敏感（同场景接触值差 ~0.1，tuning 按后端分别验）；`rand()` 引入约 ±0.01 run-to-run 抖动（像素级门禁要留 margin 或定种子）；`readRenderTargetPixelsAsync` 读 depth 纹理返回常量填充值（不支持的路径，改从 AO 场反推）。
 2. **push 分支**（rekindle-webgpu 领先 origin 一大截未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
 3. ~~刷新 `baselines/bench.json`~~（已刷新，见上）。
 4. M2 终审已完成（fresh reviewer，结论 No-with-fixes → C1/C2/I1 已按 TDD 修完复验：pool gpu 索引 RED→GREEN、sun-rebakes RED→GREEN、bake-compare 重录；9 Minor 记账延期）。终审问答见本会话记录；集成走第 2 条。
