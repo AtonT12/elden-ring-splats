@@ -59,7 +59,16 @@ if (anchor) {
   R.opts.focusDistance = Math.hypot(anchor[0] - cam.position.x, anchor[1] - cam.position.y, anchor[2] - cam.position.z);
 }
 R.opts.animate = q.get('animate') === '1' ? 1 : 0;
+/* M3 screen-space AO A/B: ?gbuf=1|0 forces the pass, ?ao=0..1 its strength. */
+if (q.get('gbuf') === '0') R.opts.gbuffer = 0;
+else if (q.get('gbuf') === '1') R.opts.gbuffer = 1;
+if (q.get('ao') !== null) R.opts.aoStrength = num('ao', 1);
+/* pixel-art path (M1 欠账): ?pa=1&dith=0.6 */
+R.opts.pixelArt = q.get('pa') === '1' ? 1 : 0;
+R.opts.dither = R.opts.pixelArt ? num('dith', 0.6) : 0;
 await R.upload(cloud, cam);
+/* dev handle for tuning scripts (G-buffer / AO sweeps) */
+window.__cam = cam;
 
 const t0 = performance.now();
 /* Static: one R.draw() adds a single Halton sample (legacy running

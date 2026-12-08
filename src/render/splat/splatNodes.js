@@ -13,10 +13,15 @@ import { animCenterNode } from '../../gen/animNode.js';
 import { covarianceFromNormal } from './covariance.js';
 import { kernelAlphaNode } from './kernel.js';
 
-export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
+export function createSplatNodes({ buffers, orderRead, u, legacy = false, variant = 'beauty' }) {
   const vUv = varyingProperty('vec2', 'vSplatUv');
   const vCol = varyingProperty('vec3', 'vSplatCol');
   const vAlpha = varyingProperty('float', 'vSplatAlpha');
+  /* G-buffer varyings (M3): view-space normal, perspective depth and the
+     draw class. Only the 'gbuffer' variant writes them. */
+  const vNrmView = varyingProperty('vec3', 'vSplatNrmView');
+  const vDepthP = varyingProperty('float', 'vSplatDepthP');
+  const isGBuffer = variant === 'gbuffer';
 
   const vertexNode = Fn(() => {
     const idx = orderRead.element(instanceIndex).toVar('splatIndex');
@@ -50,6 +55,22 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
     const facingF = select(flip, facing.negate(), facing).toVar('facingF');
     const backFade = select(solid.and(backOn), smoothstep(-0.18, 0.08, facingF), float(1)).toVar('backFade');
 
+    /* ---- draw class: mirrors art/materials.js classifyPoint. Only the
+       G-buffer variant needs it, so the beauty path pays nothing. ---- */
+    let isSurface = null;
+    if (isGBuffer) {
+      const aniOn = N4.w.greaterThan(0.5).toVar('aniOn');
+      const passExplicit = u.uMatPass.element(mid).toVar('matPass');
+      const isFar = u.uMatFar.element(mid).greaterThan(0.5).toVar('isFar');
+      const solidish = solid.or(dbl).toVar('solidish');
+      const drawClass = select(aniOn, float(2),
+        select(passExplicit.greaterThan(-0.5), passExplicit,
+          select(isFar, float(0),
+            select(solidish.and(Bc.a.greaterThanEqual(0.7)), float(1), float(2)))))
+        .toVar('drawClass');
+      isSurface = drawClass.equal(1).toVar('isSurface');
+    }
+
     /* ---- footprint: legacy px clamp + energy compensation ---- */
     const rawPx = A.w.mul(focal.y).div(depth).mul(u.uScale).mul(u.uDensity)
       .mul(select(solid, u.uSolidGain, float(1))).toVar('rawPx');
@@ -63,6 +84,13 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
     const r0 = vec3(m[0].x, m[1].x, m[2].x).toVar('r0');
     const r1 = vec3(m[0].y, m[1].y, m[2].y).toVar('r1');
     const r2 = vec3(m[0].z, m[1].z, m[2].z).toVar('r2');
+    /* view-space normal + perspective depth for the G-buffer variant */
+    let nView = null;
+    let depthP = null;
+    if (isGBuffer) {
+      nView = vec3(dot(r0, Nf), dot(r1, Nf), dot(r2, Nf)).toVar('nView');
+      depthP = clamp(centerClip.z.div(max(centerClip.w, 1e-5)), 0.0, 1.0).toVar('depthP');
+    }
 
     const cov0 = vec3(cov.c00, cov.c01, cov.c02).toVar('cov0');
     const cov1 = vec3(cov.c01, cov.c11, cov.c12).toVar('cov1');
@@ -177,6 +205,8 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
       clip.assign(vec4(2, 2, 2, 1));
     });
 
+    const col = vec3(0).toVar('col');
+    if (!isGBuffer) {
     /* ---- analytic exponential height fog ---- */
     const depthFog = max(depth.sub(u.uFogStart), 0).mul(u.uFogDensity).toVar('depthFog');
     const dy = p.y.sub(cameraPosition.y).toVar('dy');
@@ -194,7 +224,7 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
     const fogCol = mix(u.uFogColor, u.uFogScatterCol, sunInscatter.mul(0.58)).toVar('fogCol');
     const sunMask = float(0.35).add(float(0.65).mul(max(dot(Nf, u.uSunDir), 0))).toVar('sunMask');
     const rim = pow(float(1).sub(dot(Nf, viewDir).abs()), 2.8).mul(sunMask).toVar('rim');
-    const col = Bc.rgb.add(u.uRimCol.mul(rim).mul(u.uRim)).toVar('col');
+    col.assign(Bc.rgb.add(u.uRimCol.mul(rim).mul(u.uRim)));
     col.assign(mix(col, fogCol, vFog));
 
     const V = viewDir.negate().toVar('V');
@@ -226,9 +256,19 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
     }).ElseIf(u.uViewMode.equal(3), () => {
       col.assign(vec3(fract(depth.mul(0.08))));
     });
+    }
 
     vUv.assign(legacy ? positionGeometry.xy : positionGeometry.xy.mul(u.uKernelCutoff));
-    vCol.assign(col);
+    if (isGBuffer) {
+      vCol.assign(vec3(0));
+      vNrmView.assign(normalize(nView));
+      vDepthP.assign(depthP);
+      /* Only surface-class splats reach the G-buffer: collapse every other
+         quad so it never rasterises (far / volume classes stay out). */
+      If(isSurface.not(), () => { clip.assign(vec4(2, 2, 2, 1)); });
+    } else {
+      vCol.assign(col);
+    }
     const vAlphaLegacy = Bc.a.mul(u.uFade).mul(backFade).mul(areaK)
       .div(float(1).add(coc.mul(1.35))).toVar('vAlphaLegacy');
     const vAlphaNew = Bc.a.mul(u.uFade).mul(backFade).mul(areaK).mul(alphaScale)
@@ -254,5 +294,30 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false }) {
     return vec4(vCol, a);
   })();
 
-  return { vertexNode, fragmentNode, varyings: { vUv, vCol, vAlpha } };
+  /* G-buffer outputs (M3): the pass renders with renderer.setMRT(), so the
+     material's own color output fills the 'output' attachment and the aux
+     node below fills the second one. Both carry the alpha-weighted value so
+     the additive resolve can divide by the accumulated weight. */
+  const gbufferAlpha = () => {
+    const r2 = dot(vUv, vUv).toVar('gbR2');
+    return kernelAlphaNode(r2, u.uKernelCutoff).mul(vAlpha).toVar('gbAlpha');
+  };
+  const gbuffer = {
+    normal: Fn(() => {
+      const a = gbufferAlpha();
+      return vec4(vNrmView.mul(a), a);
+    })(),
+    depth: Fn(() => {
+      const a = gbufferAlpha();
+      return vec4(vDepthP.mul(a), a, float(0), float(0));
+    })()
+  };
+
+  return {
+    vertexNode,
+    fragmentNode,
+    gbuffer,
+    varyings: { vUv, vCol, vAlpha, vNrmView, vDepthP }
+  };
 }
+

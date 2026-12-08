@@ -22,7 +22,9 @@ export function createCompositeUniforms() {
     uShaft: uniform(0.10),
     uRes: uniform(new Vector2(1600, 900)),
     uViewModeC: uniform(0),
-    uAccumScale: uniform(1)
+    uAccumScale: uniform(1),
+    /* M3 screen-space AO strength (0 = off; the buffer itself is optional) */
+    uAoStrength: uniform(0)
   };
 }
 
@@ -37,6 +39,7 @@ export function setCompositeUniforms(u, p, opts) {
   u.uRes.value.set(opts.w, opts.h);
   u.uViewModeC.value = opts.viewMode || 0;
   u.uAccumScale.value = opts.accumScale === undefined ? 1 : opts.accumScale;
+  u.uAoStrength.value = opts.aoStrength === undefined ? 0 : opts.aoStrength;
 }
 
 function aces(x) {
@@ -57,13 +60,24 @@ function compositeAt(sc, sky, u) {
 
 /* Full composite for one pixel. sc = splatRT sample, skyU = sky uniforms,
    ray = world-space ray, uv = screen uv, splatTex = splat RT texture.
+   aoTex (optional) is the M3 screen-space AO buffer, screen-correct and
+   sampled with the same flipped uv as everything else; it only scales the
+   splat colour (sky and cover stay untouched).
    accumRT holds a SUM of frames: every tap samples through samp(), which
    scales back to the mean (legacy sampled a running average; raw taps would
    fire ~16x too hot and saturate cover in frozen scenes). */
-export function compositeColorNode(u, skyU, splatTex, uv, ray) {
+export function compositeColorNode(u, skyU, splatTex, uv, ray, aoTex = null) {
   return Fn(() => {
     const samp = (p) => texture(splatTex, p).mul(u.uAccumScale).toVar('compSamp');
-    const sc = samp(uv).toVar('compSC');
+    const scRaw = samp(uv).toVar('compSC0');
+    let sc = scRaw;
+    if (aoTex) {
+      const aoV = clamp(texture(aoTex, uv).r, 0.0, 1.0).toVar('compAo');
+      const aoF = mix(float(1), aoV, u.uAoStrength).toVar('compAoF');
+      sc = vec4(scRaw.rgb.mul(aoF), scRaw.a).toVar('compSC');
+    } else {
+      sc = scRaw.toVar('compSC');
+    }
     const sky = skyColorNode(skyU, ray).toVar('compSky');
     const vm = u.uViewModeC;
     /* viewMode 4 (cover): raw accumulated alpha as grey */

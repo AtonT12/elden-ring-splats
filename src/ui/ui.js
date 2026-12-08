@@ -232,7 +232,18 @@ function init() {
   bindToggle(el.tSplat, 'splatView');
   bindToggle(el.tAnim, 'animate');
   bindToggle(el.tRotate, 'autoOrbit');
-  bindToggle(el.tDebug, 'debugView');
+  /* Debug views cycle (M3 欠账): off -> normals -> ao -> depth -> cover -> off.
+     Emitted as a param (0..4) so the renderer can switch viewMode directly;
+     the legacy `toggle debugView` event still exists for compatibility. */
+  var DEBUG_VIEWS = ['OFF', 'NORMALS', 'AO', 'DEPTH', 'COVER'];
+  var debugMode = 0;
+  el.tDebug.addEventListener('click', function () {
+    debugMode = (debugMode + 1) % DEBUG_VIEWS.length;
+    setToggle(el.tDebug, debugMode > 0);
+    el.tDebug.textContent = debugMode > 0 ? 'DEBUG VIEW · ' + DEBUG_VIEWS[debugMode] : 'DEBUG VIEW';
+    state.debugView = debugMode > 0;
+    bus.emit('param', { key: 'debugView', value: debugMode });
+  });
   el.tDither.addEventListener('click', function () {
     var on = !state.ditherOn;
     // Dither is a display-space operation. Turning it on from Cinematic is an

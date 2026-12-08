@@ -1,12 +1,14 @@
 /* tiers.js — quality tier table + pure reducers (no three import, node-safe).
    Render-knobs-only tiers (M1.6): count stays user-controlled; tier switches
-   never rebuild. v4 §7 q0–q3 rows + sortHz; Ascended (M3+) not included. */
+   never rebuild. v4 §7 q0–q3 rows + sortHz; Ascended (M3+) not included.
+   M3 adds the screen-space AO knobs: gbuf (half-res G-buffer + GTAO),
+   aoSamples and aoRadius (world units). Tiers 0/1 keep AO off. */
 
 export var TIERS = [
-  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00, sortHz: 8 },
-  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05, sortHz: 10 },
-  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15 },
-  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20 }
+  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00, sortHz: 8, gbuf: 0, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25 },
+  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05, sortHz: 10, gbuf: 0, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25 },
+  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15, gbuf: 1, aoSamples: 4, aoRadius: 1.2, aoScale: 1.25 },
+  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20, gbuf: 1, aoSamples: 12, aoRadius: 1.2, aoScale: 1.25 }
 ];
 for (const row of TIERS) Object.freeze(row);
 Object.freeze(TIERS);

@@ -76,7 +76,11 @@ var Q = {
   bake: (function () { var b = qp.get('bake'); return b === 'cpu' || b === 'gpu' || b === 'both' ? b : null; })(),
   sunAzimuth: qFloat('sunAzimuth'),
   sunElevation: qFloat('sunElevation'),
-  workers: qp.get('workers') === 'off' ? 0 : 1
+  workers: qp.get('workers') === 'off' ? 0 : 1,
+  /* M3 screen-space AO: ?gbuf=1|0 forces the G-buffer/GTAO pass on or off
+     (default follows the tier); ?ao=0..1 scales how much AO darkens colour. */
+  gbuf: qp.get('gbuf') === '1' ? 1 : qp.get('gbuf') === '0' ? 0 : null,
+  ao: (function () { var v = qFloat('ao'); return v === null ? null : C.clamp(v, 0, 1); })()
 };
 
 /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -220,6 +224,8 @@ async function boot() {
   if (!Q.aa) R.opts.aa = 0;
   if (!Q.grain) R.opts.grain = 0;
   if (!Q.vignette) R.opts.vignette = 0;
+  if (Q.gbuf !== null) R.opts.gbuffer = Q.gbuf;
+  if (Q.ao !== null) R.opts.aoStrength = Q.ao;
   if (Q.freeze) R.opts.animate = 0;
   if (Q.sunAzimuth !== null || Q.sunElevation !== null) {
     /* Movable sun lands with M2a (bake + sky share the sun); parsed here so
@@ -328,6 +334,16 @@ async function boot() {
       else app.sunOverride.elevation = p.value;
       clearTimeout(app.sunTimer);
       app.sunTimer = setTimeout(function () { requestBuild({}); }, 320);
+    } else if (p.key === 'debugView') {
+      /* M3 欠账: debug views 0-4 (0 = beauty, 1 normals, 2 ao, 3 depth,
+         4 cover) driven by the drawer button instead of ?view= only. */
+      var mode = Math.max(0, Math.min(4, p.value | 0));
+      app.debugView = mode > 0;
+      app.debugMode = mode;
+      R.opts.viewMode = mode;
+      app.needsDraw = true;
+      if (R.accumReset) R.accumReset();
+      wakeLoop();
     }
   });
   bus.on('toggle', function (t) {
@@ -351,8 +367,22 @@ async function boot() {
       R.opts.dither = (t.value && S.pixelArt) ? S.ditherAmount : 0;
       app.needsDraw = true; wakeLoop();
     } else if (t.key === 'debugView') {
-      /* Stored flag only; debug views 0-3 land with the M1欠账 pass (M3). */
+      /* Legacy boolean toggle kept for bus compatibility; the drawer button
+         now cycles views through `param debugView`. */
       app.debugView = !!t.value;
+      if (t.value && !app.debugMode) {
+        app.debugMode = 1;
+        R.opts.viewMode = 1;
+        app.needsDraw = true;
+        if (R.accumReset) R.accumReset();
+        wakeLoop();
+      } else if (!t.value) {
+        app.debugMode = 0;
+        R.opts.viewMode = 0;
+        app.needsDraw = true;
+        if (R.accumReset) R.accumReset();
+        wakeLoop();
+      }
     }
   });
   bus.on('action', function (a) {

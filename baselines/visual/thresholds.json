@@ -1,33 +1,33 @@
 {
-  "capturedAt": "2026-12-07T12:35:13.057Z",
-  "note": "M1.4 first pass; eyeball artifacts/m1 PNGs before trusting",
+  "capturedAt": "2026-12-08T15:56:36.923Z",
+  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs; last re-record = M3.1 G-buffer/GTAO on at q3",
   "shots": {
     "erdtree-hero": {
-      "l1": 0.0682
+      "l1": 0.0717
     },
     "erdtree-wide": {
-      "l1": 0.0795
+      "l1": 0.0837
     },
     "erdtree-detail": {
-      "l1": 0.0523
+      "l1": 0.0572
     },
     "limgrave-hero": {
-      "l1": 0.0852
+      "l1": 0.0854
     },
     "limgrave-wide": {
-      "l1": 0.1008
+      "l1": 0.101
     },
     "limgrave-detail": {
-      "l1": 0.1043
+      "l1": 0.1051
     },
     "caelid-hero": {
-      "l1": 0.0366
+      "l1": 0.0375
     },
     "caelid-wide": {
-      "l1": 0.0387
+      "l1": 0.0397
     },
     "caelid-detail": {
-      "l1": 0.0347
+      "l1": 0.0353
     }
   }
 }

@@ -56,7 +56,13 @@ export function createSplatUniforms() {
     /* material table (float array, 4 per material; see uMatA note above) */
     uMatA: uniformArray(new Float32Array(MAX_MATERIALS * 4), 'float'),
     uSolid: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
-    uDbl: uniformArray(new Float32Array(MAX_MATERIALS), 'float')
+    uDbl: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    /* draw class (M3 G-buffer): mirrors art/materials.js classifyPoint —
+       uMatPass = explicit rec.pass (-1 when undefined), uMatFar = key starts
+       with 'FAR'. The remaining rule (solid/doubleSided && alpha >= 0.7) is
+       evaluated per splat in the vertex node. */
+    uMatPass: uniformArray(new Float32Array(MAX_MATERIALS).fill(-1), 'float'),
+    uMatFar: uniformArray(new Float32Array(MAX_MATERIALS), 'float')
   };
 }
 
@@ -78,7 +84,8 @@ export function setSceneUniforms(u, p) {
    uniform arrays. */
 export function setMaterialUniforms(u, table) {
   const a = u.uMatA.array, s = u.uSolid.array, d = u.uDbl.array;
-  a.fill(0); s.fill(0); d.fill(0);
+  const p = u.uMatPass.array, f = u.uMatFar.array;
+  a.fill(0); s.fill(0); d.fill(0); p.fill(-1); f.fill(0);
   if (!table) return;
   const n = Math.min(MAX_MATERIALS, table.list.length);
   for (let i = 0; i < n; i++) {
@@ -88,5 +95,8 @@ export function setMaterialUniforms(u, table) {
     a[i * 4 + 3] = table.params[i * 4 + 3];
     s[i] = table.flags[i] & 1 ? 1 : 0;
     d[i] = table.flags[i] & 2 ? 1 : 0;
+    const rec = table.list[i];
+    if (rec.pass !== undefined && rec.pass !== null) p[i] = rec.pass;
+    f[i] = (rec.key || '').indexOf('FAR') === 0 ? 1 : 0;
   }
 }

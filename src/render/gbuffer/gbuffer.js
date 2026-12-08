@@ -1,0 +1,234 @@
+/* gbuffer.js — M3.1 screen-space geometry buffer + GTAO.
+   Pass chain (all explicit RTs, no RenderPipeline class):
+     gRT (half res, 2 attachments, additive ONE/ONE)
+        attachment 'output' = (Σ a·n_view, Σ a)
+        attachment 'aux'    = (Σ a·depth_persp, Σ a)
+     -> resolve normalRT / depthRT (divide by Σ a; sky resolves to depth 1.0)
+     -> GTAONode(depth, normal, camera) at resolutionScale 0.5
+     -> aoRT (copy, see the orientation note)
+   Only surface-class splats are drawn (the vertex node collapses every other
+   quad), so the buffer is order independent and needs no sorting.
+
+   Orientation: three writes RTs top-first (row 0 = NDC top) while texture()
+   samples v=0 from row 0, so a naive uv = NDC*0.5+0.5 copy comes out
+   vertically mirrored. The resolve quads use the pipeline's flipped uv, which
+   leaves normalRT/depthRT screen-correct. GTAONode reads its inputs with the
+   naive uv and reconstructs view positions with a matching v flip
+   (getViewPosition), so it stays self-consistent — but its internal RT is
+   mirrored, and the copy into aoRT therefore samples with the flipped uv
+   geometry (measured on the Erdtree hero shot: the naive copy came out
+   upside down). aoRT is screen-correct, so the composite samples it with the
+   same flipped uv as every other target. */
+import {
+  Fn, vec2, vec3, vec4, float, texture, varyingProperty, positionGeometry,
+  mrt, output, select, max, clamp
+} from 'three/tsl';
+import {
+  RenderTarget, NodeMaterial, Scene, Mesh, BufferGeometry, BufferAttribute,
+  OrthographicCamera, HalfFloatType, CustomBlending, OneFactor,
+  MaterialBlending, Vector2
+} from 'three/webgpu';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+
+/* Fullscreen triangle with a uv attribute. uv() is the naive NDC mapping by
+   default; flipY gives the pipeline's "row 0 = NDC top" corrected mapping.
+   GTAONode samples through uv(), so the AO copy pass picks the geometry that
+   lands the buffer screen-correct (see the file header). */
+function fullscreenTriangleUv(flipY = false) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  g.setAttribute('uv', new BufferAttribute(
+    flipY ? new Float32Array([0, 1, 2, 1, 0, -1]) : new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+  return g;
+}
+
+function quadMaterial(vertexNode, colorNode) {
+  const m = new NodeMaterial();
+  m.vertexNode = vertexNode;
+  m.colorNode = colorNode;
+  m.depthTest = false;
+  m.depthWrite = false;
+  return m;
+}
+
+const WEIGHT_MIN = 0.02;
+const _size = new Vector2();
+
+export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
+  const ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const geo = fullscreenTriangleUv();
+
+  /* ---- splat pass (surface only, additive, MRT) ---- */
+  const material = new NodeMaterial();
+  material.vertexNode = nodes.vertexNode;
+  material.colorNode = nodes.gbuffer.normal;
+  material.transparent = true;
+  material.blending = CustomBlending;
+  material.blendSrc = OneFactor;
+  material.blendDst = OneFactor;
+  material.blendSrcAlpha = OneFactor;
+  material.blendDstAlpha = OneFactor;
+  material.depthTest = false;
+  material.depthWrite = false;
+  material.forceSinglePass = true;
+  material.fog = false;
+
+  /* MRTNode only routes outputs whose name matches a render-target texture:
+     'output' is the material's own colour (NodeMaterial assigns it), 'aux' is
+     the depth attachment. Non-'output' attachments default to NoBlending, so
+     aux is pinned to the material's additive blend explicitly. */
+  const mrtNode = mrt({ output: output, aux: nodes.gbuffer.depth });
+  mrtNode.setBlendMode('aux', { blending: MaterialBlending });
+
+  const scene = new Scene();
+  const mesh = new Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+
+  const gRT = new RenderTarget(1, 1, { count: 2, type: HalfFloatType, depthBuffer: false });
+  gRT.textures[0].name = 'output';
+  gRT.textures[1].name = 'aux';
+  const normalRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+  const depthRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+  const aoRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+
+  /* ---- resolve (flipped uv -> screen-correct targets) ---- */
+  const vFlip = varyingProperty('vec2', 'vGbUv');
+  const resolveVert = Fn(() => {
+    vFlip.assign(vec2(positionGeometry.x.mul(0.5).add(0.5), float(0.5).sub(positionGeometry.y.mul(0.5))));
+    return vec4(positionGeometry, 1);
+  })();
+  const normalMat = quadMaterial(resolveVert, Fn(() => {
+    const s = texture(gRT.textures[0], vFlip).toVar('gbN');
+    const valid = s.a.greaterThan(WEIGHT_MIN).toVar('gbNValid');
+    const n = s.xyz.div(max(s.a, 1e-4)).toVar('gbNRaw');
+    const len = n.length().toVar('gbNLen');
+    /* Opposing normals cancel to a near-zero vector: normalising that would
+       amplify float noise into a random direction, so it resolves as "no
+       normal" (GTAO then falls back to the depth-derived normal). */
+    const ok = valid.and(len.greaterThan(1e-3)).toVar('gbNOk');
+    return vec4(select(ok, n.div(max(len, 1e-5)), vec3(0, 0, 1)), select(ok, float(1), float(0)));
+  })());
+  const depthMat = quadMaterial(resolveVert, Fn(() => {
+    const s = texture(gRT.textures[1], vFlip).toVar('gbD');
+    const valid = s.a.greaterThan(WEIGHT_MIN).toVar('gbDValid');
+    const d = clamp(s.x.div(max(s.a, 1e-4)), 0.0, 1.0).toVar('gbDRaw');
+    /* sky must resolve to exactly 1.0: GTAONode discards background depth */
+    return vec4(select(valid, d, float(1)), select(valid, float(1), float(0)), float(0), float(1));
+  })());
+  const normalScene = new Scene();
+  const normalMesh = new Mesh(geo, normalMat);
+  normalMesh.frustumCulled = false;
+  normalScene.add(normalMesh);
+  const depthScene = new Scene();
+  const depthMesh = new Mesh(geo, depthMat);
+  depthMesh.frustumCulled = false;
+  depthScene.add(depthMesh);
+
+  /* ---- GTAO + copy ---- */
+  const passVert = Fn(() => vec4(positionGeometry, 1))();
+  /* The copy samples GTAONode's internal RT through uv(); measured on the
+     Erdtree hero shot, the naive geometry leaves the buffer vertically
+     mirrored, so the copy uses the flipped-uv geometry. */
+  const aoGeo = fullscreenTriangleUv(true);
+  let aoNode = null;
+  let aoCam = null;
+  let aoMat = null;
+  let aoMesh = null;
+  const aoScene = new Scene();
+
+  const state = {
+    renderer,
+    scale,
+    samples: 4,
+    radius: 1.2,
+    aoScale: 1.25,
+    targets: { g: gRT, normal: normalRT, depth: depthRT, ao: aoRT },
+    material,
+    scene,
+    get aoNode() { return aoNode; },
+    /* G-buffer size follows the drawing buffer, exactly like GTAONode does. */
+    size() {
+      renderer.getDrawingBufferSize(_size);
+      return {
+        w: Math.max(1, Math.round(_size.x * state.scale)),
+        h: Math.max(1, Math.round(_size.y * state.scale))
+      };
+    },
+    setSize() {
+      const { w, h } = state.size();
+      for (const t of [gRT, normalRT, depthRT, aoRT]) {
+        if (t.width !== w || t.height !== h) t.setSize(w, h);
+      }
+      return { w, h };
+    },
+    ensureAO(cam) {
+      if (aoNode && aoCam === cam) return aoNode;
+      if (aoNode) { try { aoNode.dispose(); } catch (e) { /* optional */ } }
+      aoNode = ao(texture(depthRT.texture), texture(normalRT.texture), cam);
+      aoNode.resolutionScale = state.scale;
+      aoNode.samples.value = state.samples;
+      aoNode.radius.value = state.radius;
+      aoNode.scale.value = state.aoScale;
+      aoCam = cam;
+      if (aoMat) aoMat.dispose();
+      /* The AO node samples through uv(); this geometry's uv is flipped, which
+         cancels GTAONode's internal mirror (see the file header). */
+      aoMat = quadMaterial(passVert, Fn(() => {
+        const a = aoNode.toVar('gbAo');
+        return vec4(a, a, a, float(1));
+      })());
+      if (aoMesh) { aoScene.remove(aoMesh); }
+      aoMesh = new Mesh(aoGeo, aoMat);
+      aoMesh.frustumCulled = false;
+      aoScene.add(aoMesh);
+      return aoNode;
+    },
+    setSamples(n) {
+      state.samples = n;
+      if (aoNode) aoNode.samples.value = n;
+    },
+    setRadius(r) {
+      state.radius = r;
+      if (aoNode) aoNode.radius.value = r;
+    },
+    setAoScale(s) {
+      state.aoScale = s;
+      if (aoNode) aoNode.scale.value = s;
+    },
+    /* Full G-buffer + AO refresh for the current camera. */
+    render(cam) {
+      state.setSize();
+      const node = state.ensureAO(cam);
+      const prevMRT = renderer.getMRT();
+      renderer.setRenderTarget(gRT);
+      renderer.setMRT(mrtNode);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      renderer.render(scene, cam);
+      renderer.setMRT(prevMRT);
+
+      renderer.setRenderTarget(normalRT);
+      renderer.clear();
+      renderer.render(normalScene, ortho);
+      renderer.setRenderTarget(depthRT);
+      renderer.clear();
+      renderer.render(depthScene, ortho);
+
+      renderer.setRenderTarget(aoRT);
+      renderer.clear();
+      renderer.render(aoScene, ortho);
+      return node;
+    },
+    dispose() {
+      if (aoNode) { try { aoNode.dispose(); } catch (e) { /* optional */ } aoNode = null; }
+      for (const m of [material, normalMat, depthMat, aoMat]) {
+        if (m && typeof m.dispose === 'function') m.dispose();
+      }
+      for (const t of [gRT, normalRT, depthRT, aoRT]) t.dispose();
+      geo.dispose();
+      aoGeo.dispose();
+    }
+  };
+  return state;
+}

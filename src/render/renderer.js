@@ -7,12 +7,14 @@
    (4 = cover = raw accumulated alpha, ignores coverBoost). */
 import * as THREE from 'three/webgpu';
 import { bus } from '../core/bus.js';
+import { hexToRgb } from '../core/color.js';
 import { materials } from '../art/materials.js';
 import { createSplatBuffers, fillSplatBuffers, enableWebGLBuffers, disposeSplatBuffers } from './splat/splatBuffers.js';
 import { createSplatUniforms, setMaterialUniforms, setSceneUniforms } from './splat/splatUniforms.js';
 import { createSplatNodes } from './splat/splatNodes.js';
 import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.js';
 import { createSorter } from './splat/sort.js';
+import { createGBuffer } from './gbuffer/gbuffer.js';
 import { createPipeline } from './post/pipeline.js';
 import { skyParams } from './sky/skyParams.js';
 import { TIERS, clampQuality, sortHzFor } from './tiers.js';
@@ -77,7 +79,10 @@ export async function init(canvas, opts = {}) {
       pixelArt: 0, splatView: 0, dither: 0, animate: 1, fade: 1,
       dof: 1.15, bloom: 0.08, orient: 1, aa: 1, grain: 1, vignette: 1,
       solidGain: 1.6, back: 1, dens: 1, comp: 1, oriFloor: 0.5,
-      coverBoost: 1.5, surf: 'classic'
+      coverBoost: 1.5, surf: 'classic',
+      /* M3 screen-space AO. gbuffer: undefined = follow the tier, 0/1 forces.
+         aoStrength scales how much of the AO field darkens the splat colour. */
+      gbuffer: undefined, aoStrength: 1
     },
     features: { dof: 1, bloom: 1 },
     renderer: adapterName,
@@ -94,6 +99,7 @@ export async function init(canvas, opts = {}) {
   let sorter = null;
   let splatScene = null;
   let splatMesh = null;
+  let gbuffer = null;
   let pipe = null;
 
   const ensurePipe = () => {
@@ -155,6 +161,15 @@ export async function init(canvas, opts = {}) {
     R.exposure = R.skyP.exposure;
     R.coverBoost = R.opts.coverBoost;
     R.materials = materials.normalize(scene.mats);
+    /* 16-colour realm palette for the pixel-art quantiser (legacy parity) */
+    R.palette = new Float32Array(48);
+    const pal = (scene && scene.palette) || [];
+    for (let i = 0; i < 16; i++) {
+      const c = hexToRgb(pal[i] || '#000000');
+      R.palette[i * 3] = c[0];
+      R.palette[i * 3 + 1] = c[1];
+      R.palette[i * 3 + 2] = c[2];
+    }
     if (sorter && sorter.cloud) setMaterialUniforms(u, R.materials);
   };
 
@@ -182,6 +197,7 @@ export async function init(canvas, opts = {}) {
          storage buffers, sorter buffers, geometry and material — before
          allocating the new ones, or every rebuild leaks them. */
       if (sorter) sorter.dispose();
+      if (gbuffer) { gbuffer.dispose(); gbuffer = null; }
       if (splatMesh) {
         splatScene.remove(splatMesh);
         splatMesh.geometry.dispose();
@@ -200,6 +216,13 @@ export async function init(canvas, opts = {}) {
       splatScene = new THREE.Scene();
       splatScene.add(m);
       splatMesh = m;
+      /* M3 G-buffer: same geometry / order / buffers, surface-class material.
+         The pipeline skips it entirely when the tier (or ?gbuf=0) disables AO. */
+      gbuffer = createGBuffer(renderer, {
+        geometry,
+        nodes: createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, variant: 'gbuffer' })
+      });
+      R._gbuffer = gbuffer;
     }
     sorter.setCloud(cloud);
     if (R.materials) setMaterialUniforms(u, R.materials);
@@ -276,20 +299,41 @@ export async function init(canvas, opts = {}) {
       : (R.opts.focusDistance === null || R.opts.focusDistance === undefined ? 40 : R.opts.focusDistance);
     u.uFocus.value = autoFocus;
     u.uDof.value = (R.features.dof ? R.qDof : 0);
+    /* M3 screen-space AO: tier decides unless ?gbuf forces it. Sample count is
+       baked into the GTAO shader, so only push it when it actually changes. */
+    const spec = R.qualitySpec(R.quality);
+    /* WebGL2 fallback has no compute and a CPU sort: keep the G-buffer off
+       there unless ?gbuf=1 explicitly forces it (M1.8 policy). */
+    const forced = R.opts.gbuffer === 1;
+    const wantGb = forced || ((R.opts.gbuffer === undefined || R.opts.gbuffer === null)
+      ? (!!spec.gbuf && !isGL) : false);
+    const useGb = !!gbuffer && wantGb;
+    if (useGb) {
+      const n = spec.aoSamples || 4;
+      if (gbuffer.samples !== n) gbuffer.setSamples(n);
+      const rad = spec.aoRadius || 1.2;
+      if (gbuffer.radius !== rad) gbuffer.setRadius(rad);
+      const asc = spec.aoScale || 1;
+      if (gbuffer.aoScale !== asc) gbuffer.setAoScale(asc);
+    }
     const p = pipe;
     await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
       compOpts: {
         coverBoost: R.coverBoost, bloom: (R.features.bloom ? R.qBloom : 0) || 0,
         w: p.targets.composite.width, h: p.targets.composite.height,
-        viewMode: R.opts.viewMode || 0
+        viewMode: R.opts.viewMode || 0,
+        aoStrength: useGb ? (R.opts.aoStrength === undefined ? 1 : R.opts.aoStrength) : 0
       },
       finalOpts: {
         aa: R.opts.aa, grain: R.opts.grain,
         vignette: R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0,
-        w: p.targets.composite.width, h: p.targets.composite.height
+        w: p.targets.composite.width, h: p.targets.composite.height,
+        pixelArt: R.opts.pixelArt, dither: R.opts.dither,
+        viewMode: R.opts.viewMode || 0, palette: R.palette
       },
-      animate: animating, time: time || 0, forceSort: false
+      animate: animating, time: time || 0, forceSort: false,
+      gbuffer: useGb ? gbuffer : null
     });
     p.present();
     R.drawMs = performance.now() - t0;

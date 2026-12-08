@@ -73,9 +73,12 @@ export function createPipeline(renderer, W, H) {
   addMesh.frustumCulled = false;
   addScene.add(addMesh);
 
-  /* composite quad over the accumulated splats */
+  /* composite quad over the accumulated splats. The AO texture is optional and
+     may appear/disappear with the cloud (M3 G-buffer), so the material is
+     rebuilt when it changes. */
   const vNdc = varyingProperty('vec2', 'vPipeNdc');
-  const compMat = quadMaterial(
+  let aoTex = null;
+  const makeCompMat = () => quadMaterial(
     Fn(() => {
       vNdc.assign(positionGeometry.xy);
       return vec4(positionGeometry, 1);
@@ -85,9 +88,10 @@ export function createPipeline(renderer, W, H) {
       /* sampling V is flipped (see add pass note); the sky ray stays NDC. */
       const uv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))).toVar('pipeUv');
       const ray = skyRayFromNdc(skyU, ndc);
-      return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray);
+      return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray, aoTex);
     })()
   );
+  let compMat = makeCompMat();
   const compScene = new Scene();
   const compMesh = new Mesh(geo, compMat);
   compMesh.frustumCulled = false;
@@ -113,7 +117,17 @@ export function createPipeline(renderer, W, H) {
     accum: createAccumState(),
     /* Dev/testing handles: the fullscreen pass scenes (blending forensics). */
     scenes: { add: addScene, comp: compScene, final: finalScene },
-    materials: { add: addMat, comp: compMat, final: finalMat },
+    get materials() { return { add: addMat, comp: compMat, final: finalMat }; },
+    /* Swap the optional screen-space AO texture (M3). Rebuilds the composite
+       material only when the texture object actually changes. */
+    setAO(tex) {
+      if (aoTex === tex) return;
+      aoTex = tex || null;
+      const prev = compMat;
+      compMat = makeCompMat();
+      compMesh.material = compMat;
+      if (prev && prev.dispose) prev.dispose();
+    },
     /* Hard reset: drop accumulated light (resize / scene / camera jumps). */
     reset() {
       state.accum.reset();
@@ -132,13 +146,14 @@ export function createPipeline(renderer, W, H) {
        skipped — the average is frozen); animated scenes render one crisp
        sample. sort() returning true (view moved) restarts accumulation. */
     async render(args) {
-      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset } = args;
+      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset, gbuffer } = args;
       setSkyUniforms(skyU, skyP, frame);
       setCompositeUniforms(compU, skyP, compOpts);
       setFinalUniforms(finalU, finalOpts);
       const tw = targets.splat.width, th = targets.splat.height;
       compU.uRes.value.set(tw, th);
       finalU.uRes.value.set(tw, th);
+      state.setAO(gbuffer ? gbuffer.targets.ao.texture : null);
       const moved = sorter.update(renderer, cam, { force: !!forceSort, now: 0, animating: !!animate, time: time || 0 });
       if (moved || forceAccumReset) state.reset();
       const setJit = (jx, jy) => {
@@ -153,14 +168,23 @@ export function createPipeline(renderer, W, H) {
         renderer.setRenderTarget(targets.accum);
         renderer.render(addScene, ortho);
       };
+      /* G-buffer + AO refresh: unjittered, and only when the beauty pass is
+         actually redrawn (frozen accumulation keeps the previous AO). */
+      const drawGBuffer = () => {
+        if (!gbuffer) return;
+        setJit(0, 0);
+        gbuffer.render(cam);
+      };
       if (animate) {
         state.reset();
+        drawGBuffer();
         setJit(0, 0);
         drawSplat();
         addIntoAccum();
         compU.uAccumScale.value = 1;
       } else if (state.accum.k < 16) {
         const k = state.accum.k;
+        drawGBuffer();
         setJit(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
         drawSplat();
         addIntoAccum();

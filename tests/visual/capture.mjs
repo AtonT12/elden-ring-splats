@@ -192,7 +192,7 @@ fs.writeFileSync('artifacts/m1/metrics.json', JSON.stringify(out, null, 2) + '\n
 fs.mkdirSync('baselines/visual', { recursive: true });
 const tPath = 'baselines/visual/thresholds.json';
 if (args.record || !fs.existsSync(tPath)) {
-  const t = { capturedAt: out.capturedAt, note: 'M1.4 first pass; eyeball artifacts/m1 PNGs before trusting', shots: {} };
+  const t = { capturedAt: out.capturedAt, note: 'self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs', shots: {} };
   for (const [k, v] of Object.entries(out.shots)) t.shots[k] = { l1: v.l1 };
   fs.writeFileSync(tPath, JSON.stringify(t, null, 2) + '\n');
   console.log('recorded', tPath);
