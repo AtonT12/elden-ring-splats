@@ -1,78 +1,121 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-脚手架与纯模块 ESM 化已完成并**验证通过**（58 个测试 + 150k hash 基线不变）；M0 探针与旧渲染器基线已跑完并记录；M1.3（新 splat 材质/缓冲/排序）代码已写完，**D1 的桶级乱序与 `uMatA` 材质表问题已修**，覆盖率门禁仍未通过，只剩 D2（WebGPU 覆盖率低）。**已决定：只做单机门禁，不做跨机型适配与真机复测。**
+M1.1–M1.6 **全部完成并绿灯**：`npm test` 78/78、`lint` 77/77；覆盖率 `cover.mjs` 3/3、`capture.mjs` 9/9 + PIN-OK 9/9、`app-cover` 全矩阵 12/12 + webgl smoke、`npm run build` 绿。分支 `rekindle-webgpu` @ `aa1c927`，领先 `origin/rekindle-webgpu` 22 个提交**未 push**，工作树干净。
 
-计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版，v3 是用户审查版）。
+计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
+设计文档已搬出 repo：`.superpowers/sdd/specs/`（gitignored，不污染仓库；git 历史里还留着）。
+实施计划 + 账本（ledger）：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`，执行记录在同名 workspace 的 `progress.md`。
 M0 结果：`.plan/m0-report.md`。
 
 ## 已完成（已验证）
 
 | 项 | 验证方式 |
 |---|---|
-| **M1.1 脚手架**：`three@0.187.0`、vite 7.3.8、playwright 1.65.2、`@vitejs/plugin-basic-ssl`；删 express/`server.js`；`vite.config.js`、`scripts/start.mjs`（`vite preview` + `$PORT`）、`scripts/lint.mjs`；`index.html` 改 module 入口；旧入口保留为 `dev/legacy.html`；CSS 抽到 `src/ui/styles.css` | `npx vite --version`、headless 加载 `dev/legacy.html` 出图 |
-| **M1.2 纯模块 ESM 化**：`src/core/*`、`src/art/{geometry,materials,sdf/index}.js`、`src/gen/sample.js`、`src/camera/camera.js`、`src/ui/layout.js`、`src/index.js` barrel；`tests/_engine.mjs` 改异步；`phase5` 重写；新增 `tests/schedule.test.mjs`；删除 `phase6`（由 M1.6 的 `tiers.test.mjs` 取代） | `npm test` **58/58**；`npm run test:slow` **3/3** → 150k 三 realm 的 `hash` / `radHash` 与 `baselines/hash.json` 完全一致 |
-| **M0.1 旧渲染器覆盖率基线**（本机，1600×900 / q3 / ROI） | `artifacts/m0/cover-legacy.json` + `baselines/cover-legacy.json`；旧渲染器 headless selftest **24/24** |
+| **M1.1 脚手架**：`three@0.187.0`、vite 7.3.8、playwright 1.65.2、`@vitejs/plugin-basic-ssl`；删 express/`server.js`；`vite.config.js`（`manualChunks` three/three-addons）、`scripts/start.mjs`、`scripts/lint.mjs`；`index.html` 改 module 入口；旧入口保留为 `dev/legacy.html` | `npm run build` 绿（~650ms）；headless 加载 `dev/legacy.html` 出图 |
+| **M1.2 纯模块 ESM 化**：`src/core/*`（含 `schedule.js`）、`src/art/*`、`src/gen/sample.js`、`src/camera/camera.js`、`src/ui/layout.js`、`src/index.js` barrel；`tests/_engine.mjs` 改异步；`phase5` 重写；新增 `tests/schedule.test.mjs`；删除 `phase6`（由 M1.6 的 `tiers.test.mjs` 取代） | `npm test` **58/58**；`npm run test:slow` **3/3** → 150k 三 realm `hash`/`radHash` 与 `baselines/hash.json` 完全一致 |
+| **M0.1 旧渲染器覆盖率基线**（本机，1600×900 / q3 / ROI） | `baselines/cover-legacy.json`（erdtree hole 3.19%/thin 38.8%、limgrave 4.66%/18.8%、caelid 3.26%/18.2%）；旧渲染器 headless selftest **24/24** |
 | **M0.2–0.11 探针** | 见 `.plan/m0-report.md`（含 MRT 失败、Storage3DTexture 可用、资源上限、材质混合属性、排序误差） |
-| **M1.3 代码**：`src/gen/{anim.js,animNode.js}`、`src/render/splat/{splatBuffers,covariance,kernel,splatUniforms,splatNodes,splatMaterial,sort}.js` | WebGL2/WebGPU 双后端均可出图；单 splat 两后端一致 |
-| **本次修复（已验证）**：`sort.js` 排序矩阵恒为单位矩阵 → 改为 `camera.matrixWorldInverse * modelMatrix`（+ `setModelMatrix`）；`uMatA` 从 `vec4 uniformArray`（SwiftShader WebGPU 读回全零）改为 float 数组 + `mid*4` 索引；`dev/probe.js` 加 `comp/back/splatView/viewMode/scale/density` 查询参数（默认值不变） | `npm test` **58/58**；`npm run lint` 50/50；5k `binInversions` 2505→0、`missing` 0；50k `binInversions` 4/50000 |
+| **M1.3**：`src/gen/{anim.js,animNode.js}`、`src/render/splat/{splatBuffers,covariance,kernel,splatUniforms,splatNodes,splatMaterial,sort}.js`；D1 桶映射修（view 矩阵）；`uMatA` 改 float 数组（SwiftShader 读 vec4 uniformArray 全零） | `npm test` 65/65；5k `binInversions` 2505→0、`missing` 0 |
+| **D2 已结案**：不是渲染器 bug，是探针 ROI 的 Y 镜像 + 截断尾巴——`cover.mjs` 读回按 top-first 翻转 ROI 后通过；`CUTOFF_DEFAULT` 2.5→2.95（截断尾部占 hole 的 13%）；legacy-footprint A/B 做成编译期 flag，默认关闭 | `cover.mjs` exit 0；legacy-footprint 5 位小数一致 |
+| **M1.4 天空+后期链**：`src/render/sky/{skyParams,skyNode}.js`（世界空间天空）、`post/{composite,final,accum,pipeline}.js`（显式 RT，无 `RenderPipeline` 类） + `dev/pipe.*` + `tests/visual/capture.mjs`（PNG 解码 + thresholds） | 9-shot 矩阵 9/9 PASS + 9/9 PIN-OK（canvas-vs-RT ≤0.0007）；阈值固化到 `baselines/visual/thresholds.json` |
+| **M1.5 门面+应用**：`src/render/renderer.js`（legacy `R.*` 面：`compileAsync`+≥2 帧 warmup、`coverRead/benchFrame/orderRead`、`R.gl` 恒 null、`R.pipe` 仅 dev 用）→ `src/ui/ui.js`（`js/ui.js` 机械 ESM）+ `src/ui/styles.css` + `index.html` 抽样式 → `src/main.js`（`js/main.js` 全量移植，全 async 化 bench/cover/selftest 重写）+ `dev/app.html` | `tests/visual/smoke-facade.mjs` + `smoke-app.mjs`（BOOT/COVER/BENCH-OK）；`app-cover.mjs` + `gate.mjs`；`npm run build` 绿 |
+| **终审 fix-pass（M1.4/M1.5，reviewer 结论 With fixes）**：C1 composite 13 个采样点统一 ×`uAccumScale`（之前读 16 帧 sum，bloom 16x 热、稠密区饱和）；V-flip（三处 post 采样 V 翻转，bit-exact 0.9965 镜像实锤）；`autoClear=false`（手动清屏，累积不被 wipe）；clear alpha pin 透明 + pipeline 创建即 reset（three 默认 clear alpha=1 会把天空染成不透明黑）；`R.resize` 走 `renderer.setSize`（陈旧 canvas depth 黑屏）；sorter/几何/材质重建时 dispose（vendor `CountingSort.js` 加 dispose）；loop try/catch + apply 报错路由 + bench warmup draw | `composite-scale` RED(0.123)→GREEN(0.0008)；L1 减半（0.128→0.068）；`sorter-leak` RED(2→4)→GREEN(2→2)；`post-regress` 4/4；阈值收紧重录 + 目检 |
+| **M1.6 档位系统**：`src/render/tiers.js`（纯表+reducer，零 three 可单测：TIERS q0–q3 + sortHz 8/10/15/20、`clampQuality/sortHzFor/autoStep/benchTier/shouldBenchmark`）；renderer 单源表 + `qualitySpec` 加 `sortHz` + `R.sort(cam,time,hz)`/`R.lastSortHz`；main 启动基准（warmup+12 次 drain 计时，跳过 ?quality/?bench/?cover/软件）+ reducer 版 autoQuality + `?sortHz` 显式优先；`app-cover --quality` 全矩阵（q2+q3 主口径，q0+q1 放宽×2 阻塞）；`window.__app.{syncCam,bus,runStartupBenchmark}` dev handle | `tests/tiers.test.mjs` 7 项 + `gate.test.mjs` 3 项（`npm test` **78/78**）；`tiers-smoke.mjs` 14/14；**终审 reviewer 结论 Yes 可合**（无 Critical/Important，11 Minor 已按建议 fast follow-up 全做：`Number.isFinite`、冻结表、artifact key、CLI 校验、tcam 改名、注释 + 4 补强 pin + gate 10x pin）；reviewer 报告见 2026-12-08 会话 |
 
-## 未完成 / 阻塞
+## 门禁现状（本机 SwiftShader，全部绿）
 
-### D1 · 计数排序桶级乱序（已修桶级；残差为 counting sort 固有近似，不阻塞）
-根因是 `sorter.update` 里 `sortMatrix = camera.matrixWorldInverse * camera.matrixWorld`（恒为单位矩阵），GPU/CPU 两条路径共用同一错误矩阵。已改为 `camera.matrixWorldInverse * modelMatrix`（mesh 在原点时即 view 矩阵）。
-- 修前（50k）：25039 次相邻逆序、`maxInv` 133（bin 0.0455），`identityMatches ≈ 0`。
-- 修后：5k `binInversions` 0、`exactMatches` ~770；50k `binInversions` 4/50000、`missing` 0；GPU 与 CPU 路径结果一致。
-- 残留的 exact 深度逆序（50k ~24000、`maxInv` ~45）是 4096 桶量化的桶内无序，vendor 同款 `CountingSort` 一样存在；freeze/bench 走确定性 CPU 排序即可（计划 §11.7 已有说明）。
-复现：`node tests/visual/probe.mjs "count=50000"` → 看 `sortError`（关注 `binInversions`/`missing`，不再看 exact 逆序数）。
+| 门禁 | 口径 | 当前值 |
+|---|---|---|
+| `npm test` / `lint` | 零依赖 node --test | 78/78；77/77 |
+| `cover.mjs`（probe 直渲） | 150k 主口径 vs `cover-legacy.json` | 3/3 PASS（erdtree hole 0.0313/thin 0.390/mean 0.749；limgrave 0.0502/0.192/0.868；caelid 0.0362/0.182/0.869） |
+| `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，PIN-OK ≤0.02 | 9/9 PASS + 9/9 PIN-OK（erdtree ~0.05-0.08，limgrave ~0.08-0.10，caelid ~0.03-0.04；canvas-vs-RT ≤0.0007） |
+| `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke | 12/12 PASS + webgl smoke PASS；与 probe 路径小数点后 4 位一致 |
+| `npm run build` | vite，manualChunks | 绿（~650ms） |
+| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` / `smoke-app` | 定向回归 | 全 PASS |
 
-### D2 · WebGPU 覆盖率显著低于 legacy（阻塞 M1.3 验收，单机继续查，不去真机）
-50k：WebGPU `hole 47.1% / mean 0.292`；旧渲染器 `1.98% / 0.766`（本机，同口径）。
-- 5 万个**相同** splat 的合成云两后端**完全一致** → 材质/混合/实例数/读回没问题；
-- 5 万个**不同** splat 的合成网格云 WebGPU 正常出图 → 不是"没画"；
-- `srad=0.18` 的网格云 hole 46% 与真实云一致，说明与 splat 尺寸分布有关，但 legacy 同尺寸 hole 只有 2%，差距真实存在；
-- 已排除：预热、`compileAsync`、RT 类型（HalfFloat/byte）、depth、`nosort`、cutoff（2.5↔2.95）、kernel2d（0.3↔0）、covMode、orient、gain、maxPx、comp、back、scale、density、splatView、dof。`scale=2` 仅 hole 47%→39%，不是尺寸口径问题；
-- 另发现并已修：`vec4 uniformArray` 在 SwiftShader WebGPU 读回全零（`uMatA` 改 float 数组；只影响 GGX 颜色，不影响 alpha/覆盖率，已验证覆盖率不变）。
-复现：`node tests/visual/probe.mjs "count=50000[&backend=webgl][&only=coverage,warmup,sort]"`。
-- 注：WebGL PBO 路径在本机不稳（有序排全黑、`nosort` 正常），门面层仍要保留 `compileAsync` + ≥2 帧预热（M1.5 做）。
+## 已知问题 / Deferred（非阻塞，注明归属）
 
-### 其他未做
-- **M0.0 bench 归因**：`node tests/visual/m0-legacy.mjs bench 20`（结果写 `artifacts/m0/bench-legacy.json`）。
-- **M0.10 TAAU 成本**：推迟到 M1.7。
-- M1.4（世界空间天空 + 后期）、M1.5（门面层 + `main.js` 适配）、M1.6–M1.8（档位/动态分辨率/WebGL2 回退）、M1.9（UI 重设计）、M2、M3–M6 全部未开始。
+- **M1 欠账（M3 之前补齐）**：像素画路径（`pa/px/dith` + 16 色 Bayer）；调试视图 0–3 + `splatView`；静态累积完整语义；selftest 的 DOM 断言按 §8.6 更新。
+- **天空/曝光（M3 抛光）**：limgrave 月亮不在 hero 框内（v4 只保太阳盘）；新图比 legacy 暗（G 通道残差 ~-12%，边缘团块已随 C1 修复消失大半）；legacy mean 仍高一截。
+- **`sunAzimuth/sunElevation` 已解析暂无效果**（等 M2a 太阳可动）。
+- **`window.__app.{syncCam,bus,runStartupBenchmark}` + `R.pipe`**：dev/testing handle，应用代码走 `R.*` 面（facade 注释已标）。
+- **`uSkyTime` 写不用**（留给 M4 粒子/TAAU，不在本轮加行为）。
+- **`setResolutionScale` 死代码**（M1.7 再 spec；reviewer M1 记账）。
+- **`sorter.update` 的 `now:0` 硬编码**：内部 `due` 门基本只触发一次，tier 频率实际由主循环节流执行（已在 `R.sort` 注释说明；M1.7 动 `now` 语义时重看）。
+- **`capture` L1 对翻转不敏感**：阈值是自洽门禁不是 legacy 绝对值；每次重录必须目检（thresholds.json 注释已写）。
+- **SwiftShader 偶发浏览器崩溃 flake**（`Execution context was destroyed` / 240s 超时，重跑即过；CI 化要加重试）。
+- **WebGL PBO 首帧读黑**（pre-existing；`?backend=webgl` 只断言 boot 不断言像素）。
+- **离线 dev（fonts CDN 不可达）boot 会挂**（M1.9 自托管解决）。
+- **`bench.json` 基线待刷新**（bench warmup 改了计时口径；当前 latency 含 SwiftShader drain ~570ms/帧，属单机特性）。
+- **q/b 快捷键、`dev/app.html` 与 `index.html` 同壳**（M1.9 统一）。
+- **TAAU @0.67 结论（M0.10）未做**（M1.7 前置）。
 
-## 建议的下一步（按优先级，均为单机，不做跨机型适配与真机复测）
-1. **修 D2（本机继续二分）**：覆盖率与排序无关（`nosort` 同为 47%）；已排除尺寸/核/混合/读回，剩下重点查 footprint 与 alpha 链（`halfPx`/`areaK`/`alphaScale`/背面剔除）逐项开关对比 legacy 同参数；对照 `dev/min.js` 扩"多实例不同数据"最小用例。
-2. **M1.3 收尾**：扫 `cutoff`（2.5↔2.95）与 `kernel2d`（0.3↔0），把 50k 的 hole/thin 压到门禁内并留余量；然后把覆盖率门禁脚本 `tests/visual/cover.mjs` 写出来（对照 `baselines/cover-legacy.json`，只对本机）。
-3. **M1.4/M1.5**：世界空间天空（`sky.sunDir` 解耦）、`RenderPipeline` 组装、门面层 API（`src/render/renderer.js`，含 `compileAsync` + ≥2 帧预热），让 `src/main.js` 跑起来。
-4. **M3 的 MRT**：不要用材质级 `mrtNode`，改走 `pass.setMRT(mrt({...}))`，并先做一个最小探针验证（当前材质级写法在本后端报 WGSL 空 struct）。
+## 未完成（按 v4 顺序）
+
+- **M1.7 动态分辨率**：renderScale 控制器（目标 16.7ms，档 0/1 目标 33ms；±0.05 步长 [0.5,1.0]，0.5s 一调）；TAAU（先做 M0.10 0.67 倍率画质/帧时间对比）或 FSR1 上采样；变化时重置累积 + TAAU 历史；每步复测覆盖率（只对本机）。`setResolutionScale` 在此 spec。
+- **M1.8 WebGL2 回退**：`forceWebGL` 全功能可用 + CPU 排序（已有 `_sortCPU`/动画感知 bin）+ CPU 烘焙 + 档位封顶 2；`?backend=webgl|webgpu` 强制切换；回退档位门禁。
+- **M1.9 UI 重设计**（frontend-design 方向）：§8 抄本与余烬（抽屉/dock/刻度条/主题 token/自托管字体 Cormorant Garamond + IBM Plex Mono + Instrument Sans）；bus 契约不变；`tests/ui-layout.test.mjs` 继续沿用；三档视口截图 + 交互脚本 + 无外部请求断言。
+- **M2 GPU 烘焙**：`bakeCPU.js` 拆分（hash 不变，RNG 顺序 `jit` 先行）；3D 密度场 + 锥形 AO + 太阳透射率体 + compute 合成（公式对齐 M2.1）；`?bake=cpu|gpu|both` + `bake-compare.mjs`；M2c Worker 池（hash 一致）；过渡期默认 `cpu`。
+- **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
+- **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
+- **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。
+- **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。
+
+## 建议的下一步（按优先级，均为单机）
+1. **M1.7 设计+计划**：先补 M0.10（TAAU 0.67 倍率画质/帧时间对比，UHD 本机），再定 upscaler 路线；`setResolutionScale` 在此 spec 进 tiers。
+2. **push 分支**（22 commits 未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
+3. **刷新 `baselines/bench.json`**（bench 加了 warmup，口径变了）。
+4. 之后 M1.8 → M1.9 → M2（M2 开始前建议先做一次全分支终审，M1.7/M1.8 改动面大）。
 
 ## 常用命令
 ```
 npm run dev                     # 开发（--https 可选）
 npm run build && npm start      # 构建 + 预览（$PORT）
-npm test                        # 纯逻辑（58）
+npm test                        # 纯逻辑（78：含 tiers 7 + gate 3 + ui-surface 4 + accum 1）
 npm run test:slow               # 150k hash + 75k budget
-npm run lint                    # 语法检查
-node tests/visual/smoke.mjs     # 旧入口 headless 冒烟 + GPU 栈信息
-node tests/visual/probe.mjs "count=50000[&backend=webgl][&only=coverage,warmup,sort]"
-node tests/visual/min.mjs       # TSL 特性二分页
-node tests/visual/m0-legacy.mjs cover|bench [frames]
+npm run lint                    # 语法检查（77/77）
+node tests/visual/smoke-app.mjs  # 真 app boot/cover/bench 冒烟（BOOT/COVER/BENCH-OK）
+node tests/visual/tiers-smoke.mjs # 档位接线（14 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点）
+node tests/visual/post-regress.mjs # Review-Focus 回归（resize 均匀/accum 清零/boost 旁路/无 pageerror）
+node tests/visual/composite-scale.mjs # composite 均值缩放（k1 vs k16 tree-crop <6%）
+node tests/visual/sorter-leak.mjs # 重建不泄漏（geometries 回 baseline）
+node tests/visual/capture.mjs [--realm R] [--shot S] [--record]  # 9 shot L1+PIN 门禁
+node tests/visual/cover.mjs [--realm R] [--counts ..]            # probe 直渲覆盖率门禁
+npm run app-cover [--realm R] [--counts ..] [--quality 0,1,2,3]   # 真 app 全矩阵（~40min；日常用子集）
+node tests/visual/probe.mjs "realm=..&chain=sky|full[&backend=webgl]"  # 单节点试验
+node tests/visual/min.mjs       # TSL 特性二分试验台
 ```
 
 ## 关键文件
 - 计划：`.plan/documents/splatlands-three-webgpu-migration-v4.md`（+ v3、v2）
+- 设计（已搬出 repo）：`.superpowers/sdd/specs/`（gitignored）
+- 实施计划 + 账本：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`；执行记录在同名 workspace `progress.md`
 - M0 报告：`.plan/m0-report.md`；原始数据：`artifacts/m0/*.json`（`artifacts/` 被 gitignore）
-- 新渲染层：`src/render/splat/*`、`src/gen/anim*.js`（**尚未被 `src/main.js` 使用**）
-- 旧渲染器：`js/*` + `dev/legacy.html`（M0 基线与对照用，M1.5 之后可删）
-- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（未变）
+- 新渲染层：`src/render/{renderer,tiers}.js`、`src/render/splat/{splatBuffers,splatUniforms,splatNodes,splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/{sky,post}/*`、`src/gen/{sample,anim,animNode}.js`（`bakeCPU.js` 等 M2 再加）
+- 应用壳：`src/main.js` + `src/ui/{ui,layout,styles}.js/css` + `index.html` + `dev/app.html`（dev 镜像）
+- 门面 dev handle：`R.pipe`、`window.__app.{syncCam,bus,runStartupBenchmark,camera,renderer,queue?}`
+- 测试：`tests/*.test.mjs`（纯逻辑）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,post-regress,composite-scale,sorter-leak,probe,bake-compare,ui}.mjs`
+- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（未变）、`baselines/visual/thresholds.json`（C1 后收紧重录）
+- 旧渲染器：`js/*` + `dev/legacy.html`（对照用；M1.5 后可删——尚未删）
 
-## 注意事项
-- **不要**用材质级 `mrtNode` 做 G-buffer（已验证在本后端失败）。
-- **不要**在没有预热帧的情况下测覆盖率（WebGL PBO 路径会静默不出图；门面层保留 `compileAsync` + ≥2 帧预热）。
-- `sortMatrix` 必须是 `camera.matrixWorldInverse * mesh.matrixWorld`（mesh 在原点时即 view 矩阵）；之前写成乘 `camera.matrixWorld` 会得到单位矩阵，两后端一起错。
-- `uniformArray(..., 'vec4')` 在 SwiftShader WebGPU 读回全零（已实测），材质表改用 float 数组 + `mid*4` 索引；float 数组索引正常。
-- `readRenderTargetPixelsAsync(rt, x, y, w, h, textureIndex, faceIndex)` **返回**缓冲，不要传缓冲进去（旧签名会报 "Invalid value used as weak map key"）。
-- `artifacts/` 与 `node_modules/` 已被 gitignore；`baselines/` 会进提交。
-- 计划里"主门禁参考 `cover-attribution.json`（solidGain 1.6）"的说法已更正：那几行其实是 **Rune Size**，且与本机实测不符；改用 `baselines/cover-legacy.json`。
-- **单机决策**：覆盖率/性能门禁只对本机（`baselines/*.json`），不再要求目标集显机复测与跨机型适配（见 v4 §2/§7）。
+## 注意事项（踩过的坑，别再踩）
+- **任何采样 RT 的全屏 quad 必须翻转 V 再采样**：three 双后端写 RT 都是 top-first（row 0 = NDC top），`texture()` 按 v=1 取最后一行； naive `uv=NDC*0.5+0.5` 会得到 bit-exact 垂直镜像（add pass 实测 flipFrac 0.9965）。修法见 `pipeline.js` 三处注释。
+- **不要开 `autoClear`**：管线自己管 clear；`autoClear=true` 会在每次 add 前 wipe accumRT（thin=100% 的假阴性）。`renderer.autoClear=false` + 各 pass 显式 clear。
+- **clear color 必须 pin 透明黑**：three 给 `alpha:false` 上下文默认 clear alpha=1；splat pass 清成不透明黑会让天空 accum alpha=16 → composite 判全覆盖出黑天。facade init + pipeline 创建时 `setClearColor(0,0,0,0)`。
+- **resize 必须走 `renderer.setSize(w,h,false)`**：直接改 canvas.width 留下陈旧 depth attachment（黑 canvas + 瞬态 validation error）。
+- **accum 是 sum-then-divide**：`uAccumScale=1/k`；composite 所有 13 个采样点必须经过缩放（C1），新采样点同理。
+- **重建 cloud 必须 dispose 旧 sorter + geometry + material**（GPU 缓冲泄漏；`CountingSort` 已 vendor 加 `dispose()`）。
+- **`coverRead`/probe ROI 映射按 top-first**：`y = H - y0 - h`（bottom-origin ROI → top-first 行），已与 probe 路径 4 位小数对上，不要"优化"它。
+- **`R.draw` 每调用只加一个 Halton 样本**（running average，k→16 冻结）；静止 idle 必须循环画到 k>=16（main loop 有这逻辑，bench/cover/selftest 有自己的）。
+- **`sorter.update` 的 `now:0` 是硬编码**：内部 `due` 门基本只触发一次，tier sortHz 实际由主循环节流执行；M1.7 动 `now` 语义时重看。
+- **`setQuality` 只改数值+uniform 不 resize**：调用方走 `relayout()`；`R.qualitySpec` 加字段可以，改签名不行。
+- **`?quality` 固定档位并关闭自动**；benchmark 在 `?bench/?cover`/软件/固定档下跳过；`?sortHz` 显式值赢档位。
+- **`uniformArray(..., 'vec4')` 在 SwiftShader WebGPU 读回全零**，材质表用 float 数组 + `mid*4` 索引；float 数组索引正常。
+- **`readRenderTargetPixelsAsync(rt, x, y, w, h, ...)` 返回缓冲不要传缓冲进去**（旧签名报 "Invalid value used as weak map key"）。
+- `sortMatrix` 必须是 `camera.matrixWorldInverse * mesh.matrixWorld`（恒等矩阵 bug 别重犯）。
+- `artifacts/`、`node_modules/`、`.superpowers/` 已被 gitignore；`baselines/` 会进提交；`dist/` 已忽略（build 产物不进仓）。
+- **单机决策**：覆盖率/性能/视觉门禁只对本机，不做跨机型适配与真机复测（见 v4 §2/§7）。
+- 计划里"主门禁参考 `cover-attribution.json`"的说法已更正：用 `baselines/cover-legacy.json`。
+- 不要用材质级 `mrtNode` 做 G-buffer（已验证在本后端失败）；M3 走 pass 级 MRT。
+- 不要在没有预热帧的情况下测覆盖率（WebGL PBO 路径会静默不出图；门面 warmup 有 `compileAsync` + ≥2 帧）。
