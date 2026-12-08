@@ -1,11 +1,12 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-M1.1–M1.6 **全部完成并绿灯**：`npm test` 78/78、`lint` 77/77；覆盖率 `cover.mjs` 3/3、`capture.mjs` 9/9 + PIN-OK 9/9、`app-cover` 全矩阵 12/12 + webgl smoke、`npm run build` 绿。分支 `rekindle-webgpu` @ `aa1c927`，领先 `origin/rekindle-webgpu` 22 个提交**未 push**，工作树干净。
+M1 **全部完成并绿灯**（M1.1–M1.9）：`npm test` 82/82、`lint` 81/81；覆盖率 `cover.mjs` 3/3、`capture.mjs` 9/9 + PIN-OK 9/9、`app-cover` 全矩阵 12/12 + webgl smoke、`npm run build` 绿。分支 `rekindle-webgpu` 领先 `origin/rekindle-webgpu` 若干提交**未 push**，工作树以 HANDOFF 提交为准保持干净。
 
 计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
+M1 收尾实施计划 + 账本：`.superpowers/sdd/plans/2026-12-09-m1-closeout-plan.md`，执行记录在同名 workspace `progress.md`。
 设计文档已搬出 repo：`.superpowers/sdd/specs/`（gitignored，不污染仓库；git 历史里还留着）。
-实施计划 + 账本（ledger）：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`，执行记录在同名 workspace 的 `progress.md`。
+实施计划 + 账本（M1.4–M1.6）：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`，执行记录在同名 workspace 的 `progress.md`。
 M0 结果：`.plan/m0-report.md`。
 
 ## 已完成（已验证）
@@ -22,17 +23,20 @@ M0 结果：`.plan/m0-report.md`。
 | **M1.5 门面+应用**：`src/render/renderer.js`（legacy `R.*` 面：`compileAsync`+≥2 帧 warmup、`coverRead/benchFrame/orderRead`、`R.gl` 恒 null、`R.pipe` 仅 dev 用）→ `src/ui/ui.js`（`js/ui.js` 机械 ESM）+ `src/ui/styles.css` + `index.html` 抽样式 → `src/main.js`（`js/main.js` 全量移植，全 async 化 bench/cover/selftest 重写）+ `dev/app.html` | `tests/visual/smoke-facade.mjs` + `smoke-app.mjs`（BOOT/COVER/BENCH-OK）；`app-cover.mjs` + `gate.mjs`；`npm run build` 绿 |
 | **终审 fix-pass（M1.4/M1.5，reviewer 结论 With fixes）**：C1 composite 13 个采样点统一 ×`uAccumScale`（之前读 16 帧 sum，bloom 16x 热、稠密区饱和）；V-flip（三处 post 采样 V 翻转，bit-exact 0.9965 镜像实锤）；`autoClear=false`（手动清屏，累积不被 wipe）；clear alpha pin 透明 + pipeline 创建即 reset（three 默认 clear alpha=1 会把天空染成不透明黑）；`R.resize` 走 `renderer.setSize`（陈旧 canvas depth 黑屏）；sorter/几何/材质重建时 dispose（vendor `CountingSort.js` 加 dispose）；loop try/catch + apply 报错路由 + bench warmup draw | `composite-scale` RED(0.123)→GREEN(0.0008)；L1 减半（0.128→0.068）；`sorter-leak` RED(2→4)→GREEN(2→2)；`post-regress` 4/4；阈值收紧重录 + 目检 |
 | **M1.6 档位系统**：`src/render/tiers.js`（纯表+reducer，零 three 可单测：TIERS q0–q3 + sortHz 8/10/15/20、`clampQuality/sortHzFor/autoStep/benchTier/shouldBenchmark`）；renderer 单源表 + `qualitySpec` 加 `sortHz` + `R.sort(cam,time,hz)`/`R.lastSortHz`；main 启动基准（warmup+12 次 drain 计时，跳过 ?quality/?bench/?cover/软件）+ reducer 版 autoQuality + `?sortHz` 显式优先；`app-cover --quality` 全矩阵（q2+q3 主口径，q0+q1 放宽×2 阻塞）；`window.__app.{syncCam,bus,runStartupBenchmark}` dev handle | `tests/tiers.test.mjs` 7 项 + `gate.test.mjs` 3 项（`npm test` **78/78**）；`tiers-smoke.mjs` 14/14；**终审 reviewer 结论 Yes 可合**（无 Critical/Important，11 Minor 已按建议 fast follow-up 全做：`Number.isFinite`、冻结表、artifact key、CLI 校验、tcam 改名、注释 + 4 补强 pin + gate 10x pin）；reviewer 报告见 2026-12-08 会话 |
+| **M1.7 动态分辨率**：`tiers.js` 加 `RENDER_SCALE`（[0.5,1.0]±0.05）+ `scaleTargetMs`（q0/1→33.3ms，其余16.7ms）+ `scaleStep` reducer（±25% 迟滞，0.5s cooldown）；`pipeline.setScaledSize(w,h)` 取代死代码 `setResolutionScale`（修 stale-W/H bug，切换即 reset accum）；renderer `R.baseW/baseH`（档位尺寸）+ `R.w/h`（缩放后内部分辨）+ `R.setRenderScale`；main loop 每 0.5s 调一次（pause/bench/cover 跳过，固定 `?quality` 不禁用——scale 补 tier）；TAAU 明确延期 M3（SwiftShader 量不出，plain scaling 先行） | `tiers.test` scale 4 项；`tiers-smoke` 3 项（halves-rt+accumK=0/survives-resize/clamps-max，tier 保持 3）；scale=1.0 时 cover 与旧值一致 |
+| **M1.8 WebGL 回退**：`R.setQuality` 在 WebGL 后端封顶 2 + boot 初始档封顶 + autoQuality 不往 2 以上升；CPU 排序路径（`computeCPU`）本来就按 `isWebGLBackend` 分支，零改动；`?backend=webgl&quality=3` 开机即 q2 | `tests/visual/backend-smoke.mjs`（`npm run backend-check`）：backend=webgl2、tier=2、cover sane、order permutation 全过 |
+| **M1.9 UI 重设计**（v4 §8 抄本与余烬）：抽屉替面板（`#drawer`+`#drawer-open`，220ms `cubic-bezier(.16,1,.3,1)`，reduced-motion 全关）；token 化 + per-realm accent（erdtree 金/limgrave 青灰/caelid 猩红）；8 个 latin woff2 自托管（`src/ui/fonts/`，零 CDN 请求）；dock shot 线框图标 + 金线滑动指示（`data-active`）；一级（Seed/Runes/Rune Size/Quality seg）+ 二级（bake seg/sun sliders/debug toggle）；bus 纯 additive（`param{quality,sunAzimuth,sunElevation,bake}`、`toggle{debugView}`）；`q` 循环档位、`b` 循环 bake；`dev/app.html` 与 `index.html` 同体（+`__appBoot`）；selftest DOM 切 drawer | `tests/visual/ui.mjs`（`npm run ui-check`）：3 视口截图 + dock 跟踪 + H 开关 + bus param quality + quality-out + 零外部字体，8/8；`ui-layout` 4/4 不动；`ui-surface` 更新到 drawer 契约 |
 
 ## 门禁现状（本机 SwiftShader，全部绿）
 
 | 门禁 | 口径 | 当前值 |
 |---|---|---|
-| `npm test` / `lint` | 零依赖 node --test | 78/78；77/77 |
+| `npm test` / `lint` | 零依赖 node --test | 82/82；81/81（+render-scale 4、ui.mjs/ui-surface 更新、鉴权文件） |
 | `cover.mjs`（probe 直渲） | 150k 主口径 vs `cover-legacy.json` | 3/3 PASS（erdtree hole 0.0313/thin 0.390/mean 0.749；limgrave 0.0502/0.192/0.868；caelid 0.0362/0.182/0.869） |
 | `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，PIN-OK ≤0.02 | 9/9 PASS + 9/9 PIN-OK（erdtree ~0.05-0.08，limgrave ~0.08-0.10，caelid ~0.03-0.04；canvas-vs-RT ≤0.0007） |
 | `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke | 12/12 PASS + webgl smoke PASS；与 probe 路径小数点后 4 位一致 |
 | `npm run build` | vite，manualChunks | 绿（~650ms） |
-| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` / `smoke-app` | 定向回归 | 全 PASS |
+| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (17) / `backend-smoke` (5) / `ui-check` (8) / `smoke-app` | 定向回归 | 全 PASS |
 
 ## 已知问题 / Deferred（非阻塞，注明归属）
 
@@ -47,15 +51,15 @@ M0 结果：`.plan/m0-report.md`。
 - **SwiftShader 偶发浏览器崩溃 flake**（`Execution context was destroyed` / 240s 超时，重跑即过；CI 化要加重试）。
 - **WebGL PBO 首帧读黑**（pre-existing；`?backend=webgl` 只断言 boot 不断言像素）。
 - **离线 dev（fonts CDN 不可达）boot 会挂**（M1.9 自托管解决）。
-- **`bench.json` 基线待刷新**（bench warmup 改了计时口径；当前 latency 含 SwiftShader drain ~570ms/帧，属单机特性）。
-- **q/b 快捷键、`dev/app.html` 与 `index.html` 同壳**（M1.9 统一）。
-- **TAAU @0.67 结论（M0.10）未做**（M1.7 前置）。
+- **`bench.json` 已刷新**（2026-12-09，SwiftShader 实测：q3/1600×900/latency ~429–443ms/throughput ~147–155ms/sort ~0.05ms；warmup+drain 口径，单机特性，M2 对比用）。
+- ~~q/b 快捷键、`dev/app.html` 与 `index.html` 同壳~~（M1.9 已做：`q` 循环档位、`b` 循环 bake、`dev/app.html` 与 `index.html` 同体）。
+- ~~TAAU @0.67 结论（M0.10）~~（M1.7 决策：SwiftShader 上量不出，plain scaling 先行，TAAU 延期 M3/M4 时域工作）。
 
 ## 未完成（按 v4 顺序）
 
-- **M1.7 动态分辨率**：renderScale 控制器（目标 16.7ms，档 0/1 目标 33ms；±0.05 步长 [0.5,1.0]，0.5s 一调）；TAAU（先做 M0.10 0.67 倍率画质/帧时间对比）或 FSR1 上采样；变化时重置累积 + TAAU 历史；每步复测覆盖率（只对本机）。`setResolutionScale` 在此 spec。
-- **M1.8 WebGL2 回退**：`forceWebGL` 全功能可用 + CPU 排序（已有 `_sortCPU`/动画感知 bin）+ CPU 烘焙 + 档位封顶 2；`?backend=webgl|webgpu` 强制切换；回退档位门禁。
-- **M1.9 UI 重设计**（frontend-design 方向）：§8 抄本与余烬（抽屉/dock/刻度条/主题 token/自托管字体 Cormorant Garamond + IBM Plex Mono + Instrument Sans）；bus 契约不变；`tests/ui-layout.test.mjs` 继续沿用；三档视口截图 + 交互脚本 + 无外部请求断言。
+- ~~M1.7 动态分辨率~~（已完成，见上表）
+- ~~M1.8 WebGL2 回退~~（已完成，见上表）
+- ~~M1.9 UI 重设计~~（已完成，见上表）
 - **M2 GPU 烘焙**：`bakeCPU.js` 拆分（hash 不变，RNG 顺序 `jit` 先行）；3D 密度场 + 锥形 AO + 太阳透射率体 + compute 合成（公式对齐 M2.1）；`?bake=cpu|gpu|both` + `bake-compare.mjs`；M2c Worker 池（hash 一致）；过渡期默认 `cpu`。
 - **M3 延迟管线**：G-buffer 半分辨率加性 pass + resolve + GTAO；三类绘制；运行时阴影采样透射率体；体积雾；mip-chain bloom；补 M1 欠账。
 - **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
@@ -63,10 +67,10 @@ M0 结果：`.plan/m0-report.md`。
 - **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。
 
 ## 建议的下一步（按优先级，均为单机）
-1. **M1.7 设计+计划**：先补 M0.10（TAAU 0.67 倍率画质/帧时间对比，UHD 本机），再定 upscaler 路线；`setResolutionScale` 在此 spec 进 tiers。
-2. **push 分支**（22 commits 未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
-3. **刷新 `baselines/bench.json`**（bench 加了 warmup，口径变了）。
-4. 之后 M1.8 → M1.9 → M2（M2 开始前建议先做一次全分支终审，M1.7/M1.8 改动面大）。
+1. **M2 设计+计划**：先做 `bakeCPU.js` 拆分设计（M2.1，hash 不变是硬约束，RNG `jit` 先行）；M1 收尾终审（本计划自带 whole-branch reviewer，一次即可）。
+2. **push 分支**（rekindle-webgpu 领先 origin 一大截未 push；合并不合由你定，`finishing-a-development-branch` 流程可走）。
+3. ~~刷新 `baselines/bench.json`~~（已刷新，见上）。
+4. M2（M2 开始前本计划自带一次全分支终审）。
 
 ## 常用命令
 ```
@@ -76,7 +80,9 @@ npm test                        # 纯逻辑（78：含 tiers 7 + gate 3 + ui-sur
 npm run test:slow               # 150k hash + 75k budget
 npm run lint                    # 语法检查（77/77）
 node tests/visual/smoke-app.mjs  # 真 app boot/cover/bench 冒烟（BOOT/COVER/BENCH-OK）
-node tests/visual/tiers-smoke.mjs # 档位接线（14 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点）
+node tests/visual/tiers-smoke.mjs # 档位+动态分辨率（17 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点/renderScale 3 项）
+npm run backend-check           # WebGL2 回退（backend/tier-cap/cover/CPU-sort 5 项）
+npm run ui-check                # M1.9 抽屉 UI（3 视口+交互+零外部字体 8 项）
 node tests/visual/post-regress.mjs # Review-Focus 回归（resize 均匀/accum 清零/boost 旁路/无 pageerror）
 node tests/visual/composite-scale.mjs # composite 均值缩放（k1 vs k16 tree-crop <6%）
 node tests/visual/sorter-leak.mjs # 重建不泄漏（geometries 回 baseline）
@@ -92,11 +98,11 @@ node tests/visual/min.mjs       # TSL 特性二分试验台
 - 设计（已搬出 repo）：`.superpowers/sdd/specs/`（gitignored）
 - 实施计划 + 账本：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`；执行记录在同名 workspace `progress.md`
 - M0 报告：`.plan/m0-report.md`；原始数据：`artifacts/m0/*.json`（`artifacts/` 被 gitignore）
-- 新渲染层：`src/render/{renderer,tiers}.js`、`src/render/splat/{splatBuffers,splatUniforms,splatNodes,splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/{sky,post}/*`、`src/gen/{sample,anim,animNode}.js`（`bakeCPU.js` 等 M2 再加）
-- 应用壳：`src/main.js` + `src/ui/{ui,layout,styles}.js/css` + `index.html` + `dev/app.html`（dev 镜像）
+- 新渲染层：`src/render/{renderer,tiers}.js`（+`R.renderScale/baseW/baseH/setRenderScale`，`pipe.setScaledSize`）、`src/render/splat/{splatBuffers,splatUniforms,splatNodes,splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/{sky,post}/*`、`src/gen/{sample,anim,animNode}.js`（`bakeCPU.js` 等 M2 再加）
+- 应用壳：`src/main.js`（+autoScale/`param{quality,bake,sun*}`/`q`/`b` 键） + `src/ui/{ui,layout,styles,theme,icons}.js/css` + `src/ui/fonts/*.woff2` + `index.html` + `dev/app.html`（dev 镜像，同体）
 - 门面 dev handle：`R.pipe`、`window.__app.{syncCam,bus,runStartupBenchmark,camera,renderer,queue?}`
-- 测试：`tests/*.test.mjs`（纯逻辑）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,post-regress,composite-scale,sorter-leak,probe,bake-compare,ui}.mjs`
-- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（未变）、`baselines/visual/thresholds.json`（C1 后收紧重录）
+- 测试：`tests/*.test.mjs`（纯逻辑）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,backend-smoke,ui,post-regress,composite-scale,sorter-leak,probe,bake-compare}.mjs`
+- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（未变）、`baselines/visual/thresholds.json`（C1 后收紧重录，M1.9 后复测仍过无需重录）、`baselines/bench.json`（2026-12-09 SwiftShader 刷新）
 - 旧渲染器：`js/*` + `dev/legacy.html`（对照用；M1.5 后可删——尚未删）
 
 ## 注意事项（踩过的坑，别再踩）

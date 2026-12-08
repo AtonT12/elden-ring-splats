@@ -1,12 +1,15 @@
 {
-  "capturedAt": "2026-12-03",
+  "capturedAt": "2026-12-09",
   "quality": 3,
   "benchFrames": 120,
-  "internal": [1073, 900],
-  "renderer": "ANGLE (Intel, Intel(R) UHD Graphics, D3D11)",
+  "count": 150000,
+  "internal": [1600, 900],
+  "renderer": "webgpu google swiftshader",
+  "backend": "webgpu",
+  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only",
   "realms": {
-    "erdtree": { "latencyMs": 13.88, "throughputMs": 11.59, "sortMs": 1.83, "genMs": 1428 },
-    "limgrave": { "latencyMs": 10.68, "throughputMs": 8.27, "sortMs": 2.15, "genMs": 931 },
-    "caelid": { "latencyMs": 10.91, "throughputMs": 9.24, "sortMs": 1.77, "genMs": 1165 }
+    "erdtree": { "latencyMs": 428.96, "throughputMs": 146.58, "sortMs": 0.05, "genMs": 528 },
+    "limgrave": { "latencyMs": 439.28, "throughputMs": 150.45, "sortMs": 0.05, "genMs": 382 },
+    "caelid": { "latencyMs": 443.43, "throughputMs": 155.11, "sortMs": 0.05, "genMs": 537 }
   }
 }
