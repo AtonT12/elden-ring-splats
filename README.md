@@ -8,27 +8,27 @@ Three realms — *Erdtree*, *Limgrave*, *Caelid* — rendered in real time with 
 
 ## Current status
 
-This branch has completed the full SPLATLANDS hole-fix and pipeline plan (phases 0–6,
-one commit per phase on `splatlands-cecullar-combination`): baseline infrastructure with
-coverage view and batch benchmarks, render-side hole fixes (solid radius gain, backface
-fade, density scaling, cover boost), low-discrepancy sampling with rebuilt baselines,
-the composite → final post pipeline, the opt-in B-lite surface path, on-demand looping
-with animation-aware sorting, and static accumulation AA plus sun shafts.
+`rekindle-webgpu` has completed the three.js WebGPU/TSL migration and the GPU-bake milestone (M1.1–M1.9, M2.1–M2.4 — see `.plan/HANDOFF.md` for the full ledger):
+
+- **Renderer**: TSL splat material (vertex-shader lighting, 5 anim modes), world-space sky, explicit-RT post chain (additive 16-frame Halton accumulation → composite → final), `RenderPipeline`-free, tiered quality q0–q3 with startup benchmark + fps auto-step + dynamic resolution (`renderScale` 0.5–1.0), WebGL2 fallback capped at tier 2 (`?backend=webgl`).
+- **Bake**: CPU reference bake split out of `push()` (`bakeLight`/`finishPoint`); GPU path scatters a u32 voxel density field (`field.js` + TSL mirror), cone-traces AO + sun transmittance (`bakeGPU.js`), and re-bakes deterministically. `?bake=cpu|gpu|both` (default `cpu` until M3 GTAO lands); `both` records `window.__bakediff` against `baselines/bake-compare.json`. Deterministic: same `realm|seed|count` (+bake+sun) always yields the identical cloud — the CPU path still matches `baselines/hash.json` exactly.
+- **Sun**: `?sunAzimuth/?sunElevation` (or the drawer sliders) drive one shared sun through bake lighting, sky uniforms and the transmittance march; sun changes trigger a debounced rebuild, and the build cache key includes bake mode + effective sun.
+- **Gen**: per-emitter worker pool (`src/gen/worker.js` + `pool.js`, ordered splice, hash-identical to single-thread; `?workers=off` disables it).
 
 All three realms have:
 
 - hierarchical procedural landmarks and real openings/arches,
 - a material hierarchy with roughness, metalness, wetness and emissive response,
 - baked weathering, AO and per-realm color grading,
-- a full-frame cinematic stage with a floating bottom dock and a collapsed advanced panel,
+- a full-frame cinematic stage with a floating bottom dock and a collapsed controls drawer,
 - real progress reporting and a latest-intent build queue with no stale-scene overwrites.
 
 | Limgrave — Stormveil March | Caelid — the Scarlet Waste |
 | --- | --- |
 | ![Limgrave — Stormveil March](docs/screenshots/limgrave.jpg) | ![Caelid — the Scarlet Waste](docs/screenshots/caelid.jpg) |
 
-Screenshots above are fresh captures from the current branch
-(`?realm=…&seed=aster&count=150000&freeze=1&autostart=1&capture=1&quality=3&shot=hero`
+Screenshots above are captures from the current branch
+(`?realm=…&seed=aster&count=150000&freeze=1&quality=3&shot=hero`
 at 1600×900, hashes `1A3A4D1B` / `11E14C63` / `5F596285` matching
 `baselines/hash.json`).
 
@@ -37,14 +37,15 @@ Route C remains metadata/LOD scaffolding only: bounds, zones, anchors, shots and
 ## Run
 
 ```bash
-npm install   # single dependency: express (static dev server)
-npm run dev   # → http://localhost:3000
+npm install   # three 0.187.0 + vite 7 + playwright (+ @vitejs/plugin-basic-ssl for --https)
+npm run dev   # → vite dev server (use npm run dev:https on LAN)
+npm run build && npm start   # vite build + preview on $PORT
 ```
 
-There is no build step. `index.html` loads nine classic `<script>` tags whose **load order is the dependency order**, all hanging on a global `window.ER` namespace:
+`index.html` is a thin shell over a single ESM entry (`<script type="module" src="/src/main.js">`; `dev/app.html` is the same shell with a dev marker). Module layout:
 
 ```text
-core → geometry → materials → sdf → sample → camera → render → ui → main
+src/core → src/art → src/gen → src/camera → src/render → src/ui → src/main.js
 ```
 
 ## Controls
@@ -56,20 +57,24 @@ core → geometry → materials → sdf → sample → camera → render → ui 
 | bottom dock | switch realm and hero/wide/detail shot |
 | `1` `2` `3` | switch realm |
 | `V` | cycle the shots available in the current realm |
-| `H` | open/collapse the advanced panel (collapsed by default) |
+| `H` | open/close the controls drawer (collapsed by default) |
+| `Q` / `B` | cycle quality tier / cycle bake source (cpu → gpu → both) |
 | `R` / double-click | reset the current shot |
 | `Space` | pause animation |
 
-The floating panel exposes seed, splat count (default **150,000**, range 50,000–300,000), pixel-art view, post toggles and live stats (FPS, generation/sort time, cloud hash). Everything is also deep-linkable via query params:
+The drawer exposes seed, splat count (default **150,000**, range 50,000–300,000), rune size, quality tier (Q0–Q3 segments), pixel-art / dither / splat-view / animate / auto-orbit toggles, a bake-source segment (cpu/gpu/both), sun azimuth/elevation sliders, a debug-view toggle, and live stats (FPS, frame/sort/gen time, internal res, cloud hash). Everything is also deep-linkable via query params:
 
 ```text
 ?realm=caelid&seed=aster&count=150000&px=3      # share a composition
 ?shot=hero|wide|detail                          # cinematic camera preset
 ?view=normals|ao|depth|cover                    # debug views (cover shows raw alpha)
-?pa=1&dith=0.6&px=3                             # pixel-art pipeline
-?selftest=1                                     # in-browser GPU consistency check
-?quality=0..3  ?sortHz=15  ?bloom=0  ?dof=0     # feature switches
-?aa=0  ?grain=0  ?vignette=0  ?hdr=0           # post/fallback switches
+?pa=1&dith=0.6&px=3                             # pixel-art pipeline (quant step deferred to M3)
+?selftest=1                                     # in-browser consistency check
+?quality=0..3  ?sortHz=15  ?bake=cpu|gpu|both  # tier / sort / bake
+?backend=webgl|webgpu                           # force a backend (?backend=webgl caps tiers at 2)
+?sunAzimuth=180 ?sunElevation=45                # movable sun (bake + sky + transmittance)
+?workers=off                                    # disable the gen worker pool
+?dof=0 ?bloom=0 ?aa=0 ?grain=0 ?vignette=0      # feature switches
 ?gain=1.6 ?back=1 ?dens=1 ?comp=1 ?ofloor=0.5 ?cb=1.5  # hole-fix tuning
 ?surf=classic|smooth                            # B-lite surface path (smooth opt-in)
 ```
@@ -77,66 +82,61 @@ The floating panel exposes seed, splat count (default **150,000**, range 50,000�
 For repeatable captures use:
 
 ```text
-/?realm=erdtree&seed=aster&count=150000&freeze=1&autostart=1&capture=1&quality=3&shot=hero
+/?realm=erdtree&seed=aster&count=150000&freeze=1&quality=3&shot=hero
 ```
 
-`freeze=1` freezes camera, splat animation, sky time and post grain. `bench=1&benchFrames=240&quality=3&freeze=1` runs a fixed-camera GPU timing loop and writes `window.__bench`.
+`freeze=1` freezes camera, splat animation, sky time and post grain. `bench=1&benchFrames=240&quality=3&freeze=1` runs a fixed-camera GPU timing loop and writes `window.__bench`. `cover=1` writes `window.__cover` (the coverage gate readout).
 
 ## How it works
 
-Each realm in `js/sdf.js` is a declarative definition: weighted emitters (ground, trunk, canopy, motes…), material tables, anchors, bounds, cinematic shots, and a cheap analytic **macro SDF** used at bake time for ambient-occlusion probes and soft-shadow stepping.
+Each realm in `src/art/sdf/` is a declarative definition: weighted emitters (ground, trunk, canopy, motes…), material tables, anchors, bounds, cinematic shots, and a cheap analytic **macro SDF** used at bake time for ambient-occlusion probes and soft-shadow stepping.
 
-Shared deterministic geometry lives in `js/geometry.js`: curved swept tubes, eroded ellipsoids, ruined walls with real openings, branch skeletons, weighted segment spending and exclusion-aware scattering. `scene.prepare(B)` now builds shared landmark and forest structure — the Erdtree skeleton, Limgrave pine forest, Caelid deadwood and scarlet cluster seeds — from `B.structRng`, so changing the splat count never rearranges the layout.
+Shared deterministic code lives in `src/core/` (math, noise, PRNGs incl. the integer `ihash` the GPU noise mirrors bit-exactly, mat4, bus, flags, schedule) and `src/art/geometry.js` (curved swept tubes, eroded ellipsoids, ruined walls with real openings, branch skeletons, weighted segment spending). `scene.prepare(B)` builds shared landmark and forest structure from `B.structRng`, so changing the splat count never rearranges the layout.
 
-`js/materials.js` gives every material a stable ID and normalized render parameters (roughness, metalness, wetness, emissive, weather). A cloud carries `mat:Uint16Array`; the renderer packs IDs into the unused `Dp.w` channel and looks up up to **32** materials via a uniform table.
+`src/art/materials.js` gives every material a stable ID and normalized render parameters (roughness, metalness, wetness, emissive, weather). A cloud carries `mat:Uint16Array`; the renderer looks up to **32** materials from a uniform table.
 
-`js/sample.js`:
-- allocates exact emitter quotas (`weight × importance`, with optional minimum shares),
-- records per-emitter `produced/trimmed/refilled/cloned` statistics,
-- bakes AO, soft shadows, moss/dust/wear/erosion and wetness into color,
-- creates a full-point content hash over position, normal, color, alpha and material ID,
-- forwards real generation progress to the UI.
+`src/gen/sample.js` builds clouds (emitter quotas, `prepare` hook, per-emitter produced/trimmed/refilled/cloned stats) and delegates lighting to `src/gen/bakeCPU.js` (`bakeLight`: key/AO-macro/shadow-march; `finishPoint`: kd/ka balance, glow, jit, variance, weathering; `bakePoint`: the composition used by tests). All light/noise constants live in one table, `src/gen/bakeTerms.js`, shared with the GPU path. The cloud hash covers position/normal/color/alpha/material; GPU-baked products never enter it.
 
-`js/render.js` uses one instanced gaussian draw with view-dependent material specular computed in the vertex stage, a 4096-bucket two-segment depth sort (more precision near the subject, animation-aware via `sortPosition`), analytic height fog, sky, moon/cloud passes, HDR-sensitive bloom, ACES, per-realm grade, optional FXAA/grain/vignette/DOF (with a per-shot DOF scale), and the Bayer-dithered 16-color pixel path. The pipeline is splat → composite (`R.progComposite` to `R.ldrFbo`) → final (`R.progFinal` to screen): composite does sky/alpha compositing with `uCoverBoost`, fixed micro-clarity, bloom, exposure/ACES/gamma/grade and debug early-returns; final does display-space FXAA → grain → vignette → palette quant (vignette before quant, so pixel mode outputs pure palette colors). Solid materials get `uSolidGain` (default 1.6), backfaces fade via `uBack`, density scales via `R.density`, small quads are energy-compensated, and anisotropy is floored by `uOriFloor`. `?surf=smooth` opts into the B-lite surface path (far → depth shell → additive accumulate/resolve → volume, order-independent, cover from the classic path, smooth forces `coverBoost=1.0`); classic is the default and pixel-identical. Static frames accumulate up to 16 Halton-jittered HDR samples into a history buffer (`R.accumReset` on any camera/param/resize/animate change); Erdtree/Caelid add a 12-tap sun radial shaft (`R.shaft`, Limgrave off). GPU resources are rebuilt after WebGL context restoration.
+M2 generation path: `packCloud` (`src/gen/pack.js`) → voxel density field (`src/gen/field.js` JS reference + `src/gen/fieldNode.js` TSL compute mirror, u32 fixed-point scatter, default res 0.5) → cone-traced AO + sun-transmittance march (`src/gen/bakeGPU.js`, incl. a bit-exact TSL `noise2`). `?bake=gpu` runs a deterministic two-pass build (CPU hash recorded first, then a full rebuild with preloaded GPU ao/sh/noise — RNG order preserved, so the CPU reference stays intact). `?bake=both` additionally diffs CPU vs GPU per splat (noAO/FAR classes scoped out) into `window.__bakediff`, gated by `baselines/bake-compare.json`. Emitters build in parallel via `src/gen/worker.js` + `src/gen/pool.js` (per-emitter seeded streams, ordered splice, hash-identical to single-thread).
 
-`js/ui.js` + `js/main.js` own presentation. `ER.ui.computeLayout` is a pure full-stage layout function: the panel floats over the scene, the CSS frame covers the stage, and pixel mode keeps integer block sizes. The bottom dock switches realm and the shots that exist in the current scene. `ER.ui.latestQueue` implements the build contract: every intent bumps a token, changes made during a build merge field-by-field, only the newest result may update the cache, renderer and UI, and superseded builds are discarded.
+`src/render/` holds the WebGPU/TSL renderer: splat nodes (`splat/`: buffers with 5 `StorageBufferAttribute`s, covariance from normals, windowed Gaussian kernel, `CountingSort` vendor fork with `dispose()`, animation-aware binning, CPU fallback), world-space sky (`sky/`), and the explicit-RT post chain (`post/`: additive splat accumulation with Halton jitter → composite with `uCoverBoost`/bloom/ACES/grade/shafts → final AA/grain/vignette). `renderer.js` is the `R.*` facade over it all (async upload/draw, `coverRead`/`benchFrame`/`orderRead` readbacks, `R.diagnose()`), plus the quality tiers (`tiers.js`: q0–q3 table, startup benchmark, fps auto-step, `renderScale` controller) with a WebGL2 fallback capped at tier 2.
 
-The heightfield generator collects the full valid grid before spending its point quota, then samples uniformly across it; this prevents a straight truncation across one side of a large island.
+`src/ui/` (drawer, dock, theme tokens, self-hosted fonts, inline SVG icons) talks to the rest only through the bus; `computeLayout`/`mergeIntent`/`latestQueue` stay pure and unit-tested. `src/main.js` assembles boot, realm switching, the LRU build queue, input, the frame loop, bench/cover harnesses and selftest (`?selftest=1` verifies math, sort-order permutation, material IDs, the coverage metric and drawer/dock DOM; results surface in the page title for headless runs).
 
 ## File map
 
 | File | Role |
 | --- | --- |
-| `js/core.js` | math, noise, PRNGs, mini mat4, event bus |
-| `js/geometry.js` | reusable procedural geometry, branch trees, scatter, emitter budget helpers |
-| `js/materials.js` | material identity/defaults and packed render parameters |
-| `js/sdf.js` | shape generators + the three realm definitions (the “art”) |
-| `js/sample.js` | cloud sampling, quota contract, `prepare` hook, light/weather baking |
-| `js/camera.js` | orbital camera, fitted shots, portrait widening, inertia, eased reset |
-| `js/render.js` | raw WebGL2 renderer — material lighting, sorting, sky and post |
-| `js/ui.js` | full-frame layout, dock, panel, real loading UI, latest-intent queue |
-| `js/main.js` | assembly: boot, build queue, LRU cache, frame loop, bench, selftest |
-| `scripts/baseline.mjs` | regenerate `baselines/hash.json` for the three realms |
-| `scripts/emitter-report.mjs` | read-only per-emitter quota/production report into `artifacts/` |
-| `baselines/` | committed hashes, ROI, bench/cover attribution |
-| `tests/slow/` | 150k hash + 75k budget contract (`npm run test:slow`, `npm run test:all`) |
-
+| `src/core/` | math, noise, PRNGs, bus, flags, schedule, color |
+| `src/art/geometry.js` + `sdf/` | reusable procedural geometry; the three realm definitions (the “art”) |
+| `src/art/materials.js` | material identity/defaults, 32-entry uniform table source |
+| `src/gen/sample.js` | cloud build, quotas, `prepare` hook, `createBuilder` (worker entry point) |
+| `src/gen/bakeCPU.js` + `bakeTerms.js` | CPU light bake (`bakeLight`/`finishPoint`/`bakePoint`), shared constant table |
+| `src/gen/field.js` + `fieldNode.js` | voxel density field: JS reference + TSL compute mirror |
+| `src/gen/pack.js` | pack clouds into GPU-upload buffers |
+| `src/gen/worker.js` + `pool.js` | per-emitter worker builds + ordered splice |
+| `src/gen/anim.js` + `animNode.js` | 5 animation modes, CPU mirror + TSL node |
+| `src/camera/camera.js` | orbital camera, fitted shots, inertia, eased reset |
+| `src/render/splat/` | TSL splat nodes, buffers, covariance, kernel, `CountingSort` vendor fork, sorter |
+| `src/render/sky/` | world-space sky, sun/moon, per-realm params (`sunDirFromAzEl/resolveSunDir`) |
+| `src/render/post/` | composite / final / accum passes, pipeline assembly |
+| `src/render/renderer.js` + `tiers.js` | `R.*` facade over three.js; quality tiers + auto/step + renderScale |
+| `src/ui/` | drawer, dock, theme tokens, self-hosted fonts (`fonts/`), inline SVG icons |
+| `src/main.js` | assembly: boot, build queue, LRU cache, frame loop, bench/cover/selftest |
+| `src/index.js` | pure-module barrel used by node tests |
+| `tests/*.test.mjs` | 110 pure-node tests (tiers, bake, field, pack, worker, sky, ui, …) |
+| `tests/slow/` | 150k hash + 75k budget contracts (`npm run test:slow`) |
+| `tests/visual/` | browser gates: capture/cover/app-cover/bake-smoke/bake-compare/ui/backend/tiers-smoke/… |
+| `baselines/` | committed hashes, ROI, cover-legacy, visual thresholds, bench.json, bake-compare.json |
+| `dev/` | `app.html` (dev mirror), `legacy.html` (old WebGL2 entry, reference only), probe/min harnesses |
 ## Tests & checks
 
-- `npm test` — pure-node tests: determinism, structural invariants, sampler/quota contracts, material IDs, camera fitting and portrait widening, coastal coverage, full-stage layout, latest-intent build queue, strict URL parsing, solid/doubleSided flags, LDS uniformity, B-lite classification, on-demand scheduling, quality traversal.
-- `npm run test:slow` — 3×150k baseline-hash match + 75k budget contract (about 2.5–3 min, not in `npm test`).
-- `npm run test:all` — both suites.
-- `npm run lint` — syntax pass over every source file.
-- `?selftest=1` — verifies what only a real GPU context can prove (matrices, sort monotonicity via `sortPosition`, material IDs, shader programs, LDR/history targets, coverBoost upload, coverage metric, panel/dock state, full-stage canvas); results surface in the page title for headless runs.
+- `npm test` — 110 pure-node tests: tiers/scale reducers, bake formula + RNG order + finishPoint seam, field scatter/quantization budget, pack layout, worker ordering/determinism, sky params + sun math, sampling/quotas, camera shots, ui layout/surface contracts, …
+- `npm run test:slow` — 3×150k `hash`/`radHash` matches + 75k budget contract (CPU reference; GPU-baked products never enter the hash).
+- `npm run test:all` — both suites. `npm run lint` — syntax pass over every source file (95/95).
+- `?selftest=1` — verifies what only a real GPU context can prove (math, sort-order permutation, material IDs, coverage metric, drawer/dock DOM); results surface in the page title for headless runs.
+- Browser gates (`tests/visual/`): capture (9 shots L1+PIN), cover (3 realms), app-cover full matrix 12/12 + webgl smoke (`--quality`, `--bake cpu|gpu|both`), tiers-smoke, backend-smoke (`--backend=webgl` caps tiers at 2), bake-smoke (`?bake=gpu` + movable sun + webgl fallback), bake-compare (`?bake=both` vs `baselines/bake-compare.json`), ui-check (3 viewports, zero external fonts), plus post-regress/composite-scale/sorter-leak pins.
 
-Current branch baseline: **59 Node tests passing**, browser selftest **24/24** (verified headless: `SELFTEST PASS 24 FAIL 0`, cover erdtree hole 0.2%). WebGL context loss/restore is verified in-browser: the overlay appears, resources rebuild to the same 5 textures / 3 framebuffers / 2 buffers (classic; smooth adds depth+accum lazily, history is counted in the base), and the cloud hash is unchanged except for the single phase-2 rebuild.
+Current single-machine baseline (SwiftShader, `baselines/bench.json`, q3 1600×900): latency ~429–443 ms, throughput ~147–155 ms, sort ~0.05 ms, gen ~382–537 ms per realm — warmup+drain semantics, drain-dominated on software rendering; treat as relative numbers only, never as device claims.
 
-At 150k splats, full-frame 1440×900, quality 3 (throughput, the batch `gl.finish()` metric — latency with per-frame readback is kept only for README continuity):
-
-| Realm | Throughput | FPS | Sort | Generation |
-| --- | --- | --- | --- | --- |
-| Erdtree | 11.59 ms | 86 | 1.83 ms | 1.43 s |
-| Limgrave | 8.27 ms | 121 | 2.15 ms | 0.93 s |
-| Caelid | 9.24 ms | 108 | 1.77 ms | 1.17 s |
-
-Budget is an absolute 5 ms throughput ceiling at Q3 (the old 1.25× relative gate no longer applies after the 1.6× solid gain roughly doubles quad area); generation stays under the 2 s browser absolute budget (Node does the same 150k in about 53 s per scene, used only for relative regression). Hole rate after phases 1–2 is at or under 15% of the phase-0 baseline and under 3% absolute on ground ROI; `?surf=smooth` targets under 1%. Two identical Limgrave detail captures produced byte-identical PNGs and the same HASH. The final matrix and raw performance record live in `baselines/` (`bench.json`, `cover-attribution.json`, `roi.json`).
+Coverage gate (v4 §2, `baselines/cover-legacy.json`): hole ≤ max(old×1.5, 0.3%), thin ≤ max(old×1.15, old+1pt); `baselines/bake-compare.json` gates CPU↔GPU divergence (meanAbs/p95 + AO/shadow means, FAR/noAO scoped out). Thresholds are self-consistent (record-once + eyeball on re-record), not legacy absolutes — except the CPU `hash.json`, which must never change.
