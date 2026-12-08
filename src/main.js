@@ -301,7 +301,7 @@ async function boot() {
       var nq = Math.max(0, Math.min(3, p.value | 0));
       R.setQuality(nq);
       app.autoQuality = false;
-      UI.setQuality(nq);
+      UI.setQuality(R.quality); /* display the applied tier (WebGL caps at 2) */
       UI.setScaleLabel(S.pixelArt, R.quality, S.px);
       queueRelayout();
     } else if (p.key === 'bake') {
@@ -690,7 +690,12 @@ function wireInput() {
     else if (k === 'h' || k === 'H') UI.setCollapsed(!UI.isCollapsed());
     else if (k === 'r' || k === 'R') bus.emit('action', 'reset');
     else if (k === 'v' || k === 'V') cycleShot();
-    else if (k === 'q' || k === 'Q') bus.emit('param', { key: 'quality', value: (R.quality + 1) % 4 });
+    else if (k === 'q' || k === 'Q') {
+      /* Cycle within the backend maximum: on the WebGL fallback (cap 2) a
+         %4 cycle would request 3 forever and never wrap. */
+      var maxQ = (R.diagnose().backend === 'webgl2') ? 2 : 3;
+      bus.emit('param', { key: 'quality', value: (R.quality + 1) % (maxQ + 1) });
+    }
     else if (k === 'b' || k === 'B') {
       var order = ['cpu', 'gpu', 'both'];
       bus.emit('param', { key: 'bake', value: order[(order.indexOf(app.bakePref || 'cpu') + 1) % 3] });

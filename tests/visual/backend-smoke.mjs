@@ -49,6 +49,23 @@ try {
       r.cover[0] > 0 && r.cover[0] <= 1 && r.cover[1] >= r.cover[0] && r.cover[1] <= 1,
       `hole=${r.cover[0].toFixed(4)} thin=${r.cover[1].toFixed(4)} mean=${r.cover[2].toFixed(4)}`);
     check('webgl-cpu-sort-perm', r.perm === true, `len=${r.orderLen}`);
+    // capped-tier label + q-key wrap on the fallback path (fixed tier 2:
+    // the drawer must show what the renderer actually runs)
+    const cap = await page.evaluate(() => {
+      window.__app.bus.emit('param', { key: 'quality', value: 3 });
+      return {
+        q: window.__app.renderer.quality,
+        label: document.getElementById('quality-out').textContent
+      };
+    });
+    check('webgl-cap-label', cap.q === 2 && cap.label === 'Q2', JSON.stringify(cap));
+    await page.keyboard.press('q');
+    await new Promise((r) => setTimeout(r, 800));
+    const w = await page.evaluate(() => ({
+      q: window.__app.renderer.quality,
+      label: document.getElementById('quality-out').textContent
+    }));
+    check('webgl-q-wraps', w.q === 0 && w.label === 'Q0', JSON.stringify(w));
     const errs = logs.filter((l) => l.includes('pageerror'));
     check('no-pageerrors', errs.length === 0, errs.slice(0, 2).join(' | '));
   } finally {
