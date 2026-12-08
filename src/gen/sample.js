@@ -6,7 +6,7 @@ import { flags } from '../core/flags.js';
 import { normalize } from '../art/materials.js';
 import { localRng } from '../art/geometry.js';
 import { HA, AO_W, SUN_T } from './bakeTerms.js';
-import { bakePoint } from './bakeCPU.js';
+import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
 
   function makeCloud(cap) {
     var B = {
@@ -24,6 +24,7 @@ import { bakePoint } from './bakeCPU.js';
       wx: new Float32Array(cap * 4),    // mossAmt, dustAmt, postMul, glowG (M2.1)
       aoCPU: null, shCPU: null,         // separate ao/sh, only when bake === 'both' (M2.4)
       bakeMode: 'cpu',
+      gpuAO: null, gpuSH: null, // pre-baked GPU ao/sh (M2a gpu path only)
       mat: new Uint16Array(cap),
       rng: Math.random,
       scene: null, macro: null, L: [0, 1, 0], lc: [1, 1, 1], ac: [0.2, 0.2, 0.2],
@@ -86,63 +87,29 @@ import { bakePoint } from './bakeCPU.js';
         nx *= nl; ny *= nl; nz *= nl;
       }
 
-      // Light loop lives in bakeCPU (M2.1): same segment, same RNG order
-      // (jit first), single B.rng() draw. Weathering below is untouched.
-      var L = bakePoint(B, { x: x, y: y, z: z, nx: nx, ny: ny, nz: nz, m: m, c0: c0 });
-      var ao = L.ao, sh = L.sh;
-      var cr = L.r, cg = L.g, cb = L.b;
-
-      var up = Math.max(0, ny);
-      var weather = B.weather;
-      var mossAmt = 0, dustAmt = 0, postMul = 1;
-      if (weather) {
-        var lowNoise = C.noise2(x * 0.31 + 1.7, z * 0.27 - 2.3, 311);
-        if (m.moss > 0 && B.weatherMoss) {
-          mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
-          mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
-          cr += (B.weatherMoss[0] - cr) * mossAmt;
-          cg += (B.weatherMoss[1] - cg) * mossAmt;
-          cb += (B.weatherMoss[2] - cb) * mossAmt;
-        }
-        var activity = m.moss + m.wear + m.erosion;
-        if (activity > 0 && B.weatherDust && weather.dust > 0) {
-          dustAmt = weather.dust * up * up * (0.35 + 0.65 * lowNoise) * 0.34;
-          cr += (B.weatherDust[0] - cr) * dustAmt;
-          cg += (B.weatherDust[1] - cg) * dustAmt;
-          cb += (B.weatherDust[2] - cb) * dustAmt;
-        }
-        if (m.wear > 0) {
-          var highNoise = C.noise2(x * 1.17 - 4.1, z * 1.13 + 7.7, 503);
-          var wearAmt = m.wear * Math.max(0, (highNoise - 0.58) / 0.42) * (0.25 + 0.75 * (1 - ao));
-          var wearLift = 1 + wearAmt * 0.22;
-          cr *= wearLift; cg *= wearLift; cb *= wearLift;
-          postMul *= wearLift;
-        }
-        if (m.erosion > 0) {
-          var eroNoise = C.noise2(x * 0.74 + 8.3, z * 0.69 - 5.6, 701);
-          var eroAmt = m.erosion * (0.30 + 0.70 * (1 - ao)) * (0.35 + 0.65 * eroNoise);
-          var eroDark = 1 - eroAmt * 0.20;
-          cr *= eroDark; cg *= eroDark; cb *= eroDark;
-          postMul *= eroDark;
-        }
+      // Light loop lives in bakeCPU: bakeLight computes key/AO/shadow
+      // (skipped when the GPU pre-baked ao/sh), finishPoint runs kd/ka
+      // balance, glow, jit, variance and weathering. Single B.rng() draw
+      // (jit) stays first, preserving the legacy RNG order.
+      var P = { x: x, y: y, z: z, nx: nx, ny: ny, nz: nz };
+      var key = surfaceKey(B.L, nx, ny, nz, m.dbl);
+      var ao, sh;
+      if (B.bakeMode === 'gpu' && B.gpuAO && B.gpuSH) {
+        ao = B.gpuAO[i]; sh = B.gpuSH[i];
+      } else {
+        var L0 = bakeLight(B, P, m);
+        ao = L0.ao; sh = L0.sh;
       }
-      if (m.wetness > 0) {
-        var localWet = 1;
-        if (B.scene && typeof B.scene.wetness === 'function') {
-          localWet = C.clamp(B.scene.wetness(x, y, z), 0, 1);
-        }
-        var wetAmt = m.wetness * (0.45 + 0.55 * localWet);
-        var wetDark = 1 - wetAmt * 0.24;
-        cr *= wetDark; cg *= wetDark; cb *= wetDark;
-        postMul *= wetDark;
-      }
+      var F = finishPoint(B, P, m, c0, key, ao, sh);
+      var cr = F.r, cg = F.g, cb = F.b;
+      var mossAmt = F.mossAmt, dustAmt = F.dustAmt, postMul = F.postMul;
 
       B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
       B.nor[i3] = nx; B.nor[i3 + 1] = ny; B.nor[i3 + 2] = nz;
       B.col[i3] = cr; B.col[i3 + 1] = cg; B.col[i3 + 2] = cb;
       var i4 = i * 4;
-      B.alb[i4] = c0[0]; B.alb[i4 + 1] = c0[1]; B.alb[i4 + 2] = c0[2]; B.alb[i4 + 3] = L.mult;
-      B.wx[i4] = mossAmt; B.wx[i4 + 1] = dustAmt; B.wx[i4 + 2] = postMul; B.wx[i4 + 3] = L.glowG;
+      B.alb[i4] = c0[0]; B.alb[i4 + 1] = c0[1]; B.alb[i4 + 2] = c0[2]; B.alb[i4 + 3] = F.mult;
+      B.wx[i4] = mossAmt; B.wx[i4 + 1] = dustAmt; B.wx[i4 + 2] = postMul; B.wx[i4 + 3] = F.glowG;
       var rJit = m.solid ? (0.90 + B.rng() * 0.20) : (0.78 + B.rng() * 0.44);
       var aJit = m.solid ? (0.94 + B.rng() * 0.12) : (0.86 + B.rng() * 0.26);
       B.rad[i] = m.r * (rScale === undefined ? 1 : rScale) * rJit;
@@ -299,7 +266,7 @@ import { bakePoint } from './bakeCPU.js';
     B.onWarn = opts && opts.onWarn;
     B.scene = scene;
     B.macro = scene.macro;
-    B.L = scene.light;
+    B.L = (opts && opts.sunDir) || scene.light;
     B.mats = scene.mats;
     B.matTable = normalize(scene.mats);
     B.lc = C.hexLin(scene.lightCol || '#ffffff');
@@ -312,6 +279,8 @@ import { bakePoint } from './bakeCPU.js';
     B.seedText = seedText;
     B.target = target;
     B.bakeMode = (opts && opts.bake) || 'cpu';
+    B.gpuAO = (opts && opts.gpuAO) || null;
+    B.gpuSH = (opts && opts.gpuSH) || null;
     if (B.bakeMode === 'both') {
       B.aoCPU = new Float32Array(B.cap);
       B.shCPU = new Float32Array(B.cap);

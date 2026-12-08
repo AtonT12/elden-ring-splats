@@ -148,9 +148,9 @@ export async function init(canvas, opts = {}) {
     return spec;
   };
 
-  R.applySky = (scene) => {
+  R.applySky = (scene, sunDir) => {
     R.scene = scene;
-    R.skyP = skyParams(scene);
+    R.skyP = skyParams(scene, sunDir ? { sunDir: sunDir } : undefined);
     setSceneUniforms(u, R.skyP);
     R.exposure = R.skyP.exposure;
     R.coverBoost = R.opts.coverBoost;

@@ -12,6 +12,11 @@ import { sortHzFor, autoStep, benchTier, shouldBenchmark, scaleStep, scaleTarget
 import * as THREE from 'three/webgpu';
 import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
+import { packCloud } from './gen/pack.js';
+import { boundsFromCloud } from './gen/field.js';
+import { scatterDensityGPU } from './gen/fieldNode.js';
+import { bakeAOGPU } from './gen/bakeGPU.js';
+import { resolveSunDir } from './render/sky/skyParams.js';
 import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
 import { UI } from './ui/ui.js';
@@ -308,13 +313,19 @@ async function boot() {
       if (p.value === 'cpu' || p.value === 'gpu' || p.value === 'both') {
         app.bakePref = p.value;
         UI.setBake(p.value);
+        /* Baked light is cloud content: never serve a stale-mode cloud. */
+        app.cache = {};
+        app.cacheOrder = [];
+        requestBuild({});
       }
     } else if (p.key === 'sunAzimuth' || p.key === 'sunElevation') {
-      /* Movable sun lands with M2a (bake + sky share the sun); stored here
-         so ?sunAzimuth/?sunElevation links and the drawer sliders are stable. */
+      /* Movable sun (M2a): bake + sky share the sun via currentSunDir().
+         Debounced like count changes; the newest intent wins. */
       app.sunOverride = app.sunOverride || {};
       if (p.key === 'sunAzimuth') app.sunOverride.azimuth = p.value;
       else app.sunOverride.elevation = p.value;
+      clearTimeout(app.sunTimer);
+      app.sunTimer = setTimeout(function () { requestBuild({}); }, 320);
     }
   });
   bus.on('toggle', function (t) {
@@ -354,7 +365,7 @@ async function boot() {
   bus.on('contextrestored', async function () {
     UI.showContextLost(false);
     if (R && R.cloud) {
-      R.applySky(sdf.scenes[app.realm]);
+      R.applySky(sdf.scenes[app.realm], currentSunDir());
       await R.upload(R.cloud, syncCam());
       relayout();
     }
@@ -381,16 +392,66 @@ function loadCloud(req, token) {
 
   var scene = sdf.scenes[req.realm];
   var t0 = C.now();
-  return build(scene, req.seed, req.count, function (p, i) {
+  var sunDir = currentSunDir();
+  var bakeMode = app.bakePref || 'cpu';
+  /* No compute on the WebGL fallback (Review Focus): silently stay on cpu. */
+  if (R && R.diagnose && R.diagnose().backend === 'webgl2') bakeMode = 'cpu';
+  var onProgress = function (p, i) {
     // A superseded build must never move the loading bar for the newest intent.
     if (!buildQueue || token !== buildQueue.state.token) return;
     var emit = scene.emit[Math.min(i, scene.emit.length - 1)];
     var label = p >= 0.999 ? 'first light'
       : 'sampling ' + (emit ? emit.name.replace(/([A-Z])/g, ' $1').toLowerCase().trim() : 'the field');
     UI.progress(0.04 + p * 0.93, label, scene.sub);
-  }).then(function (cloud) {
-    return { cloud: cloud, genMs: C.now() - t0 };
+  };
+  return build(scene, req.seed, req.count, onProgress,
+    { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir }).then(function (cloud) {
+    if (bakeMode !== 'gpu') return { cloud: cloud, genMs: C.now() - t0 };
+    return gpuBakeFlow(scene, cloud, req, sunDir, onProgress).then(function (cloudB) {
+      return { cloud: cloudB, genMs: C.now() - t0 };
+    });
   });
+}
+
+/* M2a gpu path: scatter the CPU cloud's own positions, bake GPU ao/sh,
+   then rebuild deterministically with preloaded ao/sh (two-pass gen;
+   the hash stays the CPU one, recorded before this runs). */
+async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress) {
+  var packed = packCloud(cloudA);
+  var bounds = boundsFromCloud(cloudA, 2.0);
+  var grid = await scatterDensityGPU(R.three,
+    { center: packed.center, rad: cloudA.rad, alp: cloudA.alp }, bounds, 0.5);
+  var gh = await bakeAOGPU(R.three,
+    { center: packed.center, normal: packed.normal, count: cloudA.count },
+    grid, bounds, 0.5, { sunDir: sunDir, gainG: 1 });
+  var cloudB = await build(scene, req.seed, req.count, onProgress,
+    { bake: 'gpu', gpuAO: gh.ao, gpuSH: gh.sh, sunDir: sunDir });
+  window.__bakediff = diffClouds(cloudA, cloudB);
+  return cloudB;
+}
+
+function diffClouds(a, b) {
+  var n = Math.min(a.count, b.count), diffs = [], sum = 0;
+  for (var i = 0; i < n; i += 7) {
+    var d = (Math.abs(a.col[i * 3] - b.col[i * 3]) +
+      Math.abs(a.col[i * 3 + 1] - b.col[i * 3 + 1]) +
+      Math.abs(a.col[i * 3 + 2] - b.col[i * 3 + 2])) / 3;
+    sum += d;
+    diffs.push(d);
+  }
+  diffs.sort(function (x, y) { return x - y; });
+  return {
+    mode: 'gpu',
+    meanAbs: diffs.length ? sum / diffs.length : 0,
+    p95: diffs.length ? diffs[Math.floor(diffs.length * 0.95)] : 0,
+    count: n
+  };
+}
+
+/* Effective sun dir shared by bake (B.L), sky uniforms and transmittance. */
+function currentSunDir() {
+  var scene = sdf.scenes[app.realm];
+  return resolveSunDir(scene, app.sunOverride);
 }
 
 function fadeIn() {
@@ -413,7 +474,7 @@ async function applyCloud(result, req, first) {
   app.buildToken = buildQueue ? buildQueue.state.token : app.buildToken;
   app.pending = buildQueue ? buildQueue.state.pending : null;
 
-  R.applySky(scene);
+  R.applySky(scene, currentSunDir());
   await R.upload(result.cloud, syncCam());
   cacheCloud(req, result.cloud);
   UI.setRealm(req.realm);

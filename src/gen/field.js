@@ -113,3 +113,21 @@ export function sampleField(field, dims, bounds, x, y, z) {
   }
   return acc;
 }
+
+/* Cloud AABB plus pad (covers splat footprints and the first sun-march
+   taps; the far march clamps by design — see bakeGPU transmittance). */
+export function boundsFromCloud(cloud, pad) {
+  pad = pad === undefined ? 2.0 : pad;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < cloud.count; i++) {
+    const x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return {
+    min: [minX - pad, minY - pad, minZ - pad],
+    max: [maxX + pad, maxY + pad, maxZ + pad]
+  };
+}

@@ -25,6 +25,11 @@ for (let i = 0; i < argv.length; i++) {
 const REALMS = args.realm ? [args.realm] : ['erdtree', 'limgrave', 'caelid'];
 const COUNTS = (args.counts || '50000,150000').split(',').map(Number);
 const QUALITIES = (args.quality || '0,1,2,3').split(',').map(Number);
+const BAKE = args.bake || null;
+if (BAKE !== null && BAKE !== 'cpu' && BAKE !== 'gpu' && BAKE !== 'both') {
+  console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] [--bake cpu|gpu|both] (got --bake ${args.bake})`);
+  process.exit(2);
+}
 for (const q of QUALITIES) {
   if (!Number.isInteger(q) || q < 0 || q > 3) {
     console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] (got --quality ${args.quality})`);
@@ -51,7 +56,7 @@ try {
       const qs = count === 150000 ? QUALITIES : [3];
       for (const q of qs) {
         const key = count === 150000 ? `q${q}` : `q3-${count}`;
-        const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=${q}&cover=1`;
+        const url = `${base}/dev/app.html?realm=${realm}&seed=aster&count=${count}&shot=hero&freeze=1&quality=${q}${BAKE ? `&bake=${BAKE}` : ''}&cover=1`;
         const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
         try {
           await waitReady(page, 240000);

@@ -24,10 +24,32 @@ export function moonDiscAmount(md, size) {
   return 1 - t * t * (3 - 2 * t);
 }
 
-export function skyParams(scene) {
+/* Azimuth degrees from +z toward +x, elevation degrees from the horizon.
+   Shared by the sky sun disc, the bake light dir and the transmittance
+   march so ?sunAzimuth/?sunElevation move one sun everywhere (M2a). */
+export function sunDirFromAzEl(azDeg, elDeg) {
+  const az = azDeg * Math.PI / 180, el = elDeg * Math.PI / 180;
+  const ce = Math.cos(el);
+  return norm3([ce * Math.sin(az), Math.sin(el), ce * Math.cos(az)], [0, 1, 0]);
+}
+
+/* Effective sun dir: scene default unless overridden per-axis (degrees).
+   Missing axes keep the scene's own azimuth/elevation. */
+export function resolveSunDir(scene, over) {
+  const base = norm3(scene.sunDir || scene.light, [0, 1, 0]);
+  if (!over || (over.azimuth == null && over.elevation == null)) return base;
+  const el0 = Math.asin(Math.min(1, Math.max(-1, base[1]))) * 180 / Math.PI;
+  let az0 = Math.atan2(base[0], base[2]) * 180 / Math.PI;
+  if (az0 < 0) az0 += 360;
+  const az = over.azimuth == null ? az0 : over.azimuth;
+  const el = over.elevation == null ? el0 : over.elevation;
+  return sunDirFromAzEl(az, el);
+}
+
+export function skyParams(scene, over) {
   const grade = scene.grade || {};
   const mo = scene.moon || { pos: [0.5, 0.5], size: 0.06, color: '#ffffff', i: 0 };
-  const sunDir = norm3(scene.sunDir || scene.light, [0, 1, 0]);
+  const sunDir = (over && over.sunDir) ? norm3(over.sunDir, [0, 1, 0]) : resolveSunDir(scene, over);
   const moonDir = scene.moon && Array.isArray(scene.moon.dir)
     ? norm3(scene.moon.dir, [0, 1, 0])
     : norm3([-sunDir[0], 0.45, -sunDir[2]], [0, 1, 0]);

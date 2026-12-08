@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { C } from '../src/core/index.js';
 import { flags } from '../src/core/flags.js';
-import { bakePoint } from '../src/gen/bakeCPU.js';
+import { bakePoint, bakeLight, finishPoint, surfaceKey } from '../src/gen/bakeCPU.js';
 import { build } from '../src/gen/sample.js';
 import { HA, AO_W, SUN_T } from '../src/gen/bakeTerms.js';
 
@@ -85,12 +85,16 @@ test('shadow: open sky is pen-limited by the farthest tap, hard flag kills', () 
   assert.equal(flags.softshadow, true);
 });
 
-test('moss/weathering lives in sample.js, not bakePoint (split boundary)', () => {
-  // bakePoint returns the pre-weather base; sample.js applies moss/dust/
-  // wear/erosion/wetness byte-identically (pinned through build() below).
+test('bakePoint applies weathering after mult (M2a synthesis order)', () => {
+  // Weathering moved into finishPoint so the GPU path shares one synthesis;
+  // sample.js push() only wires pre-baked ao/sh + writes buffers now.
+  const lowNoise = C.noise2(0 * 0.31 + 1.7, 0 * 0.27 - 2.3, 311);
   const B = fakeB({ weather: {}, weatherMoss: [0.1, 0.2, 0.3] });
   const L = bakePoint(B, pt({ m: fakeM({ moss: 1 }) }));
-  assert.ok(Math.abs(L.r - 1.164) < 1e-9, 'base r=' + L.r);
+  let mossAmt = 1 * 1 * (0.5 + 0.5 * (1 - 1)) * (0.35 + 0.65 * lowNoise);
+  mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
+  const expect = 1.164 + (0.1 - 1.164) * mossAmt;
+  assert.ok(Math.abs(L.r - expect) < 1e-9, 'r=' + L.r + ' expect=' + expect);
 });
 
 function tinyScene(extraMats, extraEmit, extra) {
@@ -214,4 +218,24 @@ test('moss weathers the base through build (moved order pin)', async () => {
   const expect = base + (mossC[0] - base) * mossAmt;
   assert.ok(Math.abs(cloud.col[0] - expect) < 1e-6, 'col=' + cloud.col[0] + ' expect=' + expect);
   assert.ok(cloud.wx[0] > 0, 'wx mossAmt recorded');
+});
+
+test('surfaceKey folds backfaces unless doubleSided', () => {
+  assert.equal(surfaceKey([0, 1, 0], 0, -1, 0, false), 0);
+  assert.equal(surfaceKey([0, 1, 0], 0, -1, 0, true), 1);
+  assert.equal(surfaceKey([0, 1, 0], 0, 1, 0, false), 1);
+});
+
+test('finishPoint with injected ao/sh equals bakePoint (M2a split)', () => {
+  const mkB = () => fakeB();
+  const P = pt({ m: fakeM({ glow: 0.5, vary: 0, strata: 0, bark: 0 }) });
+  const r1 = bakePoint(mkB(), P);
+  const key = surfaceKey([0, 1, 0], 0, 1, 0, false);
+  const F = finishPoint(mkB(), P, P.m, P.c0, key, r1.ao, r1.sh);
+  for (const k of ['r', 'g', 'b', 'jit', 'mult', 'glowG']) {
+    assert.ok(Math.abs(F[k] - r1[k]) < 1e-12, k + ': ' + F[k] + ' vs ' + r1[k]);
+  }
+  // injected (GPU-style) ao/sh flow through the same synthesis
+  const G = finishPoint(mkB(), P, P.m, P.c0, key, 0.5, 0.8);
+  assert.ok(G.r < r1.r && G.r > 0, 'dimmer with weaker light: ' + G.r);
 });

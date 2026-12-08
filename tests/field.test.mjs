@@ -67,3 +67,19 @@ test('u32 fixed-point quantization meets the error budget', () => {
   }
   assert.ok(checked > 0, 'taps covered');
 });
+
+test('boundsFromCloud pads the cloud AABB', async () => {
+  const { build } = await import('../src/gen/sample.js');
+  const { boundsFromCloud } = await import('../src/gen/field.js');
+  const scene = {
+    id: 'b', label: 'b', sub: 'b', macro: () => 1,
+    mats: { ROCK: { color: '#808080', r: 0.1, a: 0.9 } }, light: [0, 1, 0],
+    lightCol: '#ffffff', ambient: '#333333',
+    emit: [{ name: 'e', weight: 1, min: 4, fn: (B, q) => { for (let i = 0; i < q; i++) B.push(i, 2 * i, -i, 0, 1, 0, 'ROCK'); } }]
+  };
+  const cloud = await build(scene, 'seed', 4);
+  const b = boundsFromCloud(cloud, 2.0);
+  assert.deepEqual([b.min[0], b.max[0]], [-2, 5]);
+  assert.deepEqual([b.min[1], b.max[1]], [-2, 8]);
+  assert.deepEqual([b.min[2], b.max[2]], [-5, 2]);
+});

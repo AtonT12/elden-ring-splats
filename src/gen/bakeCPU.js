@@ -1,24 +1,31 @@
-/* bakeCPU.js — the lighting segment of B.push, split out verbatim (M2.1).
-   Covers key/dbl, AO macro taps, shadow march, kd/ka balance, glow, the jit
-   draw, and vary/strata/bark multipliers. Weathering (moss/dust/wear/
-   erosion/wetness) stays in sample.js; rJit/aJit/pha draws stay in
-   sample.js AFTER this call, preserving the legacy RNG order (jit first).
+/* bakeCPU.js — the lighting segment of B.push, split out verbatim (M2.1,
+   restructured M2a): bakeLight computes key/AO/shadow (skippable when the
+   GPU supplies ao/sh); finishPoint runs kd/ka balance, glow, the jit draw,
+   vary/strata/bark and weathering (moved here from sample.js so the GPU
+   path shares one synthesis). rJit/aJit/pha draws stay in sample.js AFTER
+   this call, preserving the legacy RNG order (jit first).
 
-   bakePoint(B, P) -> { r, g, b, ao, sh, jit, mult, glowG }
-   P = { x, y, z, nx, ny, nz, m, c0 }: m is the resolved material record,
-   c0 the (possibly mixed) linear base color, normals post-nJit.
-   Draws EXACTLY ONE B.rng() value. */
+   bakePoint(B, P) -> { r, g, b, ao, sh, jit, mult, glowG } (legacy shape)
+   bakeLight(B, P, m) -> { key, ao, sh }
+   finishPoint(B, P, m, c0, key, ao, sh)
+     -> { r, g, b, jit, mult, glowG, mossAmt, dustAmt, postMul }
+   P = { x, y, z, nx, ny, nz }: bakeLight/finishPoint take m/c0 separately
+   so the GPU path can inject ao/sh without re-running the macro taps.
+   Draws EXACTLY ONE B.rng() value (in finishPoint). */
 import { C } from '../core/index.js';
 import { flags } from '../core/flags.js';
 import { HA, AO_W, SUN_T, GLOW, VARY, STRATA, BARK } from './bakeTerms.js';
 
-export function bakePoint(B, P) {
-  var x = P.x, y = P.y, z = P.z, nx = P.nx, ny = P.ny, nz = P.nz;
-  var m = P.m, c0 = P.c0;
-
-  var L = B.L;
+export function surfaceKey(L, nx, ny, nz, dbl) {
   var key = nx * L[0] + ny * L[1] + nz * L[2];
-  if (key < 0) key = m.dbl ? -key : 0;
+  if (key < 0) key = dbl ? -key : 0;
+  return key;
+}
+
+export function bakeLight(B, P, m) {
+  var x = P.x, y = P.y, z = P.z, nx = P.nx, ny = P.ny, nz = P.nz;
+  var L = B.L;
+  var key = surfaceKey(L, nx, ny, nz, m.dbl);
 
   var ao = 1;
   if (!m.noAO && B.aoAmt > 0) {
@@ -56,6 +63,11 @@ export function bakePoint(B, P) {
       : 0.22 + 0.78 * C.clamp(pen, 0, 1);
   }
 
+  return { key: key, ao: ao, sh: sh };
+}
+
+export function finishPoint(B, P, m, c0, key, ao, sh) {
+  var x = P.x, y = P.y, ny = P.ny, z = P.z;
   var sky = 0.5 + 0.5 * ny;
   var bounce = Math.max(0, -ny) * 0.14;
   // Three-point light balance: warm directional key, sky hemisphere, and
@@ -97,5 +109,58 @@ export function bakePoint(B, P) {
     cr *= bk; cg *= bk; cb *= bk;
   }
 
-  return { r: cr, g: cg, b: cb, ao: ao, sh: sh, jit: jit, mult: jit * tv * st * bk, glowG: g };
+  var up = Math.max(0, ny);
+  var weather = B.weather;
+  var mossAmt = 0, dustAmt = 0, postMul = 1;
+  if (weather) {
+    var lowNoise = C.noise2(x * 0.31 + 1.7, z * 0.27 - 2.3, 311);
+    if (m.moss > 0 && B.weatherMoss) {
+      mossAmt = m.moss * up * up * (0.5 + 0.5 * (1 - ao)) * (0.35 + 0.65 * lowNoise);
+      mossAmt = C.clamp(mossAmt * 0.78, 0, 0.78);
+      cr += (B.weatherMoss[0] - cr) * mossAmt;
+      cg += (B.weatherMoss[1] - cg) * mossAmt;
+      cb += (B.weatherMoss[2] - cb) * mossAmt;
+    }
+    var activity = m.moss + m.wear + m.erosion;
+    if (activity > 0 && B.weatherDust && weather.dust > 0) {
+      dustAmt = weather.dust * up * up * (0.35 + 0.65 * lowNoise) * 0.34;
+      cr += (B.weatherDust[0] - cr) * dustAmt;
+      cg += (B.weatherDust[1] - cg) * dustAmt;
+      cb += (B.weatherDust[2] - cb) * dustAmt;
+    }
+    if (m.wear > 0) {
+      var highNoise = C.noise2(x * 1.17 - 4.1, z * 1.13 + 7.7, 503);
+      var wearAmt = m.wear * Math.max(0, (highNoise - 0.58) / 0.42) * (0.25 + 0.75 * (1 - ao));
+      var wearLift = 1 + wearAmt * 0.22;
+      cr *= wearLift; cg *= wearLift; cb *= wearLift;
+      postMul *= wearLift;
+    }
+    if (m.erosion > 0) {
+      var eroNoise = C.noise2(x * 0.74 + 8.3, z * 0.69 - 5.6, 701);
+      var eroAmt = m.erosion * (0.30 + 0.70 * (1 - ao)) * (0.35 + 0.65 * eroNoise);
+      var eroDark = 1 - eroAmt * 0.20;
+      cr *= eroDark; cg *= eroDark; cb *= eroDark;
+      postMul *= eroDark;
+    }
+  }
+  if (m.wetness > 0) {
+    var localWet = 1;
+    if (B.scene && typeof B.scene.wetness === 'function') {
+      localWet = C.clamp(B.scene.wetness(x, y, z), 0, 1);
+    }
+    var wetAmt = m.wetness * (0.45 + 0.55 * localWet);
+    var wetDark = 1 - wetAmt * 0.24;
+    cr *= wetDark; cg *= wetDark; cb *= wetDark;
+    postMul *= wetDark;
+  }
+
+  return { r: cr, g: cg, b: cb, jit: jit, mult: jit * tv * st * bk, glowG: g, mossAmt: mossAmt, dustAmt: dustAmt, postMul: postMul };
+}
+
+/* Legacy entry: identical output to the pre-split push segment. */
+export function bakePoint(B, P) {
+  var m = P.m, c0 = P.c0;
+  var L0 = bakeLight(B, P, m);
+  var F = finishPoint(B, P, m, c0, L0.key, L0.ao, L0.sh);
+  return { r: F.r, g: F.g, b: F.b, ao: L0.ao, sh: L0.sh, jit: F.jit, mult: F.mult, glowG: F.glowG };
 }
