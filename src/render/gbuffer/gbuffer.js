@@ -26,7 +26,7 @@ import {
 import {
   RenderTarget, NodeMaterial, Scene, Mesh, BufferGeometry, BufferAttribute,
   OrthographicCamera, HalfFloatType, CustomBlending, OneFactor,
-  MaterialBlending, Vector2
+  MaterialBlending, NoBlending, Vector2
 } from 'three/webgpu';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 
@@ -48,6 +48,11 @@ function quadMaterial(vertexNode, colorNode) {
   m.colorNode = colorNode;
   m.depthTest = false;
   m.depthWrite = false;
+  /* transparent + NoBlending: three forces alpha to 1 on opaque materials
+     (NodeBuilder.isOpaque), which would erase the validity flag the resolve
+     writes into alpha. NoBlending keeps the raw write. */
+  m.transparent = true;
+  m.blending = NoBlending;
   return m;
 }
 
@@ -76,9 +81,16 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
   /* MRTNode only routes outputs whose name matches a render-target texture:
      'output' is the material's own colour (NodeMaterial assigns it), 'aux' is
      the depth attachment. Non-'output' attachments default to NoBlending, so
-     aux is pinned to the material's additive blend explicitly. */
+     aux is pinned to the material's additive blend explicitly.
+     The clear colour is pinned too: WebGPUBackend clears every attachment past
+     the first to (0,0,0,1) unless the MRT node carries its own clear colour,
+     and the renderer's setClearColor only reaches attachment 0. The resolves
+     read their weight from an explicit channel (see depthMat), so they do not
+     depend on this, but the attachment should still start from a clean zero. */
   const mrtNode = mrt({ output: output, aux: nodes.gbuffer.depth });
   mrtNode.setBlendMode('aux', { blending: MaterialBlending });
+  mrtNode.setClearColor('output', 0x000000, 0);
+  mrtNode.setClearColor('aux', 0x000000, 0);
 
   const scene = new Scene();
   const mesh = new Mesh(geometry, material);
@@ -105,14 +117,22 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
     const len = n.length().toVar('gbNLen');
     /* Opposing normals cancel to a near-zero vector: normalising that would
        amplify float noise into a random direction, so it resolves as "no
-       normal" (GTAO then falls back to the depth-derived normal). */
+       normal" and writes a camera-facing (0,0,1) instead. GTAONode does NOT
+       fall back to a depth-derived normal once a normalNode is supplied, so
+       this is a deliberate trade: cancelled pixels get a facing-camera normal
+       (slightly under-occluded) rather than a random one. */
     const ok = valid.and(len.greaterThan(1e-3)).toVar('gbNOk');
     return vec4(select(ok, n.div(max(len, 1e-5)), vec3(0, 0, 1)), select(ok, float(1), float(0)));
   })());
   const depthMat = quadMaterial(resolveVert, Fn(() => {
     const s = texture(gRT.textures[1], vFlip).toVar('gbD');
-    const valid = s.a.greaterThan(WEIGHT_MIN).toVar('gbDValid');
-    const d = clamp(s.x.div(max(s.a, 1e-4)), 0.0, 1.0).toVar('gbDRaw');
+    /* The aux attachment carries (a*depth, a, 0, 0): the accumulated weight is
+       in .y, NOT .a. Reading .a made `valid` depend on the attachment's clear
+       alpha, which WebGPUBackend sets to 1 for every MRT attachment past the
+       first — so every pixel looked weighted, sky resolved to depth 0 and GTAO
+       treated most of the frame as geometry on the near plane. */
+    const valid = s.y.greaterThan(WEIGHT_MIN).toVar('gbDValid');
+    const d = clamp(s.x.div(max(s.y, 1e-4)), 0.0, 1.0).toVar('gbDRaw');
     /* sky must resolve to exactly 1.0: GTAONode discards background depth */
     return vec4(select(valid, d, float(1)), select(valid, float(1), float(0)), float(0), float(1));
   })());
@@ -205,8 +225,14 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
       renderer.setMRT(mrtNode);
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
-      renderer.render(scene, cam);
-      renderer.setMRT(prevMRT);
+      /* setRenderTarget does not reset MRT, so a throw between setMRT and the
+         restore would leave every later pass rendering with two attachments
+         into single-attachment targets (permanent black frame). */
+      try {
+        renderer.render(scene, cam);
+      } finally {
+        renderer.setMRT(prevMRT);
+      }
 
       renderer.setRenderTarget(normalRT);
       renderer.clear();

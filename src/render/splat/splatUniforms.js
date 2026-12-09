@@ -52,6 +52,11 @@ export function createSplatUniforms() {
     uFogHeightDensity: uniform(0.008),
     uFogHeightFalloff: uniform(0.24),
     uFogHeightStrength: uniform(0.8),
+    /* Legacy tints the fog colour toward uFogScatterCol near the sun
+       (sunInscatter * 0.58). M3.3 replaces that unshadowed tint with the
+       volumetric in-scatter pass, so this drops to 0 while the fog pass is on
+       and neither term is counted twice. */
+    uFogScatterMix: uniform(0.58),
 
     /* material table (float array, 4 per material; see uMatA note above) */
     uMatA: uniformArray(new Float32Array(MAX_MATERIALS * 4), 'float'),
@@ -62,7 +67,11 @@ export function createSplatUniforms() {
        with 'FAR'. The remaining rule (solid/doubleSided && alpha >= 0.7) is
        evaluated per splat in the vertex node. */
     uMatPass: uniformArray(new Float32Array(MAX_MATERIALS).fill(-1), 'float'),
-    uMatFar: uniformArray(new Float32Array(MAX_MATERIALS), 'float')
+    uMatFar: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    /* Dev-only draw-class filter (-1 = off). Used by tests/visual/overdraw.mjs
+       to measure per-class overdraw before deciding on the three-class draw
+       (v4 M3). The classification only runs while a filter is active. */
+    uDrawClass: uniform(-1)
   };
 }
 

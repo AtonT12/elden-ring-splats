@@ -1,33 +1,78 @@
 {
-  "capturedAt": "2026-12-08T15:56:36.923Z",
-  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs; last re-record = M3.1 G-buffer/GTAO on at q3",
+  "capturedAt": "2026-12-09T08:17:52.747Z",
+  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1.",
   "shots": {
     "erdtree-hero": {
-      "l1": 0.0717
+      "l1": 0.069,
+      "finalMean": [
+        0.4078,
+        0.2744,
+        0.2408
+      ]
     },
     "erdtree-wide": {
-      "l1": 0.0837
+      "l1": 0.0796,
+      "finalMean": [
+        0.391,
+        0.2603,
+        0.2394
+      ]
     },
     "erdtree-detail": {
-      "l1": 0.0572
+      "l1": 0.0676,
+      "finalMean": [
+        0.5,
+        0.3541,
+        0.2541
+      ]
     },
     "limgrave-hero": {
-      "l1": 0.0854
+      "l1": 0.081,
+      "finalMean": [
+        0.1695,
+        0.2863,
+        0.3429
+      ]
     },
     "limgrave-wide": {
-      "l1": 0.101
+      "l1": 0.0962,
+      "finalMean": [
+        0.168,
+        0.2891,
+        0.3526
+      ]
     },
     "limgrave-detail": {
-      "l1": 0.1051
+      "l1": 0.1023,
+      "finalMean": [
+        0.1676,
+        0.2696,
+        0.3093
+      ]
     },
     "caelid-hero": {
-      "l1": 0.0375
+      "l1": 0.0379,
+      "finalMean": [
+        0.2044,
+        0.0788,
+        0.0664
+      ]
     },
     "caelid-wide": {
-      "l1": 0.0397
+      "l1": 0.0394,
+      "finalMean": [
+        0.1977,
+        0.0727,
+        0.0633
+      ]
     },
     "caelid-detail": {
-      "l1": 0.0353
+      "l1": 0.0373,
+      "finalMean": [
+        0.2307,
+        0.1029,
+        0.0812
+      ]
     }
   }
 }

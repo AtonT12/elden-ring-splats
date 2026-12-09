@@ -4,7 +4,7 @@
 import {
   Fn, If, Discard, select, varyingProperty,
   instanceIndex, positionGeometry, cameraPosition, cameraProjectionMatrix,
-  cameraViewport, highpModelViewMatrix,
+  cameraViewport, cameraNear, cameraFar, highpModelViewMatrix,
   vec2, vec3, vec4, float, int,
   dot, exp, sqrt, min, max, atan, cos, sin, mix, clamp, pow, fract, normalize, smoothstep,
   EPSILON
@@ -89,7 +89,15 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     let depthP = null;
     if (isGBuffer) {
       nView = vec3(dot(r0, Nf), dot(r1, Nf), dot(r2, Nf)).toVar('nView');
-      depthP = clamp(centerClip.z.div(max(centerClip.w, 1e-5)), 0.0, 1.0).toVar('depthP');
+      /* Window depth from view z: f/(f-n) * (1 + n/zv). This is the same value
+         as clip.z/clip.w under the WebGPU clip convention (z in [0,w]) AND
+         clip.z/clip.w*0.5+0.5 under the WebGL one (z in [-w,w]), so the G-buffer
+         needs no backend branch. Writing raw clip.z/clip.w made the WebGL
+         fallback's depth half-scale, which GTAO then re-expanded (2x-1) into a
+         scene squeezed toward the camera. */
+      const zv = min(viewCenter.z, -1e-4).toVar('gbViewZ');
+      depthP = clamp(cameraFar.div(cameraFar.sub(cameraNear))
+        .mul(float(1).add(cameraNear.div(zv))), 0.0, 1.0).toVar('depthP');
     }
 
     const cov0 = vec3(cov.c00, cov.c01, cov.c02).toVar('cov0');
@@ -204,6 +212,23 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
       .or(centerClip.y.greaterThan(clipLimit)), () => {
       clip.assign(vec4(2, 2, 2, 1));
     });
+    /* Dev-only draw-class filter (tests/visual/overdraw.mjs). The whole
+       classification sits inside the branch, so the beauty path pays nothing
+       while the filter is off; it lives here because it collapses `clip`. */
+    if (!isGBuffer) {
+      If(u.uDrawClass.greaterThan(-0.5), () => {
+        const aniOnF = N4.w.greaterThan(0.5).toVar('aniOnF');
+        const passF = u.uMatPass.element(mid).toVar('matPassF');
+        const isFarF = u.uMatFar.element(mid).greaterThan(0.5).toVar('isFarF');
+        const solidishF = solid.or(dbl).toVar('solidishF');
+        const dc = select(aniOnF, float(2),
+          select(passF.greaterThan(-0.5), passF,
+            select(isFarF, float(0),
+              select(solidishF.and(Bc.a.greaterThanEqual(0.7)), float(1), float(2)))))
+          .toVar('drawClassF');
+        If(dc.notEqual(u.uDrawClass), () => { clip.assign(vec4(2, 2, 2, 1)); });
+      });
+    }
 
     const col = vec3(0).toVar('col');
     if (!isGBuffer) {
@@ -221,7 +246,7 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
 
     /* ---- colour: rim + fog + GGX ---- */
     const sunInscatter = pow(max(dot(viewDir, u.uSunDir), 0), 4).toVar('sunInscatter');
-    const fogCol = mix(u.uFogColor, u.uFogScatterCol, sunInscatter.mul(0.58)).toVar('fogCol');
+    const fogCol = mix(u.uFogColor, u.uFogScatterCol, sunInscatter.mul(u.uFogScatterMix)).toVar('fogCol');
     const sunMask = float(0.35).add(float(0.65).mul(max(dot(Nf, u.uSunDir), 0))).toVar('sunMask');
     const rim = pow(float(1).sub(dot(Nf, viewDir).abs()), 2.8).mul(sunMask).toVar('rim');
     col.assign(Bc.rgb.add(u.uRimCol.mul(rim).mul(u.uRim)));

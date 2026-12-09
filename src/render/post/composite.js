@@ -24,7 +24,9 @@ export function createCompositeUniforms() {
     uViewModeC: uniform(0),
     uAccumScale: uniform(1),
     /* M3 screen-space AO strength (0 = off; the buffer itself is optional) */
-    uAoStrength: uniform(0)
+    uAoStrength: uniform(0),
+    /* M3.3 volumetric sun in-scatter strength (0 = off) */
+    uFogStrength: uniform(0)
   };
 }
 
@@ -40,6 +42,7 @@ export function setCompositeUniforms(u, p, opts) {
   u.uViewModeC.value = opts.viewMode || 0;
   u.uAccumScale.value = opts.accumScale === undefined ? 1 : opts.accumScale;
   u.uAoStrength.value = opts.aoStrength === undefined ? 0 : opts.aoStrength;
+  u.uFogStrength.value = opts.fogStrength === undefined ? 0 : opts.fogStrength;
 }
 
 function aces(x) {
@@ -66,18 +69,21 @@ function compositeAt(sc, sky, u) {
    accumRT holds a SUM of frames: every tap samples through samp(), which
    scales back to the mean (legacy sampled a running average; raw taps would
    fire ~16x too hot and saturate cover in frozen scenes). */
-export function compositeColorNode(u, skyU, splatTex, uv, ray, aoTex = null) {
+export function compositeColorNode(u, skyU, splatTex, uv, ray, aoTex = null, fogTex = null, bloomTex = null) {
   return Fn(() => {
-    const samp = (p) => texture(splatTex, p).mul(u.uAccumScale).toVar('compSamp');
-    const scRaw = samp(uv).toVar('compSC0');
-    let sc = scRaw;
-    if (aoTex) {
-      const aoV = clamp(texture(aoTex, uv).r, 0.0, 1.0).toVar('compAo');
+    /* AO rides inside samp(): every tap (centre, sharpen neighbours, bloom
+       taps) is darkened by its own AO sample, so `?ao=` is a true multiplier
+       on the splat colour. Applying it to the centre tap only left sharpen's
+       un-darkened neighbours to invent a halo along every AO edge and let
+       bloom feed un-darkened light back in. */
+    const samp = (p) => {
+      const s = texture(splatTex, p).mul(u.uAccumScale).toVar('compSamp');
+      if (!aoTex) return s;
+      const aoV = clamp(texture(aoTex, p).r, 0.0, 1.0).toVar('compAo');
       const aoF = mix(float(1), aoV, u.uAoStrength).toVar('compAoF');
-      sc = vec4(scRaw.rgb.mul(aoF), scRaw.a).toVar('compSC');
-    } else {
-      sc = scRaw.toVar('compSC');
-    }
+      return vec4(s.rgb.mul(aoF), s.a).toVar('compSampAo');
+    };
+    const sc = samp(uv).toVar('compSC0');
     const sky = skyColorNode(skyU, ray).toVar('compSky');
     const vm = u.uViewModeC;
     /* viewMode 4 (cover): raw accumulated alpha as grey */
@@ -95,17 +101,28 @@ export function compositeColorNode(u, skyU, splatTex, uv, ray, aoTex = null) {
       const blur = n0.add(n1).add(n2).add(n3).mul(0.25).toVar('compBlur');
       c.assign(max(c.add(c.sub(blur).mul(0.18).mul(cover)), vec3(0.0)));
     });
-    /* 8-tap threshold bloom off the splat buffer */
-    const t = (ox, oy) => samp(uv.add(vec2(ox, oy).mul(tx))).rgb;
-    const g1 = max(t(1.5, 0.4).sub(0.50), 0.0)
-      .add(max(t(-1.4, 0.9).sub(0.50), 0.0))
-      .add(max(t(0.4, -1.6).sub(0.50), 0.0))
-      .add(max(t(-2.0, -0.5).sub(0.50), 0.0));
-    const g2 = max(t(3.6, 2.2).sub(0.54), 0.0)
-      .add(max(t(-3.2, 2.6).sub(0.54), 0.0))
-      .add(max(t(2.4, -3.5).sub(0.54), 0.0))
-      .add(max(t(-3.8, -2.0).sub(0.54), 0.0));
-    const glow = g1.add(g2.mul(0.65)).mul(0.17).mul(u.uBloom).toVar('compGlow');
+    /* M3.3 volumetric sun in-scatter: additive, order independent, and added
+       after the debug-view capture so viewMode 1-4 stay untouched. */
+    if (fogTex) {
+      c.addAssign(texture(fogTex, uv).rgb.mul(u.uFogStrength).toVar('compFog'));
+    }
+    /* bloom: mip-chain buffer when the tier provides one (M3.4), else the
+       legacy 8-tap threshold bloom off the splat buffer */
+    let glow;
+    if (bloomTex) {
+      glow = texture(bloomTex, uv).rgb.mul(u.uBloom).toVar('compGlow');
+    } else {
+      const t = (ox, oy) => samp(uv.add(vec2(ox, oy).mul(tx))).rgb;
+      const g1 = max(t(1.5, 0.4).sub(0.50), 0.0)
+        .add(max(t(-1.4, 0.9).sub(0.50), 0.0))
+        .add(max(t(0.4, -1.6).sub(0.50), 0.0))
+        .add(max(t(-2.0, -0.5).sub(0.50), 0.0));
+      const g2 = max(t(3.6, 2.2).sub(0.54), 0.0)
+        .add(max(t(-3.2, 2.6).sub(0.54), 0.0))
+        .add(max(t(2.4, -3.5).sub(0.54), 0.0))
+        .add(max(t(-3.8, -2.0).sub(0.54), 0.0));
+      glow = g1.add(g2.mul(0.65)).mul(0.17).mul(u.uBloom).toVar('compGlow');
+    }
     c.assign(max(c.mul(u.uExposure).add(glow), vec3(0.0)));
     c.assign(aces(c));
     c.assign(pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)));

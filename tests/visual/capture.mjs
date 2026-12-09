@@ -129,9 +129,12 @@ try {
   for (const realm of REALMS) {
     for (const shot of SHOTS) {
       const key = `${realm}-${shot}`;
-      const pUrl = `${base}/dev/pipe.html?realm=${realm}&shot=${shot}&seed=${SEED}&count=${COUNT}&freeze=1`;
+      /* Pin the M3 passes explicitly: a tier table edit or a silent backend
+         fallback must not be able to turn AO / fog / bloom off unnoticed. */
+      const pUrl = `${base}/dev/pipe.html?realm=${realm}&shot=${shot}&seed=${SEED}&count=${COUNT}&freeze=1&gbuf=1&fog=1&bloomMip=1`;
       const p1 = await openPage(browser, pUrl, { width: 1600, height: 900 });
       let finalMean;
+      let backend;
       try {
         console.log('loading pipe', key);
         await waitReady(p1.page, 240000);
@@ -140,6 +143,7 @@ try {
         console.log('pipe ready', key);
         await p1.page.waitForFunction(() => window.__pipe && window.__pipe.ready, null, { timeout: 240000 });
         finalMean = await p1.page.evaluate(() => window.__pipe.finalMean);
+        backend = await p1.page.evaluate(() => window.__R.diagnose().backend);
         await p1.page.screenshot({ path: `artifacts/m1/${key}-new.png` });
       } finally {
         await p1.ctx.close();
@@ -174,12 +178,14 @@ try {
       const shotL1 = thumbL1(imgN, imgL);
       out.shots[key] = {
         newMean: stN.mean, legacyMean: stL.mean, l1: +shotL1.toFixed(4),
-        pinDelta: +pin.toFixed(4), newHist: stN.hist, legacyHist: stL.hist
+        pinDelta: +pin.toFixed(4), newHist: stN.hist, legacyHist: stL.hist,
+        finalMean: finalMean.map((v) => +v.toFixed(4)), backend
       };
       const pinOk = pin <= 0.02;
       console.log(`${pinOk ? 'PIN-OK ' : 'PIN-FAIL'} ${key} canvas-vs-RT delta=${pin.toFixed(4)}`);
-      console.log(`  L1=${shotL1.toFixed(4)} newMean=${stN.mean} legacyMean=${stL.mean}`);
+      console.log(`  L1=${shotL1.toFixed(4)} newMean=${stN.mean} legacyMean=${stL.mean} backend=${backend}`);
       if (!pinOk) failed++;
+      if (backend !== 'webgpu') { console.log(`FAIL ${key} backend=${backend}`); failed++; }
     }
   }
 } finally {
@@ -192,17 +198,30 @@ fs.writeFileSync('artifacts/m1/metrics.json', JSON.stringify(out, null, 2) + '\n
 fs.mkdirSync('baselines/visual', { recursive: true });
 const tPath = 'baselines/visual/thresholds.json';
 if (args.record || !fs.existsSync(tPath)) {
-  const t = { capturedAt: out.capturedAt, note: 'self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs', shots: {} };
-  for (const [k, v] of Object.entries(out.shots)) t.shots[k] = { l1: v.l1 };
+  const t = {
+    capturedAt: out.capturedAt,
+    note: 'self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1.',
+    shots: {}
+  };
+  for (const [k, v] of Object.entries(out.shots)) t.shots[k] = { l1: v.l1, finalMean: v.finalMean };
   fs.writeFileSync(tPath, JSON.stringify(t, null, 2) + '\n');
   console.log('recorded', tPath);
 } else {
   const t = JSON.parse(fs.readFileSync(tPath, 'utf8'));
   for (const [k, v] of Object.entries(out.shots)) {
-    const lim = (t.shots[k] ? t.shots[k].l1 : 0.08) + 0.01;
+    const rec = t.shots[k];
+    const lim = (rec ? rec.l1 : 0.08) + 0.01;
     const ok = v.l1 <= lim;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${k} L1=${v.l1} (lim ${lim.toFixed(4)})`);
     if (!ok) failed++;
+    /* two-sided brightness pin: L1 alone is one-sided, so a pass going dark
+       (AO/fog/bloom off, or the pipeline regressing) would sail through */
+    if (rec && rec.finalMean) {
+      const d = Math.max(...v.finalMean.map((x, i) => Math.abs(x - rec.finalMean[i])));
+      const mok = d <= 0.01;
+      console.log(`${mok ? 'PASS' : 'FAIL'} ${k} finalMean delta=${d.toFixed(4)} (lim 0.01)`);
+      if (!mok) failed++;
+    }
   }
 }
 console.log(failed ? `FAILED (${failed})` : 'ALL PASS');

@@ -14,6 +14,7 @@ import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
 import { packCloud } from './gen/pack.js';
 import { boundsFromCloud } from './gen/field.js';
+import { volumeBounds, volumeDensity, sunTransmittance } from './gen/volume.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
 import { bakeCloudGPU } from './gen/bakeGPU.js';
 import { createPool } from './gen/pool.js';
@@ -80,7 +81,12 @@ var Q = {
   /* M3 screen-space AO: ?gbuf=1|0 forces the G-buffer/GTAO pass on or off
      (default follows the tier); ?ao=0..1 scales how much AO darkens colour. */
   gbuf: qp.get('gbuf') === '1' ? 1 : qp.get('gbuf') === '0' ? 0 : null,
-  ao: (function () { var v = qFloat('ao'); return v === null ? null : C.clamp(v, 0, 1); })()
+  ao: (function () { var v = qFloat('ao'); return v === null ? null : C.clamp(v, 0, 1); })(),
+  /* M3.3 volumetric sun in-scatter / M3.4 mip-chain bloom: follow the tier
+     unless forced. */
+  fog: qp.get('fog') === '1' ? 1 : qp.get('fog') === '0' ? 0 : null,
+  fogStrength: (function () { var v = qFloat('fogStrength'); return v === null ? null : C.clamp(v, 0, 4); })(),
+  bloomMip: qp.get('bloomMip') === '1' ? 1 : qp.get('bloomMip') === '0' ? 0 : null
 };
 
 /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -198,6 +204,9 @@ async function boot() {
   if (R.diagnose().backend === 'webgl2') initialQuality = Math.min(initialQuality, 2);
   R.setQuality(initialQuality);
   R.opts.viewMode = Q.view === 'normals' ? 1 : Q.view === 'ao' ? 2 : Q.view === 'depth' ? 3 : Q.view === 'cover' ? 4 : 0;
+  app.debugMode = R.opts.viewMode;
+  app.debugView = R.opts.viewMode > 0;
+  if (UI.setDebugView) UI.setDebugView(R.opts.viewMode);
   var startPixel = qp.get('pa') === '1';
   var startDitherAmount = qNum('dith', 0.6, 0, 1);
   var startDither = startPixel && startDitherAmount > 0;
@@ -226,6 +235,9 @@ async function boot() {
   if (!Q.vignette) R.opts.vignette = 0;
   if (Q.gbuf !== null) R.opts.gbuffer = Q.gbuf;
   if (Q.ao !== null) R.opts.aoStrength = Q.ao;
+  if (Q.fog !== null) R.opts.fog = Q.fog;
+  if (Q.fogStrength !== null) R.opts.fogStrength = Q.fogStrength;
+  if (Q.bloomMip !== null) R.opts.bloomMip = Q.bloomMip;
   if (Q.freeze) R.opts.animate = 0;
   if (Q.sunAzimuth !== null || Q.sunElevation !== null) {
     /* Movable sun lands with M2a (bake + sky share the sun); parsed here so
@@ -366,24 +378,10 @@ async function boot() {
       S.ditherOn = t.value;
       R.opts.dither = (t.value && S.pixelArt) ? S.ditherAmount : 0;
       app.needsDraw = true; wakeLoop();
-    } else if (t.key === 'debugView') {
-      /* Legacy boolean toggle kept for bus compatibility; the drawer button
-         now cycles views through `param debugView`. */
-      app.debugView = !!t.value;
-      if (t.value && !app.debugMode) {
-        app.debugMode = 1;
-        R.opts.viewMode = 1;
-        app.needsDraw = true;
-        if (R.accumReset) R.accumReset();
-        wakeLoop();
-      } else if (!t.value) {
-        app.debugMode = 0;
-        R.opts.viewMode = 0;
-        app.needsDraw = true;
-        if (R.accumReset) R.accumReset();
-        wakeLoop();
-      }
     }
+    /* No `toggle debugView` branch on purpose: the drawer button emits
+       `param debugView` (0..4) and nothing emits the boolean toggle. Keeping a
+       second writer of R.opts.viewMode only risks the two fighting. */
   });
   bus.on('action', function (a) {
     if (a === 'reset') {
@@ -584,6 +582,25 @@ function currentSunDir() {
   return resolveSunDir(scene, app.sunOverride);
 }
 
+/* M3.2 sun-transmittance volume. The density grid only depends on geometry
+   (realm/seed/count), so it survives a sun drag; only tau is recomputed. */
+var volumeCache = { key: '', grid: null, bounds: null };
+function sunVolumeFor(scene, cloud, sunDir, req) {
+  var key = [req.realm, req.seed, req.count].join('|');
+  if (volumeCache.key !== key) {
+    var packed = packCloud(cloud);
+    var b = volumeBounds(scene);
+    volumeCache = {
+      key: key,
+      bounds: b,
+      grid: volumeDensity({ center: packed.center, rad: cloud.rad, alp: cloud.alp }, b)
+    };
+  }
+  var g = volumeCache.grid;
+  var T = sunTransmittance(g.field, { nx: g.nx, ny: g.ny, nz: g.nz }, volumeCache.bounds, sunDir);
+  return { field: g.field, T: T, nx: g.nx, ny: g.ny, nz: g.nz, bounds: volumeCache.bounds };
+}
+
 function fadeIn() {
   var t0 = C.now();
   (function step() {
@@ -606,6 +623,14 @@ async function applyCloud(result, req, first) {
 
   R.applySky(scene, currentSunDir());
   await R.upload(result.cloud, syncCam());
+  if (R.setSunVolume) {
+    try {
+      R.setSunVolume(sunVolumeFor(scene, result.cloud, currentSunDir(), req));
+    } catch (e) {
+      /* The fog pass degrades to off without a volume; never fail a build. */
+      try { UI.debug('sun volume failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+    }
+  }
   cacheCloud(req, result.cloud);
   UI.setRealm(req.realm);
   UI.setSeed(req.seed);

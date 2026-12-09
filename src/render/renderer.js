@@ -16,6 +16,7 @@ import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.
 import { createSorter } from './splat/sort.js';
 import { createGBuffer } from './gbuffer/gbuffer.js';
 import { createPipeline } from './post/pipeline.js';
+import { createVolumeTexture, updateVolumeTexture, disposeVolumeTexture } from './volume/volumeTexture.js';
 import { skyParams } from './sky/skyParams.js';
 import { TIERS, clampQuality, sortHzFor } from './tiers.js';
 
@@ -82,7 +83,15 @@ export async function init(canvas, opts = {}) {
       coverBoost: 1.5, surf: 'classic',
       /* M3 screen-space AO. gbuffer: undefined = follow the tier, 0/1 forces.
          aoStrength scales how much of the AO field darkens the splat colour. */
-      gbuffer: undefined, aoStrength: 1
+      gbuffer: undefined, aoStrength: 1,
+      /* M3.3 volumetric sun in-scatter and M3.4 mip-chain bloom: undefined =
+         follow the tier, 0/1 forces. fogStrength scales the in-scatter.
+         bloomThreshold/Radius/Gain override the mip-bloom look; the defaults
+         mirror the legacy 8-tap (0.5 threshold), which on this dark a scene
+         contributes almost nothing — the overrides exist so the mechanism can
+         be measured. */
+      fog: undefined, fogStrength: 1, bloomMip: undefined,
+      bloomThreshold: 0.12, bloomRadius: 0.35, bloomGain: 1.0
     },
     features: { dof: 1, bloom: 1 },
     renderer: adapterName,
@@ -101,6 +110,13 @@ export async function init(canvas, opts = {}) {
   let splatMesh = null;
   let gbuffer = null;
   let pipe = null;
+  /* M3.2 sun-transmittance volume (3D texture + its AABB). */
+  const volumeSlot = createVolumeTexture();
+  let volumeBounds = null;
+  /* The G-buffer + GTAO shaders are only compiled when the pass first runs.
+     Track that so the first frame after a tier switch pays it inside one
+     already-reset frame instead of stalling mid-accumulation. */
+  let gbWarmed = false;
 
   const ensurePipe = () => {
     if (!pipe) {
@@ -189,6 +205,23 @@ export async function init(canvas, opts = {}) {
     if (pipe) pipe.reset();
   };
 
+  /* M3.2: upload a sun-transmittance volume built by gen/volume.js. The grid
+     dims are stable for a given scene, so a sun drag only rewrites the data. */
+  R.setSunVolume = (vol) => {
+    if (!vol) {
+      disposeVolumeTexture(volumeSlot);
+      volumeBounds = null;
+      R._volume = null;
+      return null;
+    }
+    const tex = updateVolumeTexture(volumeSlot, vol);
+    volumeBounds = vol.bounds;
+    /* T/field are kept as a dev handle (2.6 MB): the fog gate mirrors the
+       raymarch on the CPU against them. */
+    R._volume = { texture: tex, bounds: vol.bounds, dims: [vol.nx, vol.ny, vol.nz], T: vol.T, field: vol.field };
+    return tex;
+  };
+
   R.upload = async (cloud, cam) => {
     if (buffers && sorter && sorter.cloud && cloud.count === R.count && buffers.count === cloud.count) {
       fillSplatBuffers(buffers, cloud);
@@ -223,6 +256,7 @@ export async function init(canvas, opts = {}) {
         nodes: createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, variant: 'gbuffer' })
       });
       R._gbuffer = gbuffer;
+      gbWarmed = false;
     }
     sorter.setCloud(cloud);
     if (R.materials) setMaterialUniforms(u, R.materials);
@@ -293,6 +327,7 @@ export async function init(canvas, opts = {}) {
     u.uOriFloor.value = R.opts.oriFloor;
     u.uSplatView.value = R.opts.splatView;
     u.uViewMode.value = R.opts.viewMode || 0;
+    u.uDrawClass.value = R.opts.drawClass === undefined ? -1 : R.opts.drawClass;
     u.uTime.value = time || 0;
     const autoFocus = (R.opts.focusDistance === null || R.opts.focusDistance === undefined) && cam.target
       ? Math.hypot(cam.target[0] - cam.position.x, cam.target[1] - cam.position.y, cam.target[2] - cam.position.z)
@@ -315,15 +350,34 @@ export async function init(canvas, opts = {}) {
       if (gbuffer.radius !== rad) gbuffer.setRadius(rad);
       const asc = spec.aoScale || 1;
       if (gbuffer.aoScale !== asc) gbuffer.setAoScale(asc);
+      /* First frame with the pass on (boot or a tier switch): compile + draw
+         it once here so the hitch lands in this frame, not in the middle of
+         the next accumulation. */
+      if (!gbWarmed) {
+        try { gbuffer.render(cam); } catch (e) { /* optional */ }
+        gbWarmed = true;
+      }
     }
     const p = pipe;
+    /* M3.3 volumetric sun in-scatter / M3.4 mip-chain bloom: tier decides
+       unless ?fog / ?bloomMip forces. The per-splat fog's unshadowed sun tint
+       is dropped while the volumetric pass supplies the shadowed version. */
+    const forcedFog = R.opts.fog === 1;
+    const wantFog = forcedFog || ((R.opts.fog === undefined || R.opts.fog === null) ? !!spec.fog : false);
+    const useFog = wantFog && !!volumeSlot.texture && !!volumeBounds;
+    const forcedBloom = R.opts.bloomMip === 1;
+    const wantBloom = forcedBloom || ((R.opts.bloomMip === undefined || R.opts.bloomMip === null) ? !!spec.bloomMip : false);
+    const bloomAmt = (R.features.bloom ? R.qBloom : 0) || 0;
+    const useBloom = wantBloom && bloomAmt > 0;
+    u.uFogScatterMix.value = useFog ? 0 : 0.58;
     await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
       compOpts: {
-        coverBoost: R.coverBoost, bloom: (R.features.bloom ? R.qBloom : 0) || 0,
+        coverBoost: R.coverBoost, bloom: bloomAmt,
         w: p.targets.composite.width, h: p.targets.composite.height,
         viewMode: R.opts.viewMode || 0,
-        aoStrength: useGb ? (R.opts.aoStrength === undefined ? 1 : R.opts.aoStrength) : 0
+        aoStrength: useGb ? (R.opts.aoStrength === undefined ? 1 : R.opts.aoStrength) : 0,
+        fogStrength: useFog ? (R.opts.fogStrength === undefined ? 1 : R.opts.fogStrength) : 0
       },
       finalOpts: {
         aa: R.opts.aa, grain: R.opts.grain,
@@ -333,7 +387,21 @@ export async function init(canvas, opts = {}) {
         viewMode: R.opts.viewMode || 0, palette: R.palette
       },
       animate: animating, time: time || 0, forceSort: false,
-      gbuffer: useGb ? gbuffer : null
+      gbuffer: useGb ? gbuffer : null,
+      fog: useFog ? {
+        volume: volumeSlot.texture,
+        depth: useGb ? gbuffer.targets.depth.texture : null,
+        steps: spec.fogSteps || 20,
+        bounds: volumeBounds,
+        maxDist: 60
+      } : null,
+      /* BloomNode's blurred high-pass is roughly one thresholded mean; the
+         legacy 8-tap summed 6.6 weighted taps, hence the 1.1 gain. */
+      bloomMip: useBloom ? {
+        strength: R.opts.bloomGain,
+        radius: R.opts.bloomRadius,
+        threshold: R.opts.bloomThreshold
+      } : null
     });
     p.present();
     R.drawMs = performance.now() - t0;

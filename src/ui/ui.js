@@ -40,6 +40,8 @@ var state = {
 };
 var spark = [];
 var SPARK_N = 84;
+var DEBUG_VIEWS = ['OFF', 'NORMALS', 'AO', 'DEPTH', 'COVER'];
+var debugMode = 0;
 
 function setToggle(btn, on) {
   if (!btn) return;
@@ -233,15 +235,11 @@ function init() {
   bindToggle(el.tAnim, 'animate');
   bindToggle(el.tRotate, 'autoOrbit');
   /* Debug views cycle (M3 欠账): off -> normals -> ao -> depth -> cover -> off.
-     Emitted as a param (0..4) so the renderer can switch viewMode directly;
-     the legacy `toggle debugView` event still exists for compatibility. */
-  var DEBUG_VIEWS = ['OFF', 'NORMALS', 'AO', 'DEPTH', 'COVER'];
-  var debugMode = 0;
+     Emitted as a param (0..4) so the renderer can switch viewMode directly.
+     The label/pressed state itself lives in setDebugView so ?view= at boot can
+     drive the same button. */
   el.tDebug.addEventListener('click', function () {
-    debugMode = (debugMode + 1) % DEBUG_VIEWS.length;
-    setToggle(el.tDebug, debugMode > 0);
-    el.tDebug.textContent = debugMode > 0 ? 'DEBUG VIEW · ' + DEBUG_VIEWS[debugMode] : 'DEBUG VIEW';
-    state.debugView = debugMode > 0;
+    setDebugView((debugMode + 1) % DEBUG_VIEWS.length);
     bus.emit('param', { key: 'debugView', value: debugMode });
   });
   el.tDither.addEventListener('click', function () {
@@ -349,6 +347,18 @@ function setBake(src) {
   state.bake = src;
   if (el.outBake) el.outBake.textContent = String(src).toUpperCase();
   setSeg(el.bake, 'data-bake', src);
+}
+
+/* Sync the debug-view button with the renderer (boot ?view=, or any other
+   driver). Without this the button always started at OFF and the first click
+   jumped to NORMALS while the canvas was already showing another view. */
+function setDebugView(mode) {
+  var m = Math.max(0, Math.min(DEBUG_VIEWS.length - 1, mode | 0));
+  debugMode = m;
+  state.debugView = m > 0;
+  if (!el.tDebug) return;
+  setToggle(el.tDebug, m > 0);
+  el.tDebug.textContent = m > 0 ? 'DEBUG VIEW · ' + DEBUG_VIEWS[m] : 'DEBUG VIEW';
 }
 
 /* ---------- loading ---------- */
@@ -503,6 +513,7 @@ export var UI = {
   setDrawer: setDrawer,
   setScaleLabel: setScaleLabel, setPixelMode: setPixelMode, setDither: setDither,
   setSeed: setSeed, setCount: setCount, setQuality: setQuality, setBake: setBake,
+  setDebugView: setDebugView,
   showContextLost: showContextLost,
   stats: stats, setHash: setHash, debug: debug, state: state,
   computeLayout: computeLayout, mergeIntent: mergeIntent, latestQueue: latestQueue

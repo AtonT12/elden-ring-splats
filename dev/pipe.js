@@ -4,8 +4,11 @@
    Results land on window.__pipe. */
 import * as THREE from 'three/webgpu';
 import { build } from '../src/gen/sample.js';
+import { packCloud } from '../src/gen/pack.js';
+import { volumeBounds, volumeDensity, sunTransmittance } from '../src/gen/volume.js';
 import { sdf } from '../src/art/sdf/index.js';
 import { camera as camMod } from '../src/camera/camera.js';
+import { resolveSunDir } from '../src/render/sky/skyParams.js';
 import { init } from '../src/render/renderer.js';
 
 const q = new URLSearchParams(location.search);
@@ -39,7 +42,8 @@ R.setQuality(3);
 
 const scene = sdf.scenes[realm];
 if (!scene) throw new Error('unknown realm ' + realm);
-R.applySky(scene);
+const sunDir = resolveSunDir(scene, null);
+R.applySky(scene, sunDir);
 const cloud = await build(scene, q.get('seed') || 'aster', num('count', 150000), null, {});
 
 const preset = camMod.resolveShot(scene, q.get('shot') || 'hero', W / H);
@@ -63,10 +67,31 @@ R.opts.animate = q.get('animate') === '1' ? 1 : 0;
 if (q.get('gbuf') === '0') R.opts.gbuffer = 0;
 else if (q.get('gbuf') === '1') R.opts.gbuffer = 1;
 if (q.get('ao') !== null) R.opts.aoStrength = num('ao', 1);
+/* Debug views (M3.5): ?view=normals|ao|depth|cover drives R.opts.viewMode so
+   gates can assert the pixel-art passthrough and the view bypasses. */
+const VIEW = { normals: 1, ao: 2, depth: 3, cover: 4 };
+if (VIEW[q.get('view')] !== undefined) R.opts.viewMode = VIEW[q.get('view')];
+/* Dynamic resolution (M1.7): ?scale=0.5..1 exercises the scaled RT path. */
+if (q.get('scale') !== null) R.setRenderScale(num('scale', 1));
+/* M3 volumetric fog / mip bloom overrides (default: follow the tier). */
+if (q.get('fog') === '0') R.opts.fog = 0;
+else if (q.get('fog') === '1') R.opts.fog = 1;
+if (q.get('fogStrength') !== null) R.opts.fogStrength = num('fogStrength', 1);
+if (q.get('bloomMip') === '0') R.opts.bloomMip = 0;
+else if (q.get('bloomMip') === '1') R.opts.bloomMip = 1;
 /* pixel-art path (M1 欠账): ?pa=1&dith=0.6 */
 R.opts.pixelArt = q.get('pa') === '1' ? 1 : 0;
 R.opts.dither = R.opts.pixelArt ? num('dith', 0.6) : 0;
 await R.upload(cloud, cam);
+/* M3.2 sun-transmittance volume (the fog pass reads it). */
+{
+  const packed = packCloud(cloud);
+  const vb = volumeBounds(scene);
+  const vg = volumeDensity({ center: packed.center, rad: cloud.rad, alp: cloud.alp }, vb);
+  const vT = sunTransmittance(vg.field, { nx: vg.nx, ny: vg.ny, nz: vg.nz }, vb, sunDir);
+  R.setSunVolume({ field: vg.field, T: vT, nx: vg.nx, ny: vg.ny, nz: vg.nz, bounds: vb });
+  pipe.volume = { dims: [vg.nx, vg.ny, vg.nz], bounds: vb, kept: vg.kept, dropped: vg.dropped };
+}
 /* dev handle for tuning scripts (G-buffer / AO sweeps) */
 window.__cam = cam;
 
@@ -80,11 +105,12 @@ for (let k = 0; k < 16; k++) {
 const ms = +(performance.now() - t0).toFixed(1);
 
 /* full-frame mean of finalRT (linear readback, ground truth for capture) */
-const buf = await R.three.readRenderTargetPixelsAsync(R.pipe.targets.final, 0, 0, W, H);
-const half = R.pipe.targets.final.texture.type !== THREE.UnsignedByteType;
+const finalRT = R.pipe.targets.final;
+const buf = await R.three.readRenderTargetPixelsAsync(finalRT, 0, 0, finalRT.width, finalRT.height);
+const half = finalRT.texture.type !== THREE.UnsignedByteType;
 const rd = (k) => half ? THREE.DataUtils.fromHalfFloat(buf[k]) : buf[k] / 255;
 let sr = 0, sg = 0, sb = 0;
-const n = W * H;
+const n = finalRT.width * finalRT.height;
 for (let p = 0; p < n; p++) {
   const i = p * 4;
   sr += Math.min(1, Math.max(0, rd(i)));

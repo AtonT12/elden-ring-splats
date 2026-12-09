@@ -18,6 +18,8 @@ import { createSkyUniforms, setSkyUniforms, skyRayFromNdc } from '../sky/skyNode
 import { createCompositeUniforms, setCompositeUniforms, compositeColorNode } from './composite.js';
 import { createFinalUniforms, setFinalUniforms, finalColorNode } from './final.js';
 import { halton, createAccumState } from './accum.js';
+import { createFog } from '../volume/fog.js';
+import { createBloom } from './bloom.js';
 
 function fullscreenTriangle() {
   const g = new BufferGeometry();
@@ -48,6 +50,10 @@ export function createPipeline(renderer, W, H) {
   const skyU = createSkyUniforms();
   const compU = createCompositeUniforms();
   const finalU = createFinalUniforms();
+  /* M3.3 / M3.4 screen-space passes. Both are always constructed (the RTs are
+     tiny); the facade decides per frame whether they run. */
+  const fogPass = createFog(renderer, { skyU, scale: 0.5 });
+  const bloomPass = createBloom(renderer, targets.accum);
 
   /* additive accumulation quad: dst += src (color and alpha).
      V is flipped when sampling: three writes RTs top-first (row 0 = NDC top)
@@ -73,11 +79,11 @@ export function createPipeline(renderer, W, H) {
   addMesh.frustumCulled = false;
   addScene.add(addMesh);
 
-  /* composite quad over the accumulated splats. The AO texture is optional and
-     may appear/disappear with the cloud (M3 G-buffer), so the material is
-     rebuilt when it changes. */
+  /* composite quad over the accumulated splats. The AO / fog / bloom textures
+     are optional and may appear and disappear with the cloud or the tier, so
+     the material is rebuilt when any of them changes. */
   const vNdc = varyingProperty('vec2', 'vPipeNdc');
-  let aoTex = null;
+  const screen = { ao: null, fog: null, bloom: null };
   const makeCompMat = () => quadMaterial(
     Fn(() => {
       vNdc.assign(positionGeometry.xy);
@@ -88,7 +94,8 @@ export function createPipeline(renderer, W, H) {
       /* sampling V is flipped (see add pass note); the sky ray stays NDC. */
       const uv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))).toVar('pipeUv');
       const ray = skyRayFromNdc(skyU, ndc);
-      return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray, aoTex);
+      return compositeColorNode(compU, skyU, targets.accum.texture, uv, ray,
+        screen.ao, screen.fog, screen.bloom);
     })()
   );
   let compMat = makeCompMat();
@@ -114,20 +121,28 @@ export function createPipeline(renderer, W, H) {
   const state = {
     renderer, W, H,
     targets, skyU, compU, finalU,
+    fogPass, bloomPass,
     accum: createAccumState(),
     /* Dev/testing handles: the fullscreen pass scenes (blending forensics). */
     scenes: { add: addScene, comp: compScene, final: finalScene },
     get materials() { return { add: addMat, comp: compMat, final: finalMat }; },
-    /* Swap the optional screen-space AO texture (M3). Rebuilds the composite
-       material only when the texture object actually changes. */
-    setAO(tex) {
-      if (aoTex === tex) return;
-      aoTex = tex || null;
+    /* Swap the optional screen-space textures (M3 AO / fog / bloom). Rebuilds
+       the composite material only when one of the texture objects actually
+       changes; RT resizes keep the texture identity, so resize never
+       recompiles. */
+    setScreenTextures(next) {
+      const ao = (next && next.ao) || null;
+      const fog = (next && next.fog) || null;
+      const bloom = (next && next.bloom) || null;
+      if (ao === screen.ao && fog === screen.fog && bloom === screen.bloom) return;
+      screen.ao = ao; screen.fog = fog; screen.bloom = bloom;
       const prev = compMat;
       compMat = makeCompMat();
       compMesh.material = compMat;
       if (prev && prev.dispose) prev.dispose();
     },
+    /* kept for callers that only care about AO */
+    setAO(tex) { state.setScreenTextures({ ao: tex, fog: screen.fog, bloom: screen.bloom }); },
     /* Hard reset: drop accumulated light (resize / scene / camera jumps). */
     reset() {
       state.accum.reset();
@@ -146,14 +161,13 @@ export function createPipeline(renderer, W, H) {
        skipped — the average is frozen); animated scenes render one crisp
        sample. sort() returning true (view moved) restarts accumulation. */
     async render(args) {
-      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset, gbuffer } = args;
+      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset, gbuffer, fog, bloomMip } = args;
       setSkyUniforms(skyU, skyP, frame);
       setCompositeUniforms(compU, skyP, compOpts);
       setFinalUniforms(finalU, finalOpts);
       const tw = targets.splat.width, th = targets.splat.height;
       compU.uRes.value.set(tw, th);
       finalU.uRes.value.set(tw, th);
-      state.setAO(gbuffer ? gbuffer.targets.ao.texture : null);
       const moved = sorter.update(renderer, cam, { force: !!forceSort, now: 0, animating: !!animate, time: time || 0 });
       if (moved || forceAccumReset) state.reset();
       const setJit = (jx, jy) => {
@@ -175,6 +189,40 @@ export function createPipeline(renderer, W, H) {
         setJit(0, 0);
         gbuffer.render(cam);
       };
+      /* M3.3 volumetric sun in-scatter. Needs the G-buffer depth to stop the
+         march at the surface; without it the march runs to uFogMaxDist. */
+      const drawFog = (k) => {
+        if (!fog || !fog.volume) { fogPass.configure({ volume: null, depth: null, steps: 0 }); return; }
+        fogPass.configure({ volume: fog.volume, depth: fog.depth || null, steps: fog.steps || 20 });
+        const fu = fogPass.u;
+        fu.uFogCamPos.value.copy(cam.position);
+        fu.uFogSunDir.value.set(skyP.sunDir[0], skyP.sunDir[1], skyP.sunDir[2]);
+        fu.uFogCol.value.set(skyP.fog[0], skyP.fog[1], skyP.fog[2]);
+        fu.uFogScatterCol.value.set(skyP.fogScatter[0], skyP.fogScatter[1], skyP.fogScatter[2]);
+        fu.uFogNear.value = cam.near;
+        fu.uFogFar.value = cam.far;
+        const b = fog.bounds;
+        fu.uFogVolMin.value.set(b.min[0], b.min[1], b.min[2]);
+        fu.uFogVolSize.value.set(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+        fu.uFogHeightBase.value = skyP.fogHeight.base;
+        fu.uFogHeightDensity.value = skyP.fogHeight.density;
+        fu.uFogHeightFalloff.value = skyP.fogHeight.falloff;
+        fu.uFogHeightStrength.value = skyP.fogHeight.strength;
+        fu.uFogMaxDist.value = fog.maxDist || 60;
+        /* golden-ratio offset per accumulation frame: the 16 static samples
+           average the interleaved-gradient jitter away */
+        fu.uFogJitter.value = (k * 0.61803398875) % 1;
+        fogPass.render();
+      };
+      /* M3.4 mip-chain bloom. The mirror copy applies the same 1/k scale the
+         composite uses, so the bloom input is the mean, not the 16x sum. */
+      const drawBloom = (scale) => {
+        if (!bloomMip) return;
+        bloomPass.setParams(bloomMip);
+        bloomPass.render(scale);
+      };
+      const useFog = !!(fog && fog.volume);
+      const useBloom = !!bloomMip;
       if (animate) {
         state.reset();
         drawGBuffer();
@@ -182,6 +230,8 @@ export function createPipeline(renderer, W, H) {
         drawSplat();
         addIntoAccum();
         compU.uAccumScale.value = 1;
+        drawFog(1);
+        drawBloom(1);
       } else if (state.accum.k < 16) {
         const k = state.accum.k;
         drawGBuffer();
@@ -191,7 +241,14 @@ export function createPipeline(renderer, W, H) {
         state.accum.push();
         setJit(0, 0);
         compU.uAccumScale.value = 1 / Math.max(1, state.accum.k);
+        drawFog(state.accum.k);
+        drawBloom(compU.uAccumScale.value);
       }
+      state.setScreenTextures({
+        ao: gbuffer ? gbuffer.targets.ao.texture : null,
+        fog: useFog ? fogPass.rt.texture : null,
+        bloom: useBloom ? bloomPass.bloomRT.texture : null
+      });
       renderer.setRenderTarget(targets.composite);
       renderer.clear();
       renderer.render(compScene, ortho);
