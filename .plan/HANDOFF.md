@@ -1,7 +1,7 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + M3 **全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）+ **M4 全部完成并收口**（M4.0 探针、M4.1 velocity+TRAA、M4.2 TAAU+解耦、M4.3 FXAA/SMAA、M4.4 档4 Ascended、M4.5 屏幕空间 DOF、M4.6 SSGI/SSR+第三附件、M4.7 GPU 粒子、M4.8 OIT 按实测不做、M4.9 收口重录）：`npm test` 120/120、`lint` 118/118；`taa-probe/taa/aa/dof/ssgi/particles/oit/gtao(40/40)/overdraw/pixelart/capture(9/9)/cover/tiers-smoke(22)/backend/ui/bake/smoke-app` 全绿。**唯一红灯是 `fog.mjs` 门禁自身的 3 项口径 bug**（13/16 PASS；GPU 雾经诊断副本实测与 CPU 镜像 pearson=0.998、ratio=1.064，与 M3 记录逐字一致——是门禁读错变量，不是渲染回归；`fog.mjs` 不在 M4.9 授权文件范围内，未擅改，见「已知问题」第一条）。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
+M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + M3 **全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）+ **M4 全部完成并收口**（M4.0 探针、M4.1 velocity+TRAA、M4.2 TAAU+解耦、M4.3 FXAA/SMAA、M4.4 档4 Ascended、M4.5 屏幕空间 DOF、M4.6 SSGI/SSR+第三附件、M4.7 GPU 粒子、M4.8 OIT 按实测不做、M4.9 收口重录 + fog 门禁口径补修）：`npm test` 120/120、`lint` 118/118；`taa-probe/taa/aa/dof/ssgi/particles/oit/gtao(40/40)/fog(16/16)/overdraw/pixelart/capture(9/9)/cover/tiers-smoke(22)/backend/ui/bake/smoke-app` 全绿。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
 
 计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
 M1 收尾实施计划 + 账本：`.superpowers/sdd/plans/2026-12-09-m1-closeout-plan.md`，执行记录在同名 workspace `progress.md`。
@@ -45,7 +45,7 @@ M0 结果：`.plan/m0-report.md`。
 | **M4.8 OIT 实验：量后不做**：`tests/visual/oit.mjs` 用 `OITPassNode` 接管 volume 类测「降排序频率的收益」 | 5/5，`oit-not-worth-it` 钉住：OIT 帧 449.8ms 比 plain 415.9ms **慢 8.2%**；排序仅占帧时间 0.72%（dispatch 0.10ms + drain 3.00ms，远低于 5% 门槛）；stale 排序的视觉差 L1=0.000278（远小于 uDof 顶点位移量级）。与三类绘制同判**不做**（`sortHz volume 20->0` 条件不成立） |
 | **M4.9 收口**：小修三处——(a) `gtao.mjs` scale0.6 期望改 M4.2 解耦语义（canvas=档位尺寸、G-buffer=0.5×base=800×450，注释注明）；(b) `app-cover.mjs` 放行 `--quality 4`（校验上界 3→4；非 150k 分支仍写死 `[3]`，故 q4 只在 150k 跑、q0–q3 行为不变，注释写明）；(c) Q4 按钮静态化（`index.html`+`dev/app.html` 加 Q4 按钮、`styles.css .seg` 改 `repeat(5,1fr)`（`.seg.bake` 自有 3 列覆盖不受影响）、删 `ui.js` 运行时补建+内联 grid、保留泛型接线）。重录：`capture.mjs --record` + 目检三主图（方向正确、无黑屏/镜像）；`bench.json` 重刷；`thresholds.json` note 更新 M4 说明。全门禁复跑见下表（`fog.mjs` 例外：门禁自身 bug，见下） | Q4 运行时冒烟（临时脚本，已删）：静态两页均含 5 档按钮、computed grid 5 列、点击 Q4 后 `R.quality=4`/`quality-out=Q4`/`.on`；`app-cover --quality 4 --counts 50000` 冒烟子集 PASS（50k 只跑 q3 recorded，`--quality 5` exit=2）；`capture --record` 9/9 PIN-OK，复跑 9/9 L1 + 9/9 finalMean + 9/9 PIN |
 
-## 门禁现状（本机 SwiftShader，M4.9 复跑 2026-12-10；fog 例外见表内注）
+## 门禁现状（本机 SwiftShader，M4.9 复跑 2026-12-10 + fog 门禁修复后复跑；全绿）
 
 | 门禁 | 口径 | 当前值 |
 |---|---|---|
@@ -58,7 +58,7 @@ M0 结果：`.plan/m0-report.md`。
 | `particles.mjs`（M4.7） | GPU 粒子计数/运动/off 一致/cover 绕过/storage≤8/WebGL 跳过 | **9/9 PASS**，exit=0（`PARTICLES-OK`，storage=2） |
 | `oit.mjs`（M4.8 决策证据） | OIT 接管 volume 类的视觉差+帧时 | **5/5 PASS**，exit=0（`oit-not-worth-it`：OIT 449.8ms > plain 415.9ms，排序仅占 0.72%） |
 | `gtao.mjs`（M3.1） | dev/pipe `?gbuf=1` 150k→50k 探针 × {webgpu, scale0.6, webgl} + AO on/off 端到端 | **40/40**，exit=0（含 `aux-clear-weight`、`depth-encoding`、`ao-row-orientation` pearson 0.989；M4.9 起 scale0.6 期望按 M4.2 解耦为 800x450，M4 前的 480x270 已作废） |
-| `fog.mjs`（M3.2/3.3/3.4） | 单页多状态：volume 维度/雾 on-off-strength0/cover 不变/mip bloom | **13 PASS / 3 FAIL，exit=1**（`fog-matches-cpu-mirror pearson=-0.126`、`fog-magnitude gpu/cpu=0.083`、`bloom-mirror-chain pearson=0.398`）。**门禁自身口径 bug，非渲染回归**：drive() 第272行把 CPU 镜像 `out.mirrorBands` 覆盖成 bloom mirrorRT 带，雾的两个检查实际拿雾带在跟 bloom 带比；bloom 检查期望翻转后 mirrorRT，实测 bloomRT 与未翻转 mirrorRT pearson=0.978。诊断副本（临时、已删）复测：fogBuf vs 真 CPU 镜像 pearson=**0.998**、ratio=**1.064**（与 M3 记录逐字一致）。`fog.js`/`bloom.js` 在 M4 diff 中未改。修法需改 `tests/visual/fog.mjs`（不在 M4.9 授权范围）——见「已知问题」 |
+| `fog.mjs`（M3.2/3.3/3.4） | 单页多状态：volume 维度/雾 on-off-strength0/cover 不变/mip bloom | **16/16 PASS**，exit=0（M4.9 后补修门禁口径：`out.mirrorBands` 覆盖改 `out.bloomMirrorBands`、`bloom-mirror-chain` 改比未翻转 mirrorRT；实测 fog pearson=0.998、ratio=1.064、bloom 未翻转 0.978） |
 | `overdraw.mjs`（三类绘制决策） | 逐类 cover/meanAlpha（erdtree hero 150k） | **8/8**；三类绘制最多省 1.79% 填充 → **不做** |
 | `pixelart.mjs`（M3.5） | `?pa=1` 全帧离调色板像素数 | 7/7（0/1440000 离调色板，11 色） |
 | `bake-compare.mjs`（M2.4 both 对比，掩码口径） | `?bake=both` erdtree 150k；阈值 = 实测 + pad；颜色全点、ao 仅非 noAO、sh 仅 shadow 点 | PASS（meanAbs 0.0238≤0.0338、p95 0.1061≤0.1361、ao 0.2767≤0.2967、sh 0.1766≤0.1966、excludedFAR=noAOCount=8172、shadowCount 28814、noAOAoMax=0、nonShadowShMax=0；基线 `baselines/bake-compare.json` 2026-12-08 重录） |
@@ -70,7 +70,7 @@ M0 结果：`.plan/m0-report.md`。
 
 ## 已知问题 / Deferred（非阻塞，注明归属）
 
-- **`fog.mjs` 门禁自身有伤（M4.9 复跑发现，非 M4 回归，待授权修复）**：13/16 PASS、exit=1。`tests/visual/fog.mjs` drive() 第 272 行 `out.mirrorBands = (await readRT(R.pipe.bloomPass.mirrorRT)).bands` 把第 236 行的真 CPU 镜像覆盖掉，后段 `fog-matches-cpu-mirror`/`fog-magnitude` 实际在拿 fog 带比 bloom mirrorRT 带（pearson=-0.126、ratio=0.083）；另 `bloom-mirror-chain` 期望 `bloomRT == 翻转后的 mirrorRT`，实测 bloomRT 与**未翻转** mirrorRT 的 pearson=0.978、与翻转后仅 0.397。用诊断副本（保留真 CPU 镜像后复跑、已删）实测：fogBuf vs CPU 镜像 pearson=0.998、ratio=1.064——与 M3 HANDOFF 记录逐字一致，`fog.js`/`bloom.js` 在 M4 全部 diff 中未被改动，capture 9/9 PIN+目检的 bloom 朝向也正确。**建议修复（需授权改 `tests/visual/fog.mjs`）**：272 行改写独立变量（如 `out.bloomMirrorBands`）并让两个雾检查读回真 CPU 镜像；`bloom-mirror-chain` 改比未翻转 mirrorRT（阈值 >0.8，实测 0.978）或按 ` vs accum-flipped` 同口径钉，并在注释写明 bloomRT 原始行序与 mirrorRT 同序、composite 再用翻转 uv 采样纠正。M4.9 授权范围不含此文件，故仅记录不擅改。
+- ~~**`fog.mjs` 门禁自身有伤（M4.9 复跑发现，非 M4 回归，待授权修复）**~~（**已修复**：`out.mirrorBands` 覆盖改 `out.bloomMirrorBands`、`bloom-mirror-chain` 改比未翻转；复跑 16/16，fog pearson=0.998、ratio=1.064、bloom 0.978）。
 - ~~**M1 欠账**~~（M3.5 已补齐）。
 - ~~**M3.1 AO 效果偏弱且带剪影晕**~~（**已解决**：根因是 depth resolve 读错权重通道把天空解析成深度 0；修完后 AO 作用在真实表面上，surface mean 0.967 / min 0.16。G-buffer 仍只含 surface 类（hero 镜头约 22% 画面），所以 AO 的可见范围依旧受限于地面/岩石 —— 这是设计而非缺陷）。
 - ~~**GTAO 天空晕**~~（同因；修完后天空 `aoSkyClear` 99.6%）。
@@ -97,14 +97,14 @@ M0 结果：`.plan/m0-report.md`。
 
 ## 未完成（按 v4 顺序）
 
-- **修 `fog.mjs` 门禁（待授权，最高优先的小项）**：按「已知问题」第一条的两处修法改 `tests/visual/fog.mjs`（保留真 CPU 镜像别名 + bloom 检查改未翻转口径），预期恢复 16/16（实测真值 pearson 0.998 / ratio 1.064 / bloom 未翻转 0.978 都在现有阈值内）。这是 M4.9 唯一未关的红灯，且已证明与 M4 代码无关。
+- ~~**修 `fog.mjs` 门禁（待授权，最高优先的小项）**~~（**已完成**，16/16）。
 - **运行时 per-splat 阴影**：需要把光照从烘焙搬到着色器（架构级改动，会动所有视觉门禁），按 v4 保留为待决策项。透射率体现在已经在运行时可用（`R._volume`），真要做只剩把采样搬进 splat 着色器。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。注意新 emitter 若进 surface 类会同时进 G-buffer/SSGI/DOF 的 mask 口径，先过 `gtao.mjs` 的 surfFrac 与 `ssgi.mjs` 的 surface-only 再谈画面。
 - **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。OIT 已按 M4.8 实测否决，不要在 M6 重提，除非排序占比先涨到 >5%。
 - **`?bake` 默认值切换仍待办**（见下「建议的下一步」第 2 条，原 M2.4 过渡条款未执行）。
 
 ## 建议的下一步（按优先级，均为单机）
-1. **修 `fog.mjs` 门禁的两处口径 bug**（需改 `tests/visual/fog.mjs`，不在 M4.9 授权内）：EXPECTED 恢复 `fog-matches-cpu-mirror >0.7`（实测 0.998）、`fog-magnitude ratio∈(0.6,1.6)`（实测 1.064）、`bloom-mirror-chain >0.8` 改比未翻转 mirrorRT（实测 0.978）。
+1. ~~**修 `fog.mjs` 门禁的两处口径 bug**~~（**已完成**，16/16）。
 2. **把 `?bake` 默认从 `cpu` 切到 `gpu`**（v4 M2.4 过渡条款：GTAO 已落地；翻转前提"hash 跨模式相等"已由 M2 保证，翻转时再加一条 bake-smoke 默认值断言）。在此之前默认保持 `cpu`。
 3. **运行时 per-splat 阴影**（若要做）：透射率体已在运行时可用，只需把采样搬进 splat 着色器；会动所有视觉门禁，需要重新评估 capture 阈值。
 4. **M5**：内容/美术（叶簇、草地、mode 6-7、水面、布料），每个新 emitter 过覆盖率门禁。
@@ -124,7 +124,7 @@ node tests/visual/ssgi.mjs      # M4.6 第三附件+SSGI/SSR 门禁（8 项）
 node tests/visual/particles.mjs # M4.7 GPU 粒子门禁（9 项）
 node tests/visual/oit.mjs       # M4.8 OIT 决策证据（5 项，结论 not-worth-it）
 node tests/visual/gtao.mjs [--realm R] [--count N]      # M3.1 G-buffer/GTAO 门禁（40 项：webgpu/scale/webgl + 端到端；scale0.6 期望 800x450 按 M4.2 解耦）
-node tests/visual/fog.mjs [--realm R] [--count N]       # M3.2/3.3/3.4 门禁（16 项；⚠ 当前 13/16，门禁自身 2 处口径 bug 待授权修复，见「已知问题」）
+node tests/visual/fog.mjs [--realm R] [--count N]       # M3.2/3.3/3.4 门禁（16 项；已修复门禁口径，16/16）
 node tests/visual/overdraw.mjs [--realm R] [--count N]  # 三类绘制决策证据（8 项）
 node tests/visual/pixelart.mjs [--realm R] [--count N]  # M3.5 像素画量化门禁（7 项）
 node tests/visual/smoke-app.mjs  # 真 app boot/cover/bench 冒烟（BOOT/COVER/BENCH-OK）

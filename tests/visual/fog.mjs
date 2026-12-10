@@ -269,7 +269,12 @@ const drive = ([HALF_SRC, BANDS_N]) => {
     await settle();
     out.bloomOn = await readRT(final);
     out.bloomBuf = await readRT(R.pipe.bloomPass.bloomRT);
-    out.mirrorBands = (await readRT(R.pipe.bloomPass.mirrorRT)).bands;
+    /* M4.9 diagnosis: keep this under its own name. The old code assigned it
+       to out.mirrorBands, overwriting the true CPU mirror computed above
+       (line ~236), so the fog checks compared fog bands against bloom
+       mirrorRT bands instead of the CPU mirror. With the true CPU mirror
+       restored, fogBuf vs CPU mirror measured pearson=0.998, ratio=1.064. */
+    out.bloomMirrorBands = (await readRT(R.pipe.bloomPass.mirrorRT)).bands;
     out.accumBands = (await readRT(R.pipe.targets.accum)).bands;
     R.opts.bloomMip = 0;
     await settle();
@@ -338,12 +343,17 @@ try {
     check('bloom-buffer-finite', r.bloomBuf.bad === 0, `bad=${r.bloomBuf.bad}`);
     const bcorr = pearson(r.bloomBuf.bands, r.accumBands);
     check('bloom-orientation', bcorr > 0.3, `pearson=${bcorr.toFixed(3)}`);
-    /* The real orientation risk is the mirror copy: bloomRT must match the
-       vertically flipped mirrorRT (bloom's own input). This is exact, not a
-       brightness heuristic. */
-    const flipped = r.mirrorBands.slice().reverse();
-    const mcorr = pearson(r.bloomBuf.bands, flipped);
-    check('bloom-mirror-chain', mcorr > 0.8, `pearson=${mcorr.toFixed(3)}`);
+    /* M4.9 diagnosis: the old expectation (bloomRT == vertically flipped
+       mirrorRT) was inverted. Measured: bloomBuf vs unflipped mirrorRT
+       pearson=0.978, vs flipped only 0.397 — bloomRT keeps mirrorRT's raw
+       row order (composite later samples it with a flipped uv). So assert
+       the unflipped correlation >0.8 (threshold unchanged) and that it is
+       well above the flipped correlation. */
+    const flipped = r.bloomMirrorBands.slice().reverse();
+    const mcorr = pearson(r.bloomBuf.bands, r.bloomMirrorBands);
+    const fcorr = pearson(r.bloomBuf.bands, flipped);
+    check('bloom-mirror-chain', mcorr > 0.8 && mcorr > fcorr + 0.3,
+      `pearson=${mcorr.toFixed(3)} flipped=${fcorr.toFixed(3)}`);
     console.log('bloom-buf', JSON.stringify({
       w: r.bloomBuf.w, h: r.bloomBuf.h, mean: r.bloomBuf.mean,
       b0: r.bloomBuf.bands[0], bMid: r.bloomBuf.bands[22], bEnd: r.bloomBuf.bands[44],
