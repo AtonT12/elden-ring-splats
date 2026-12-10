@@ -1,6 +1,6 @@
 {
-  "capturedAt": "2026-12-09T08:17:52.747Z",
-  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1.",
+  "capturedAt": "2026-12-10T14:10:17.107Z",
+  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1. M4.9 re-recorded 2026-12-10 after the temporal-AA/DOF/SSGI/particles work: these 9 shots are freeze=1 + viewMode=0 static 16-frame Halton accumulation, so M4 motion-only passes (TRAA/TAAU, DOF2, SSGI/SSR, GPU particles) are bypassed here by design — values are essentially unchanged from the M3 record (last-digit jitter only), which is itself the static-path-unchanged evidence; the M4 passes are gated separately by taa.mjs/dof.mjs/ssgi.mjs/particles.mjs/oit.mjs. Eyeballed: erdtree/limgrave/caelid hero correct orientation, no black/flipped frames.",
   "shots": {
     "erdtree-hero": {
       "l1": 0.069,
@@ -21,17 +21,17 @@
     "erdtree-detail": {
       "l1": 0.0676,
       "finalMean": [
-        0.5,
-        0.3541,
+        0.5001,
+        0.3542,
         0.2541
       ]
     },
     "limgrave-hero": {
-      "l1": 0.081,
+      "l1": 0.0811,
       "finalMean": [
-        0.1695,
-        0.2863,
-        0.3429
+        0.1696,
+        0.2864,
+        0.343
       ]
     },
     "limgrave-wide": {
@@ -43,11 +43,11 @@
       ]
     },
     "limgrave-detail": {
-      "l1": 0.1023,
+      "l1": 0.1024,
       "finalMean": [
-        0.1676,
+        0.1677,
         0.2696,
-        0.3093
+        0.3094
       ]
     },
     "caelid-hero": {
@@ -69,7 +69,7 @@
     "caelid-detail": {
       "l1": 0.0373,
       "finalMean": [
-        0.2307,
+        0.2306,
         0.1029,
         0.0812
       ]

@@ -43,7 +43,7 @@ var Q = {
   px: qInt('px', null, 2, 8),
   freeze: qp.get('freeze') === '1',
   autostart: qp.get('autostart') === '1',
-  quality: qInt('quality', null, 0, 3),
+  quality: qInt('quality', null, 0, 4),
   bench: qp.get('bench') === '1',
   benchFrames: qInt('benchFrames', 240, 1, 2000),
   cover: qp.get('cover') === '1',
@@ -86,7 +86,18 @@ var Q = {
      unless forced. */
   fog: qp.get('fog') === '1' ? 1 : qp.get('fog') === '0' ? 0 : null,
   fogStrength: (function () { var v = qFloat('fogStrength'); return v === null ? null : C.clamp(v, 0, 4); })(),
-  bloomMip: qp.get('bloomMip') === '1' ? 1 : qp.get('bloomMip') === '0' ? 0 : null
+  bloomMip: qp.get('bloomMip') === '1' ? 1 : qp.get('bloomMip') === '0' ? 0 : null,
+  /* M4.7 GPU particles: ?particles=0|1|rain|ember|dust (1 = on following the
+     tier; a kind string picks the kind at the tier count). A positive
+     integer is also accepted as an explicit count. Default null = follow
+     the tier. Bench/cover/selftest force it off at boot (below). */
+  particles: (function () {
+    var v = qp.get('particles');
+    if (v === null) return null;
+    if (v === 'rain' || v === 'ember' || v === 'dust') return v;
+    var n = parseInt(v, 10);
+    return isFinite(n) && String(n) === v.trim() ? n : null;
+  })()
 };
 
 /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
@@ -238,6 +249,10 @@ async function boot() {
   if (Q.fog !== null) R.opts.fog = Q.fog;
   if (Q.fogStrength !== null) R.opts.fogStrength = Q.fogStrength;
   if (Q.bloomMip !== null) R.opts.bloomMip = Q.bloomMip;
+  if (Q.particles !== null) R.opts.particles = Q.particles;
+  /* Cover / bench / selftest paths never run particles (M4.7 gate rule):
+     their metrics must stay particle-free regardless of ?particles. */
+  if (Q.bench || Q.cover || Q.selftest) R.opts.particles = 0;
   if (Q.freeze) R.opts.animate = 0;
   if (Q.sunAzimuth !== null || Q.sunElevation !== null) {
     /* Movable sun lands with M2a (bake + sky share the sun); parsed here so
@@ -323,7 +338,7 @@ async function boot() {
         }, 320);
       }
     } else if (p.key === 'quality') {
-      var nq = Math.max(0, Math.min(3, p.value | 0));
+      var nq = Math.max(0, Math.min(4, p.value | 0));
       R.setQuality(nq);
       app.autoQuality = false;
       UI.setQuality(R.quality); /* display the applied tier (WebGL caps at 2) */
@@ -346,6 +361,17 @@ async function boot() {
       else app.sunOverride.elevation = p.value;
       clearTimeout(app.sunTimer);
       app.sunTimer = setTimeout(function () { requestBuild({}); }, 320);
+    } else if (p.key === 'particles') {
+      /* M4.7: value is 0|1|count|'rain'|'ember'|'dust'|{kind,count}.
+         The object form goes through R.setParticles (imperative create);
+         scalars set the opts field the draw resolves. */
+      if (p.value && typeof p.value === 'object') {
+        if (R.setParticles) R.setParticles(p.value);
+      } else {
+        R.opts.particles = p.value;
+      }
+      app.needsDraw = true;
+      wakeLoop();
     } else if (p.key === 'debugView') {
       /* M3 欠账: debug views 0-4 (0 = beauty, 1 normals, 2 ao, 3 depth,
          4 cover) driven by the drawer button instead of ?view= only. */
@@ -908,8 +934,9 @@ function wireInput() {
     else if (k === 'v' || k === 'V') cycleShot();
     else if (k === 'q' || k === 'Q') {
       /* Cycle within the backend maximum: on the WebGL fallback (cap 2) a
-         %4 cycle would request 3 forever and never wrap. */
-      var maxQ = (R.diagnose().backend === 'webgl2') ? 2 : 3;
+         %5 cycle would request 3/4 forever and never wrap. Manual cycling
+         may reach tier 4 (Ascended); only auto selection caps at 3. */
+      var maxQ = (R.diagnose().backend === 'webgl2') ? 2 : 4;
       bus.emit('param', { key: 'quality', value: (R.quality + 1) % (maxQ + 1) });
     }
     else if (k === 'b' || k === 'B') {

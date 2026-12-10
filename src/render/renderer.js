@@ -16,6 +16,9 @@ import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.
 import { createSorter } from './splat/sort.js';
 import { createGBuffer } from './gbuffer/gbuffer.js';
 import { createPipeline } from './post/pipeline.js';
+import { createVelocity } from './post/velocity.js';
+import { createTAA } from './post/taa.js';
+import { createParticles, normalizeParticleKind } from './particles/particles.js';
 import { createVolumeTexture, updateVolumeTexture, disposeVolumeTexture } from './volume/volumeTexture.js';
 import { skyParams } from './sky/skyParams.js';
 import { TIERS, clampQuality, sortHzFor } from './tiers.js';
@@ -69,7 +72,7 @@ export async function init(canvas, opts = {}) {
   const R = {
     three: renderer,
     canvas,
-    w: canvas.width, h: canvas.height,
+    w: canvas.width, h: canvas.height, outW: canvas.width, outH: canvas.height,
     count: 0, cloud: null, scene: null,
     sortMs: 0, drawMs: 0, genMs: 0,
     quality: 2, maxPx: 30, splatScale: 1,
@@ -91,7 +94,38 @@ export async function init(canvas, opts = {}) {
          contributes almost nothing — the overrides exist so the mechanism can
          be measured. */
       fog: undefined, fogStrength: 1, bloomMip: undefined,
-      bloomThreshold: 0.12, bloomRadius: 0.35, bloomGain: 1.0
+      bloomThreshold: 0.12, bloomRadius: 0.35, bloomGain: 1.0,
+      /* M4.1 temporal AA: taa undefined = follow the tier (spec.taa), 0/1
+         forces. taaMode 'traa'|'taau'|null overrides the mode choice;
+         taaHistoryKill amplifies velocity at low-coverage pixels.
+         M4.3 spatial AA fallback (TAA off): aaMode 'tap'|'fxaa'|'smaa'
+         picks the final-pass AA (default 'tap', the legacy 4-tap); the
+         legacy opts.aa on/off switch still wins (aa: 0 = no AA at all).
+         The remaining M4 fields are declared here so the plan's later
+         stages (DOF2 / SSGI / SSR / particles) have a stable home. */
+      taa: undefined, taaMode: null, taaHistoryKill: 0,
+      aaMode: 'tap',
+      /* M4.5 screen-space DOF2 (surface only, motion frames): dof2 undefined
+         = follow the tier (spec.dof2, q4 only), 0/1 forces. dofFocus null =
+         the per-splat focus distance (opts.focusDistance / cam.target auto);
+         dofFocalLength is the focus-to-full-blur distance in metres and
+         dofBokehScale the blur radius in pixels at full CoC; dofStrength
+         (0..1) scales the surface-masked mix back toward the sharp source. */
+      dof2: undefined, dofFocus: null, dofFocalLength: 12, dofBokehScale: 8, dofStrength: 1,
+      /* M4.6 SSGI/SSR (motion frames, surface/metal only): ssgi/ssr
+         undefined = follow the tier (spec.ssgi/ssr, q4 only), 0/1 forces.
+         ssgiStrength/ssrStrength scale the surface-masked mix back toward
+         the sharp source. */
+      ssgi: undefined, ssr: undefined,
+      ssgiStrength: 1, ssrStrength: 1,
+      /* M4.7 GPU particles (WebGPU-only, motion frames, viewMode 0):
+         particles undefined/null = follow the tier (spec.particles, kind
+         particleKind); 0 = off; 1 = on (tier count or 2000); a kind string
+         ('rain'|'ember'|'dust') = that kind at the tier count (or 2000);
+         any other number = that count. R.setParticles({kind,count}) is the
+         imperative form. Cover/bench/selftest force 0 in main.js, and
+         viewMode > 0 / static frames never run them (cover bit-identical). */
+      particles: undefined, particleKind: 'rain'
     },
     features: { dof: 1, bloom: 1 },
     renderer: adapterName,
@@ -117,6 +151,79 @@ export async function init(canvas, opts = {}) {
      Track that so the first frame after a tier switch pays it inside one
      already-reset frame instead of stalling mid-accumulation. */
   let gbWarmed = false;
+  /* M4.1 velocity + TAA passes. Created lazily (velocity on cloud upload,
+     TAA on the first TAA draw, when the pipeline RTs exist) and rebuilt
+     whenever their inputs change identity. */
+  let velocity = null;
+  let taa = null;
+  /* Previous-frame bookkeeping for velocity: prevViewProj/prevTime describe
+     the last accepted draw; prevInvalid means the next TAA frame must
+     measure zero velocity (warmup / moved / reset / resize / setQuality /
+     upload) and reseed the TAA history. */
+  const _prevViewProj = new THREE.Matrix4();
+  const _curViewProj = new THREE.Matrix4();
+  let prevTime = 0;
+  let prevInvalid = true;
+  let taaNeedsReset = true;
+  const invalidatePrev = () => { prevInvalid = true; taaNeedsReset = true; };
+  R._taa = null;
+  R._velocity = null;
+  R._taaMode = null;
+  /* M4.5 dev handles: the DOF pass (created lazily by the pipeline on the
+     first DOF frame) and whether the last draw actually ran it. */
+  R._dof = null;
+  R._dofActive = false;
+  /* M4.6 dev handles: the SSGI/SSR passes (created lazily by the pipeline
+     on the first enabled frame) and whether the last draw actually ran them. */
+  R._ssgi = null;
+  R._ssgiActive = false;
+  R._ssr = null;
+  R._ssrActive = false;
+  /* M4.7 dev handles: the GPU particle system (created lazily by the draw on
+     the first enabled WebGPU motion frame) and whether the last draw ran it. */
+  R._particles = null;
+  R._particlesActive = false;
+  let particles = null;
+  let particleKey = '';
+  let particlePrevTime = null;
+  const disposeParticles = () => {
+    if (particles) { try { particles.dispose(); } catch (e) { /* optional */ } particles = null; }
+    particleKey = '';
+    particlePrevTime = null;
+    R._particles = null;
+  };
+  /* WebGPU-only: on the WebGL2 fallback this never constructs a system
+     (no compute there) and always reports null. */
+  const ensureParticles = (kindArr) => {
+    const kind = normalizeParticleKind(kindArr && kindArr[0]);
+    const count = Math.max(0, Math.min(50000, Math.round((kindArr && kindArr[1]) || 0)));
+    if (isGL || count <= 0) { disposeParticles(); return null; }
+    const key = kind + ':' + count;
+    if (particles && particleKey === key) return particles;
+    disposeParticles();
+    particles = createParticles(renderer, { count, kind });
+    particleKey = key;
+    particlePrevTime = null;
+    R._particles = particles;
+    return particles;
+  };
+  /* Imperative particle control: {kind, count} (count 0 / arg 0 / null off).
+     Returns the live system or null (off / WebGL). Sets the opts fields the
+     draw resolves from, so a later tier change keeps the explicit count. */
+  R.setParticles = (arg) => {
+    if (!arg || arg === 0) {
+      R.opts.particles = 0;
+      R._particlesActive = false;
+      disposeParticles();
+      return null;
+    }
+    const kind = normalizeParticleKind(arg.kind || R.opts.particleKind);
+    const count = Math.max(0, Math.min(50000, Math.round(arg.count || 0)));
+    R.opts.particleKind = kind;
+    R.opts.particles = count;
+    if (count <= 0) { R._particlesActive = false; disposeParticles(); return null; }
+    return ensureParticles([kind, count]);
+  };
 
   const ensurePipe = () => {
     if (!pipe) {
@@ -132,20 +239,28 @@ export async function init(canvas, opts = {}) {
 
   R.qualitySpec = (q) => QUALITY[clampQuality(q)];
 
-  /* Dynamic resolution (M1.7): plain scaling of the post RTs + internal
-     size. R.baseW/H remembers the tier size from relayout(); R.w/h is the
-     scaled internal size the passes actually render at. TAAU deferred to M3. */
+  /* Dynamic resolution (M1.7, decoupled in M4.2): R.baseW/H remembers the
+     tier size from relayout(); R.w/h is the scaled internal size the
+     pipeline RTs render at, R.outW/outH is the canvas (output) size. The
+     canvas keeps the tier size so TAAU can resolve above the internal RTs
+     (its output is the drawing-buffer size); present() renders the final
+     quad onto the larger canvas. coverRead still reads accumRT at the
+     internal size. */
   R.renderScale = 1;
   R.baseW = R.w;
   R.baseH = R.h;
+  R.outW = R.baseW;
+  R.outH = R.baseH;
   const applyScale = () => {
     const dw = Math.max(1, Math.round(R.baseW * R.renderScale));
     const dh = Math.max(1, Math.round(R.baseH * R.renderScale));
     ensurePipe();
     pipe.setScaledSize(dw, dh);
-    /* Route the canvas change through three (see R.resize note). */
-    renderer.setSize(dw, dh, false);
-    R.w = dw; R.h = dh;
+    /* Route the canvas change through three (see R.resize note); the
+       canvas itself stays at tier size — only the pipeline RTs shrink. */
+    renderer.setSize(R.baseW, R.baseH, false);
+    R.w = dw; R.h = dh; R.outW = R.baseW; R.outH = R.baseH;
+    invalidatePrev();
   };
 
   R.setRenderScale = (s) => {
@@ -160,6 +275,7 @@ export async function init(canvas, opts = {}) {
     /* WebGL2 fallback caps at tier 2 (M1.8): no GPU sort/bake above it. */
     if (isGL && q > 2) q = 2;
     R.quality = clampQuality(q);
+    invalidatePrev();
     /* Scale number resets with the tier; sizing follows on relayout(). */
     R.renderScale = 1;
     const spec = R.qualitySpec(R.quality);
@@ -193,7 +309,7 @@ export async function init(canvas, opts = {}) {
     const pr = (typeof renderer.getPixelRatio === 'function') ? renderer.getPixelRatio() : 1;
     const sdw = Math.max(1, Math.round(w * R.renderScale));
     const sdh = Math.max(1, Math.round(h * R.renderScale));
-    const bw = Math.max(1, Math.floor(sdw * pr)), bh = Math.max(1, Math.floor(sdh * pr));
+    const bw = Math.max(1, Math.floor(w * pr)), bh = Math.max(1, Math.floor(h * pr));
     if (w === R.baseW && h === R.baseH && sdw === R.w && sdh === R.h && canvas.width === bw && canvas.height === bh) return;
     R.baseW = w; R.baseH = h;
     applyScale();
@@ -202,6 +318,7 @@ export async function init(canvas, opts = {}) {
   R.flushResize = () => { /* kept for surface parity; resize is synchronous */ };
 
   R.accumReset = () => {
+    invalidatePrev();
     if (pipe) pipe.reset();
   };
 
@@ -230,6 +347,8 @@ export async function init(canvas, opts = {}) {
          storage buffers, sorter buffers, geometry and material — before
          allocating the new ones, or every rebuild leaks them. */
       if (sorter) sorter.dispose();
+      if (velocity) { velocity.dispose(); velocity = null; R._velocity = null; }
+      if (taa) { taa.dispose(); taa = null; R._taa = null; R._taaMode = null; }
       if (gbuffer) { gbuffer.dispose(); gbuffer = null; }
       if (splatMesh) {
         splatScene.remove(splatMesh);
@@ -257,6 +376,13 @@ export async function init(canvas, opts = {}) {
       });
       R._gbuffer = gbuffer;
       gbWarmed = false;
+      /* M4.1 velocity pass: same geometry/buffers/order as beauty, reprojects
+         every splat (no class filter) between prev and current time. */
+      velocity = createVelocity(renderer, {
+        geometry,
+        nodes: createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, variant: 'velocity' })
+      });
+      R._velocity = velocity;
     }
     sorter.setCloud(cloud);
     if (R.materials) setMaterialUniforms(u, R.materials);
@@ -276,6 +402,7 @@ export async function init(canvas, opts = {}) {
       R._warmed = true;
     }
     if (pipe) pipe.reset();
+    invalidatePrev();
     return R;
   };
 
@@ -342,7 +469,126 @@ export async function init(canvas, opts = {}) {
     const forced = R.opts.gbuffer === 1;
     const wantGb = forced || ((R.opts.gbuffer === undefined || R.opts.gbuffer === null)
       ? (!!spec.gbuf && !isGL) : false);
-    const useGb = !!gbuffer && wantGb;
+    const aoOn = !!gbuffer && wantGb;
+    /* M4.1 temporal AA (motion frames only): tier decides unless ?taa
+       forces it. WebGL2 keeps TAA off by default (forced only by ?taa=1,
+       mirroring the G-buffer policy); viewMode > 0 bypasses it entirely
+       (cover must stay bit-identical). Mode: explicit taaMode wins, a
+       scaled render (<1) always uses TAAU, otherwise the tier's mode
+       (q2 'taau', q3 'traa') or 'traa' when forced on a taa:0 tier. */
+    const viewModeNow = R.opts.viewMode || 0;
+    let wantTaa = false;
+    if (R.opts.taa === 1) wantTaa = true;
+    else if (R.opts.taa === 0) wantTaa = false;
+    else if (R.opts.taa === undefined || R.opts.taa === null) wantTaa = !!spec.taa;
+    if (isGL && R.opts.taa !== 1) wantTaa = false;
+    const useTaa = wantTaa && animating && viewModeNow === 0 && !!velocity && !!gbuffer && !!pipe;
+    let taaModeNow = null;
+    if (useTaa) {
+      const specMode = (typeof spec.taa === 'string') ? spec.taa : null;
+      taaModeNow = R.opts.taaMode || (R.renderScale < 1 ? 'taau' : (specMode || 'traa'));
+      const refs = {
+        camera: cam,
+        compositeRT: pipe.targets.composite,
+        gbDepthRT: gbuffer.targets.depth,
+        velRT: velocity.targets.vel
+      };
+      const freshTaa = !taa;
+      if (!taa) {
+        taa = createTAA(renderer, {
+          camera: cam, compositeRT: pipe.targets.composite,
+          gbDepthRT: gbuffer.targets.depth, velRT: velocity.targets.vel,
+          W: pipe.targets.composite.width, H: pipe.targets.composite.height
+        });
+      }
+      taa.ensure(taaModeNow, refs);
+      R._taa = taa;
+      R._velocity = velocity;
+      R._taaMode = taaModeNow;
+      if (velocity.u && velocity.u.uHistoryKill) {
+        velocity.u.uHistoryKill.value = R.opts.taaHistoryKill || 0;
+      }
+      /* Previous-frame uniforms for the velocity pass. The current matrix
+         is the UNJITTERED proj*view (no view offset can be active at draw
+         entry: the pipeline clears it every frame). Warmup/invalidated
+         frames copy current into prev, i.e. exactly zero velocity. */
+      cam.updateMatrixWorld();
+      _curViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      if (prevInvalid) {
+        u.uPrevViewProj.value.copy(_curViewProj);
+        u.uTimePrev.value = time || 0;
+        taa.prevViewProj.copy(_curViewProj);
+        if (!freshTaa && taaNeedsReset) { try { taa.reset(); } catch (e) { /* optional */ } }
+        taaNeedsReset = false;
+      } else {
+        u.uPrevViewProj.value.copy(_prevViewProj);
+        u.uTimePrev.value = prevTime;
+        taa.prevViewProj.copy(_prevViewProj);
+      }
+      /* TAA frames jitter via the camera view offset, never via uJit. */
+      u.uJit.value.set(0, 0);
+    } else {
+      R._taaMode = null;
+    }
+    /* M4.5 screen-space DOF2 (motion frames only, plan §0/§2): tier decides
+       unless ?dof2 forces it (default q4 only, spec.dof2). WebGL2 keeps it
+       off by default (forced only by ?dof2=1, mirroring the G-buffer/TAA
+       policy); viewMode > 0 bypasses it entirely (cover bit-identical) and
+       static frames keep the pre-M4 chain. The pass needs the G-buffer
+       depth (viewZ) + normal alpha (surface mask), so a DOF frame renders
+       the G-buffer even when AO itself is off. Per-splat vertex DOF above
+       (u.uDof) is untouched and stacks underneath. */
+    let wantDof = false;
+    if (R.opts.dof2 === 1) wantDof = true;
+    else if (R.opts.dof2 === 0) wantDof = false;
+    else if (R.opts.dof2 === undefined || R.opts.dof2 === null) wantDof = !!spec.dof2;
+    if (isGL && R.opts.dof2 !== 1) wantDof = false;
+    const useDof = wantDof && animating && viewModeNow === 0 && !!gbuffer && !!pipe;
+    const dofFocusVal = (R.opts.dofFocus === undefined || R.opts.dofFocus === null)
+      ? autoFocus : R.opts.dofFocus;
+    /* M4.6 SSGI/SSR (motion frames only, plan §0/§2): tier decides unless
+       ?ssgi/?ssr forces it (default q4 only, spec.ssgi/spec.ssr). WebGL2
+       keeps them off by default (forced only by ?ssgi=1/?ssr=1, mirroring
+       the G-buffer/TAA/DOF2 policy); viewMode > 0 bypasses them entirely
+       (cover bit-identical) and static frames keep the pre-M4 chain. Both
+       passes need the G-buffer (depth + normal; SSR also the mat resolve),
+       so an SSGI/SSR frame renders the G-buffer even when AO itself is off. */
+    let wantSsgi = false;
+    if (R.opts.ssgi === 1) wantSsgi = true;
+    else if (R.opts.ssgi === 0) wantSsgi = false;
+    else if (R.opts.ssgi === undefined || R.opts.ssgi === null) wantSsgi = !!spec.ssgi;
+    if (isGL && R.opts.ssgi !== 1) wantSsgi = false;
+    const useSsgi = wantSsgi && animating && viewModeNow === 0 && !!gbuffer && !!pipe;
+    let wantSsr = false;
+    if (R.opts.ssr === 1) wantSsr = true;
+    else if (R.opts.ssr === 0) wantSsr = false;
+    else if (R.opts.ssr === undefined || R.opts.ssr === null) wantSsr = !!spec.ssr;
+    if (isGL && R.opts.ssr !== 1) wantSsr = false;
+    const useSsr = wantSsr && animating && viewModeNow === 0 && !!gbuffer && !!pipe;
+    /* M4.7 GPU particles (motion frames only, plan §0/§2): opts.particles
+       undefined follows the tier (spec.particles), 0 is off, 1 is on at the
+       tier count (2000 on a 0-particle tier), a kind string is that kind at
+       the tier count (2000 fallback), any other number is an explicit count;
+       kind comes from particleKind. WebGPU-only: the WebGL2 fallback never
+       constructs a system. viewMode > 0 (incl. cover) and static frames
+       bypass entirely, so cover/capture stay bit-identical. */
+    let particleCount = 0;
+    let particleKind = normalizeParticleKind(R.opts.particleKind);
+    {
+      const op = R.opts.particles;
+      const tierCount = spec.particles || 0;
+      if (op === 0) particleCount = 0;
+      else if (typeof op === 'string') {
+        particleKind = normalizeParticleKind(op);
+        particleCount = tierCount > 0 ? tierCount : 2000;
+      } else if (typeof op === 'number' && op > 0) {
+        particleCount = op === 1 ? (tierCount > 0 ? tierCount : 2000) : Math.round(op);
+      } else particleCount = tierCount;
+    }
+    const useParticles = particleCount > 0 && !isGL && animating && viewModeNow === 0;
+    /* The G-buffer also supplies the TAA depth texture, so a TAA frame
+       renders it even when AO itself is off (aoStrength stays 0 then). */
+    const useGb = aoOn || useTaa || useDof || useSsgi || useSsr;
     if (useGb) {
       const n = spec.aoSamples || 4;
       if (gbuffer.samples !== n) gbuffer.setSamples(n);
@@ -350,6 +596,16 @@ export async function init(canvas, opts = {}) {
       if (gbuffer.radius !== rad) gbuffer.setRadius(rad);
       const asc = spec.aoScale || 1;
       if (gbuffer.aoScale !== asc) gbuffer.setAoScale(asc);
+      /* M4.4: tier 4 renders the G-buffer at full drawing-buffer resolution
+         (gbufScale 1.0); every other tier keeps the half-res buffer. This
+         only forwards the tier number — GTAONode rebuild on scale change
+         lives in gbuffer.setScale/setGbufScale. */
+      const gbs = (spec.gbufScale === undefined || spec.gbufScale === null) ? 0.5 : spec.gbufScale;
+      if (gbuffer.scale !== gbs) {
+        if (typeof gbuffer.setGbufScale === 'function') gbuffer.setGbufScale(gbs);
+        else if (typeof gbuffer.setScale === 'function') gbuffer.setScale(gbs);
+        else gbuffer.scale = gbs;
+      }
       /* First frame with the pass on (boot or a tier switch): compile + draw
          it once here so the hitch lands in this frame, not in the middle of
          the next accumulation. */
@@ -370,17 +626,19 @@ export async function init(canvas, opts = {}) {
     const bloomAmt = (R.features.bloom ? R.qBloom : 0) || 0;
     const useBloom = wantBloom && bloomAmt > 0;
     u.uFogScatterMix.value = useFog ? 0 : 0.58;
-    await p.render({
+    const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
       compOpts: {
         coverBoost: R.coverBoost, bloom: bloomAmt,
         w: p.targets.composite.width, h: p.targets.composite.height,
         viewMode: R.opts.viewMode || 0,
-        aoStrength: useGb ? (R.opts.aoStrength === undefined ? 1 : R.opts.aoStrength) : 0,
+        aoStrength: aoOn ? (R.opts.aoStrength === undefined ? 1 : R.opts.aoStrength) : 0,
         fogStrength: useFog ? (R.opts.fogStrength === undefined ? 1 : R.opts.fogStrength) : 0
       },
       finalOpts: {
         aa: R.opts.aa, grain: R.opts.grain,
+        /* M4.3: normalised spatial-AA mode ('tap' unless fxaa/smaa asked). */
+        aaMode: (R.opts.aaMode === 'fxaa' || R.opts.aaMode === 'smaa') ? R.opts.aaMode : 'tap',
         vignette: R.opts.vignette ? (R.opts.pixelArt > 0.5 ? 0.18 : 0.11) : 0,
         w: p.targets.composite.width, h: p.targets.composite.height,
         pixelArt: R.opts.pixelArt, dither: R.opts.dither,
@@ -401,9 +659,73 @@ export async function init(canvas, opts = {}) {
         strength: R.opts.bloomGain,
         radius: R.opts.bloomRadius,
         threshold: R.opts.bloomThreshold
+      } : null,
+      taa: useTaa ? taa : null,
+      velocity: useTaa ? velocity : null,
+      dof: useDof ? {
+        depthTex: gbuffer.targets.depth.texture,
+        normalTex: gbuffer.targets.normal.texture,
+        focus: dofFocusVal,
+        focalLength: (R.opts.dofFocalLength === undefined || R.opts.dofFocalLength === null) ? 12 : R.opts.dofFocalLength,
+        bokehScale: (R.opts.dofBokehScale === undefined || R.opts.dofBokehScale === null) ? 8 : R.opts.dofBokehScale,
+        strength: (R.opts.dofStrength === undefined || R.opts.dofStrength === null) ? 1 : R.opts.dofStrength,
+        near: cam.near, far: cam.far
+      } : null,
+      ssgi: useSsgi ? {
+        depthTex: gbuffer.targets.depth.texture,
+        normalTex: gbuffer.targets.normal.texture,
+        camera: cam,
+        strength: (R.opts.ssgiStrength === undefined || R.opts.ssgiStrength === null) ? 1 : R.opts.ssgiStrength
+      } : null,
+      ssr: useSsr ? {
+        depthTex: gbuffer.targets.depth.texture,
+        normalTex: gbuffer.targets.normal.texture,
+        matTex: gbuffer.targets.mat.texture,
+        camera: cam,
+        strength: (R.opts.ssrStrength === undefined || R.opts.ssrStrength === null) ? 1 : R.opts.ssrStrength
       } : null
     });
+    R._dof = p.dofPass || null;
+    R._dofActive = !!p.dofActive;
+    R._ssgi = p.ssgiPass || null;
+    R._ssgiActive = !!p.ssgiActive;
+    R._ssr = p.ssrPass || null;
+    R._ssrActive = !!p.ssrActive;
+    /* M4.7 particles: compute-step + additive billboards composited onto
+       finalRT after the pipeline's final pass, before present() copies it
+       to the canvas. Off/static/viewMode frames skip this whole block, so
+       finalMean (and the canvas) stay bit-identical when particles are off.
+       dt comes from consecutive draw times (first active frame dt=0). */
+    R._particlesActive = false;
+    if (useParticles) {
+      const sys = ensureParticles([particleKind, particleCount]);
+      if (sys) {
+        const nowT = time || 0;
+        const dtP = particlePrevTime === null ? 0 : Math.min(0.1, Math.max(0, nowT - particlePrevTime));
+        particlePrevTime = nowT;
+        try {
+          sys.update(dtP, nowT, cam);
+          renderer.setRenderTarget(p.targets.final);
+          renderer.render(sys.scene, cam);
+          R._particlesActive = true;
+        } catch (e) { /* particles must never break a frame */ }
+      }
+    }
     p.present();
+    /* Frame-end prev bookkeeping: a sorter "moved" (significant view jump,
+       accum restart) invalidates the next frame's velocity + TAA history;
+       otherwise the next frame reprojects from this frame's matrix/time.
+       Non-TAA frames (static / viewMode / taa off) always invalidate, so
+       re-enabling TAA starts from a zero-velocity warmup frame. */
+    if (useTaa) {
+      _prevViewProj.copy(_curViewProj);
+      prevTime = time || 0;
+      if (moved) { prevInvalid = true; taaNeedsReset = true; }
+      else prevInvalid = false;
+    } else {
+      prevInvalid = true;
+      taaNeedsReset = true;
+    }
     R.drawMs = performance.now() - t0;
   };
 

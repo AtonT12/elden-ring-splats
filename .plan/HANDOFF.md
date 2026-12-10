@@ -1,7 +1,7 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + **M3 全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）：`npm test` 119/119、`lint` 105/105；`gtao.mjs` 40/40、`fog.mjs` 16/16、`overdraw.mjs` 8/8、`pixelart.mjs` 7/7、`capture.mjs` 9/9 + PIN-OK 9/9 + finalMean 9/9、`npm run build` 绿。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
+M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + M3 **全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）+ **M4 全部完成并收口**（M4.0 探针、M4.1 velocity+TRAA、M4.2 TAAU+解耦、M4.3 FXAA/SMAA、M4.4 档4 Ascended、M4.5 屏幕空间 DOF、M4.6 SSGI/SSR+第三附件、M4.7 GPU 粒子、M4.8 OIT 按实测不做、M4.9 收口重录）：`npm test` 120/120、`lint` 118/118；`taa-probe/taa/aa/dof/ssgi/particles/oit/gtao(40/40)/overdraw/pixelart/capture(9/9)/cover/tiers-smoke(22)/backend/ui/bake/smoke-app` 全绿。**唯一红灯是 `fog.mjs` 门禁自身的 3 项口径 bug**（13/16 PASS；GPU 雾经诊断副本实测与 CPU 镜像 pearson=0.998、ratio=1.064，与 M3 记录逐字一致——是门禁读错变量，不是渲染回归；`fog.mjs` 不在 M4.9 授权文件范围内，未擅改，见「已知问题」第一条）。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
 
 计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
 M1 收尾实施计划 + 账本：`.superpowers/sdd/plans/2026-12-09-m1-closeout-plan.md`，执行记录在同名 workspace `progress.md`。
@@ -30,29 +30,47 @@ M0 结果：`.plan/m0-report.md`。
 | **M3.1 缺陷修复**：depth resolve 原来用 `s.a` 当累积权重，而 aux 输出是 `vec4(a·depth, a, 0, 0)` —— 权重在 **`.y`**。`WebGPUBackend` 把 MRT 首个之后的附件清成 `(0,0,0,1)`（`setClearColor` 只到附件 0），于是 `valid` 恒真、天空被解析成 **深度 0**、GTAO 把 ~78% 的画面当成贴在近平面上的几何（实测真实表面只占 21.7%，而旧门禁只查 range 报出 84.8%）。这正是旧 HANDOFF 里"AO 偏弱 + 剪影晕"的根因。修法：resolve 改读 `s.y`，并给 `mrtNode.setClearColor('output'/'aux', 0, 0)` + 解析 quad 改 `transparent+NoBlending`（three 对 opaque 材质强置 alpha=1，会抹掉有效位） | 修复后：depth p05=33.19 / 中位 43.82 / p95=55.71、`nearPlaneFrac=0`、`surfFrac=0.217`；独立方向断言 `ao-row-orientation` pearson **0.988**；新增 `aux-clear-weight` 不变量（resolve 有效位数 = aux 权重位数） |
 | **M3.2 太阳透射率体**：`src/gen/volume.js`（纯 JS、node-safe：`volumeBounds`（scene.bounds + 2.0 pad）/ `pointsInVolume`（剔 FAR）/ `volumeDensity` / `sunTransmittance`（与 bakeGPU 同 SUN_MARCH + 同 cell-centered 三线性）/ `buildSunVolume`）+ `src/render/volume/volumeTexture.js`（`Data3DTexture` rgba16float 线性过滤，r=T、g=密度）。**体素范围用 scene.bounds 而非 cloud AABB**：实测 cloud AABB 在 res 0.5 下是 13.3M 格（≈106 MB rgba16float），而 v4 §12.5 本就把透射率体限定在 scene 包络内（FAR 在外 → 雾无阴影） | `tests/volume.test.mjs` **8/8**（均匀场 → `exp(-d·9.8)` 独立 oracle、blob 上下游阴影随太阳方向翻转、T∈(0,1] 有限）；实测 72×63×72=326k 格（erdtree），密度 ~100ms / 透射率 ~120ms（太阳变化只重算后者） |
 | **M3.3 体积雾**：`src/render/volume/fog.js`（半分辨率 quad，N 步 raymarch：`L=(scatter−fog)·phase·∫Tview·σ(y)·Tsun(p)dt`，σ 是 splat 着色器同一套解析高度雾的局部密度；IGN 抖动 + 逐累积帧黄金比偏移）；`tiers.js` 加 `fog/fogSteps`（q3 = 20 步，其余关）；`splatUniforms.uFogScatterMix` 在雾开启时置 0（消掉逐 splat 的无阴影太阳色调，避免重复计数）；composite 在 debug 视图捕获之后、exposure 之前叠加 | `node tests/visual/fog.mjs` **16/16**：CPU 镜像 raymarch 与 GPU 缓冲 **pearson 0.998 / 幅度比 1.064**、`fog-strength-zero-is-off`、`cover-ignores-fog`（viewMode 4 逐带 bit-identical，覆盖率门禁不受影响） |
-| **M3.4 mip-chain bloom（tier 3）**：`src/render/post/bloom.js`（accum →(naive uv × uAccumScale)→ mirrorRT → BloomNode mip 链 →(翻转 uv 拷贝)→ bloomRT）；`tiers.js` 加 `bloomMip`；`R.opts.bloomThreshold/Radius/Gain` 可覆盖 | `fog.mjs` 里 `bloom-mirror-chain` pearson > 0.8（bloomRT 必须等于翻转后的 mirrorRT）+ `bloom-orientation` |
+| **M3.4 mip-chain bloom（tier 3）**：`src/render/post/bloom.js`（accum →(naive uv × uAccumScale)→ mirrorRT → BloomNode mip 链 →(翻转 uv 拷贝)→ bloomRT）；`tiers.js` 加 `bloomMip`；`R.opts.bloomThreshold/Radius/Gain` 可覆盖 | `fog.mjs` 里 `bloom-mirror-chain` pearson > 0.8 + `bloom-orientation`（⚠ 该检查的翻转期望后经 M4.9 复测为门禁口径错误，实测 bloomRT 与未翻转 mirrorRT pearson=0.978；见「已知问题」fog 条与「注意事项」镜像条的更正） |
 | **三类绘制：实测后不做**：`tests/visual/overdraw.mjs` + `uDrawClass`（仅在启用时付费的 dev 过滤器）逐类实测 | **8/8**；erdtree/hero/150k：surface cover 0.214、volume meanAlpha 0.0206 → 三类绘制最多只能省 `surfaceCover × volumeMeanAlpha` = **总填充量的 1.79%**。不值得引入排序/深度写入/视觉门禁风险，按 v4"按 overdraw 实测决定"判定**不做**（`three-class-not-worth-it` 断言把它钉成可回归的事实） |
 | **M3.5 M1 欠账（像素画 + 调试视图）**：`final.js` 补回 legacy 像素画路径（8×8 Bayer 有序抖动 + 16 色 realm 调色板最近色，viewMode>0 整体直通）；facade `applySky` 从 `scene.palette` 建 `R.palette`；`ui.js` 的 DEBUG VIEW 按钮改为循环（off→normals→ao→depth→cover）+ `UI.setDebugView` 与 `?view=` 同步 | `node tests/visual/pixelart.mjs` **7/7**（`?pa=1`：144 万像素 0 个离调色板、11 种颜色；关闭时 87774 种颜色） |
 | **M3 复查 fix-pass**：G-buffer 深度改后端无关的 window depth（`f/(f−n)·(1+n/zv)`，WebGL 强开不再半缩）；`gbuffer.render` 的 `setMRT` 加 try/finally（异常不再把整条后处理链打成永久黑屏）；G-buffer 首次启用时在同一帧内预热（档位切换不再卡在累积中途）；composite 的 AO 改为**逐 tap** 生效（sharpen/bloom 不再绕过 AO 造出边缘光晕）；删掉无发射方的 `toggle debugView` 死分支；`capture.mjs` URL 钉住 `gbuf=1&fog=1&bloomMip=1` + 断言 backend=webgpu + **finalMean 双边钉**（L1 单边，AO/雾/bloom 被静默关掉原本会静默通过） | 见各门禁 |
+| **M4.0 探针**：`tests/visual/taa-probe.mjs`（含 `dev/min.js`/`dev/probe.js` 试验台）逐项实测 TRAANode/TAAUNode 可行性 | 7/7 PASS：写深度 quad（`LessEqualDepth` + 清 1.0）colorIdL1=0；TRAA minimal A(rtt)/B(标记式 beauty) 同为 id/0.00002 → 采用 B 省一次拷贝；手动 jitter build 后可用（未 build 调 `setViewOffset` 报 `Cannot read properties of null (reading 'setProjectionMatrix')`，故首帧无抖动）；TAAU 输出==drawing buffer；velocity 四组合方向中只有 `(flipY=0,flipRow=0)` 通过且对照组（翻行/翻Y/零速）必须失败；SSGI 喂真 DepthTexture 的 gather 路径无 validation error（finite, mean 0.978）。**无需回退自建 resolve** |
+| **M4.1 velocity + TRAA**：`src/render/post/velocity.js`（全内部分辨加性累积 `acc=(Σa·vel,Σa,0)` **权重在 `.z`**，resolve 在未抖动相机下重投影给天空纯相机 velocity，`.z` 写有效位；材质用 `fragmentNode` 不用 `colorNode`——后者有 `max(0)` clamp 会抹负 velocity）+ `src/render/post/taa.js`（写深度 quad→真 `DepthTexture`、B 方案 RTT beauty、拷贝 quad 引用节点触发 FRAME 型 `updateBefore`）+ `splatNodes` 的 `variant:'velocity'`（同 anim 表、上一帧时间 + `uPrevViewProj`，无 `uJit`、无 surface 过滤）+ `splatUniforms.uPrevViewProj/uTimePrev`；运动帧顺序 `beginJitter→G-buffer+splat→endJitter→velocity→fog/bloom→composite→TAA resolve→final`，`taaHistoryKill` 低覆盖率放大 velocity；档位 q2=`taau`、q3=`traa`，`?taa/?taaMode` dev 开关；`viewMode>0` 全绕过 | `taa.mjs` 15/15：`static-path-unchanged`（delta=0.00000）、`taa-off-identical`（L1 0.000086）、`traa-static-converges`（0.000486）、`camera-motion-no-ghost`、`velocity-orientation`（正确组合 edge L1 0.03455 为四组合最低）、`velocity-weight-channel`（accZ=velValid=626753, accA=0）、`depth-texture-valid`、`cover-ignores-taa`（逐带差 0）、`webgl-taa-off`、`vel-export` |
+| **M4.2 TAAU + canvas/内部分辨解耦**：`applyScale()` 改为 canvas 保持档位尺寸（`renderer.setSize(baseW,baseH,false)`），只缩 pipeline RT（`base×renderScale`）；`R.outW/outH`=档位尺寸、`R.w/h`=内部分辨；`finalU.uRes` 跟随实际被采样的源纹理格（composite/taau-out/traa-out）；`present()` 把 final quad 重求值到 canvas（scale<1 时即双线性上采样，见「注意事项」present 条） | `taa.mjs` 的 `taau-output-size`（out=1600x900==drawing buffer）、`taau-differs-from-bilinear`（L1 0.002457）、`scale-pin`（canvas vs finalMean delta 0.00032）；`tiers-smoke` 新增 `canvas-keeps-tier-size`（scale0.5 下 canvas=1600x900 而 finalRT=800x450） |
+| **M4.3 SMAA/FXAA 保底**：`final.js` 加 `createAaNode`/`createSmaaPass`（FXAA 纯 shader 内联、SMAA 独立拷贝 quad 懒创建）；pipeline 按 `opts.aaMode`（`tap|fxaa|smaa`）在运动帧/TAA 关时选图，TAA 帧、像素画、`viewMode>0`、`aa=0` 全部回到 tap 图 | `aa.mjs` 10/10：三模式出图 + `fxaa-reduces-aliasing`（edgeGrad 0.06626 < tap 0.07054）、`smaa-copy-orientation`（vs ref 0.00097，翻转对照 0.09469）、`pixelart/viewmode-bypasses-aa`、`aa-off-disables`、`taa-skips-spatial-aa`、WebGL 无挂死 |
+| **M4.4 档 4 Ascended**：`tiers.js` 加第 5 行（2560×1440/300k 档位尺寸/maxPx 64/sortHz 30/gbufScale 1.0/GTAO 16 样本/雾 32 步/`traa`+`dof2`+`ssgi`+`ssr`+粒子 20000），`clampQuality` 上限 4，`autoStep`/`benchTier` 上限保持 3（自动永不升 4）；`gbuffer.setScale` 可改（`resolutionScale` 烤死在节点上，改尺度必须重建 GTAO 节点）；`main.js qInt('quality',null,0,4)`；**档 4 不进 9-shot capture**（只 boot+少量帧）；M4.9 把 Q4 按钮从 `ui.js` 运行时补建挪回静态 HTML/CSS（见 M4.9 行） | `tiers.test` 档表单调性扩至 5 行 + `autoStep/benchTier` 不升 4 断言；`tiers-smoke` 22 项含 `q4-boot-size`（2560×1440, maxPx 64）、`q4-spec`（dof2/ssgi/ssr=1, particles=20000, taa=traa, sortHz=30）、`q4-gbuf-fullres`（gbScale=1, depth 2560×1440） |
+| **M4.5 屏幕空间 DOF（surface-only）**：`src/render/post/dof.js`（`DepthOfFieldNode` 只吃颜色纹理深度经 `perspectiveDepthToViewZ` 反推 viewZ；拷贝 quad 按 G-buffer 法线 resolve 的 alpha 做 `mix(orig, blur, mask·strength)`，volume/sky 像素 bit-identical；内部 pass 走 `uv()` 自洽、禁引用本 pass 翻转 varying；与逐 splat 顶点 `uDof` 叠加）；`tiers.dof2` 仅 q4=1，`?dof2=1` 强开；运动帧、`viewMode>0` 绕过 | `dof.mjs` 5/5：`dof-off-identical`（0.000000）、`dof-surface-only`（volume n=1094208 mean=max=0，surface mean 0.0689）、`dof-focus-band`（焦面带 mean 0.00080 vs 带外 0.03052, ratio 0.026）、`cover-ignores-dof2`（L1=0） |
+| **M4.6 SSGI + SSR（第三附件）**：`gbuffer.js` 加第三附件 `mat`（`count:3`，命名/`setBlendMode`/`setClearColor` 三件套同 aux 纪律）输出 `vec4(a·rough,a·metal,a,0)`（**权重在 `.z`**）+ 独立 `matRT` resolve（rough/metal∈[0,1]、`.z` 写有效位）；`splatNodes` gbuffer 变体加 `vRough/vMetal`（与 beauty 同源 GGX 量：`rough0·mix(1,0.34,wet)`、metal 同 mat 表）；`post/ssgi.js`/`post/ssr.js` 拷贝 quad 按 surface mask 混合（SSGI 时间性关、strength/gain 活 uniform 不重编译；SSR `reflectNonMetals:false` + `maxDistance` 1→30）；`R.opts.ssgi/ssr/ssgiStrength/ssrStrength`，默认仅 q4 | `ssgi.mjs` 8/8：`mat-attachment-weight`（texCount=3, tex2=mat, matValid=78184 == depthValid，raw.zWeighted=78183）、`mat-values-sane`（rough∈[0.681,0.996] mean 0.849、metal∈[0,0.148]）、`ssgi-off-identical`、`ssgi-surface-only`（volume 全 0）、`ssgi-not-overdark`（ratio 1.008）、`ssr-metal-only`（sig 40/40 全是金属像素）、`cover-ignores-ssgi`（L1=0） |
+| **M4.7 GPU 粒子**：`src/render/particles/particles.js`（compute kernel：相机跟随盒内 `pos+=vel·dt` + `fract` wrap 保密度；渲染为 instanced billboard 读只读 storage、加性 `One/One`、`depthTest=false`；kind 预设 rain/ember/dust；**恰好 2 个 storage buffer**）；门面仅 WebGPU 运动帧 `viewMode=0` 创建，渲染到 finalRT（present 前）；`?particles=0|1|rain|ember|dust` + bus `param{particles}`；**cover/bench/selftest 强制关**，不进 hash/覆盖率/finalMean 口径 | `particles.mjs` 9/9：`particles-count`（1500 rain）、`particles-move`（frac=1.000, meanAbs 0.7627）、`particles-off-identical`（L1=max=0）、`particles-kind-ember`、`cover-ignores-particles`、`storage-buffer-count`（2 ≤ 8）、`webgl-skips-particles`（不创建） |
+| **M4.8 OIT 实验：量后不做**：`tests/visual/oit.mjs` 用 `OITPassNode` 接管 volume 类测「降排序频率的收益」 | 5/5，`oit-not-worth-it` 钉住：OIT 帧 449.8ms 比 plain 415.9ms **慢 8.2%**；排序仅占帧时间 0.72%（dispatch 0.10ms + drain 3.00ms，远低于 5% 门槛）；stale 排序的视觉差 L1=0.000278（远小于 uDof 顶点位移量级）。与三类绘制同判**不做**（`sortHz volume 20->0` 条件不成立） |
+| **M4.9 收口**：小修三处——(a) `gtao.mjs` scale0.6 期望改 M4.2 解耦语义（canvas=档位尺寸、G-buffer=0.5×base=800×450，注释注明）；(b) `app-cover.mjs` 放行 `--quality 4`（校验上界 3→4；非 150k 分支仍写死 `[3]`，故 q4 只在 150k 跑、q0–q3 行为不变，注释写明）；(c) Q4 按钮静态化（`index.html`+`dev/app.html` 加 Q4 按钮、`styles.css .seg` 改 `repeat(5,1fr)`（`.seg.bake` 自有 3 列覆盖不受影响）、删 `ui.js` 运行时补建+内联 grid、保留泛型接线）。重录：`capture.mjs --record` + 目检三主图（方向正确、无黑屏/镜像）；`bench.json` 重刷；`thresholds.json` note 更新 M4 说明。全门禁复跑见下表（`fog.mjs` 例外：门禁自身 bug，见下） | Q4 运行时冒烟（临时脚本，已删）：静态两页均含 5 档按钮、computed grid 5 列、点击 Q4 后 `R.quality=4`/`quality-out=Q4`/`.on`；`app-cover --quality 4 --counts 50000` 冒烟子集 PASS（50k 只跑 q3 recorded，`--quality 5` exit=2）；`capture --record` 9/9 PIN-OK，复跑 9/9 L1 + 9/9 finalMean + 9/9 PIN |
 
-## 门禁现状（本机 SwiftShader，全部绿）
+## 门禁现状（本机 SwiftShader，M4.9 复跑 2026-12-10；fog 例外见表内注）
 
 | 门禁 | 口径 | 当前值 |
 |---|---|---|
-| `npm test` / `lint` | 零依赖 node --test | 119/119；105/105（含 volume 8、bake 17、field 6、pack 1、worker 2、sky 7、tiers/scale/gate/ui-surface） |
-| `gtao.mjs`（M3.1） | dev/pipe `?gbuf=1` 150k→50k 探针 × {webgpu, scale0.6, webgl} + AO on/off 端到端 | **40/40**（含 `aux-clear-weight`、`depth-encoding`、`ao-row-orientation` pearson 0.988） |
-| `fog.mjs`（M3.2/3.3/3.4） | 单页多状态：volume 维度/雾 on-off-strength0/cover 不变/mip bloom | **16/16**（CPU 镜像 pearson 0.998、幅度比 1.064、`bloom-mirror-chain`） |
+| `npm test` / `lint` | 零依赖 node --test | 120/120；118/118（含 volume 8、bake 17、field 6、pack 1、worker 2、sky 7、tiers(M4.4 五档)/scale/gate/ui-surface） |
+| `taa-probe.mjs`（M4.0） | TRAANode/TAAUNode 可行性探针（写深度 quad/minimal/jitter/方向/SSGI gather） | **7/7 PASS**，exit=0（`TAA-PROBE-OK`；A/B beauty 同值选 B、无需回退自建 resolve） |
+| `taa.mjs`（M4.1/4.2） | 运动帧 TRAA/TAAU + velocity + 解耦 PIN | **15/15 PASS**，exit=0（`TAA-OK`；含 `velocity-weight-channel` accZ=626753、scale-pin delta 0.00032） |
+| `aa.mjs`（M4.3） | tap/fxaa/smaa 三模式 + 像素画/viewMode 绕过 | **10/10 PASS**，exit=0（`AA-OK`） |
+| `dof.mjs`（M4.5） | surface-only DOF2 | **5/5 PASS**，exit=0（`DOF-OK`） |
+| `ssgi.mjs`（M4.6，含第三附件） | mat 附件不变量 + SSGI/SSR surface-only | **8/8 PASS**，exit=0（`SSGI-OK`） |
+| `particles.mjs`（M4.7） | GPU 粒子计数/运动/off 一致/cover 绕过/storage≤8/WebGL 跳过 | **9/9 PASS**，exit=0（`PARTICLES-OK`，storage=2） |
+| `oit.mjs`（M4.8 决策证据） | OIT 接管 volume 类的视觉差+帧时 | **5/5 PASS**，exit=0（`oit-not-worth-it`：OIT 449.8ms > plain 415.9ms，排序仅占 0.72%） |
+| `gtao.mjs`（M3.1） | dev/pipe `?gbuf=1` 150k→50k 探针 × {webgpu, scale0.6, webgl} + AO on/off 端到端 | **40/40**，exit=0（含 `aux-clear-weight`、`depth-encoding`、`ao-row-orientation` pearson 0.989；M4.9 起 scale0.6 期望按 M4.2 解耦为 800x450，M4 前的 480x270 已作废） |
+| `fog.mjs`（M3.2/3.3/3.4） | 单页多状态：volume 维度/雾 on-off-strength0/cover 不变/mip bloom | **13 PASS / 3 FAIL，exit=1**（`fog-matches-cpu-mirror pearson=-0.126`、`fog-magnitude gpu/cpu=0.083`、`bloom-mirror-chain pearson=0.398`）。**门禁自身口径 bug，非渲染回归**：drive() 第272行把 CPU 镜像 `out.mirrorBands` 覆盖成 bloom mirrorRT 带，雾的两个检查实际拿雾带在跟 bloom 带比；bloom 检查期望翻转后 mirrorRT，实测 bloomRT 与未翻转 mirrorRT pearson=0.978。诊断副本（临时、已删）复测：fogBuf vs 真 CPU 镜像 pearson=**0.998**、ratio=**1.064**（与 M3 记录逐字一致）。`fog.js`/`bloom.js` 在 M4 diff 中未改。修法需改 `tests/visual/fog.mjs`（不在 M4.9 授权范围）——见「已知问题」 |
 | `overdraw.mjs`（三类绘制决策） | 逐类 cover/meanAlpha（erdtree hero 150k） | **8/8**；三类绘制最多省 1.79% 填充 → **不做** |
 | `pixelart.mjs`（M3.5） | `?pa=1` 全帧离调色板像素数 | 7/7（0/1440000 离调色板，11 色） |
 | `bake-compare.mjs`（M2.4 both 对比，掩码口径） | `?bake=both` erdtree 150k；阈值 = 实测 + pad；颜色全点、ao 仅非 noAO、sh 仅 shadow 点 | PASS（meanAbs 0.0238≤0.0338、p95 0.1061≤0.1361、ao 0.2767≤0.2967、sh 0.1766≤0.1966、excludedFAR=noAOCount=8172、shadowCount 28814、noAOAoMax=0、nonShadowShMax=0；基线 `baselines/bake-compare.json` 2026-12-08 重录） |
 | `cover.mjs`（probe 直渲） | 150k 主口径 vs `cover-legacy.json` | 3/3 PASS（erdtree hole 0.0313/thin 0.390/mean 0.749；limgrave 0.0502/0.192/0.868；caelid 0.0362/0.182/0.869） |
-| `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，finalMean 双边 ≤0.01，PIN-OK ≤0.02，backend=webgpu | 9/9 PASS + 9/9 finalMean + 9/9 PIN-OK（erdtree ~0.068-0.080，limgrave ~0.081-0.102，caelid ~0.037-0.039；canvas-vs-RT ≤0.0007）；M3 收口后已 `--record` 重录并目检 |
-| `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke；`--bake gpu` 全量 | CPU 12/12 PASS + GPU 路径 12/12 PASS + webgl smoke PASS；gpu 覆盖率与 cpu 小数点后 4 位一致（alpha 不受 col 影响）；与 probe 路径小数点后 4 位一致 |
-| `npm run build` | vite，manualChunks | 绿（~650ms） |
-| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (17) / `backend-smoke` (7) / `ui-check` (10) / `bake-smoke` (8) / `smoke-app` | 定向回归 | 全 PASS |
+| `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，finalMean 双边 ≤0.01，PIN-OK ≤0.02，backend=webgpu | 9/9 PASS + 9/9 finalMean + 9/9 PIN-OK（erdtree 0.069/0.0796/0.0676，limgrave 0.0811/0.0961/0.1024，caelid 0.0379/0.0394/0.0374；canvas-vs-RT ≤0.0007）；M4.9 已 `--record` 重录（2026-12-10）并目检三主图——9 shot 是 freeze 静态累积路径，运动专用 M4 pass 按设计绕过，数值与 M3 记录仅末位差（即静态路径不变的证据），M4 pass 由各自门禁单独钉 |
+| `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke；`--bake gpu` 全量；**M4.9 起 `--quality` 放行 4（仅 150k 跑 q4，非 150k 仍 q3-only）** | 历史全量：CPU 12/12 PASS + GPU 路径 12/12 PASS + webgl smoke PASS；M4.9 子集冒烟：`--realm erdtree --counts 50000 --quality 4` → INFO q3 recorded（q4 未在 50k 运行）+ webgl PASS，`--quality 5` exit=2。q4@150k 全量未在本轮跑（2560×1440 SwiftShader 极慢，沿 M4.4 口径只 boot+少量帧，见 tiers-smoke q4 项） |
+| `npm run build` | vite，manualChunks | 绿（✓ built in 1.44s，本轮） |
+| `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (22) / `backend-smoke` (7) / `ui-check` (10) / `bake-smoke` (8) / `smoke-app` | 定向回归 | 全 PASS（本轮复跑：tiers-smoke 22/22 含 q4 三项 + canvas-keeps-tier-size、backend-check 7/7、ui-check 10/10、bake-smoke 8/8、bake-compare 8/8、smoke-app BOOT/COVER/BENCH-OK） |
 
 ## 已知问题 / Deferred（非阻塞，注明归属）
 
+- **`fog.mjs` 门禁自身有伤（M4.9 复跑发现，非 M4 回归，待授权修复）**：13/16 PASS、exit=1。`tests/visual/fog.mjs` drive() 第 272 行 `out.mirrorBands = (await readRT(R.pipe.bloomPass.mirrorRT)).bands` 把第 236 行的真 CPU 镜像覆盖掉，后段 `fog-matches-cpu-mirror`/`fog-magnitude` 实际在拿 fog 带比 bloom mirrorRT 带（pearson=-0.126、ratio=0.083）；另 `bloom-mirror-chain` 期望 `bloomRT == 翻转后的 mirrorRT`，实测 bloomRT 与**未翻转** mirrorRT 的 pearson=0.978、与翻转后仅 0.397。用诊断副本（保留真 CPU 镜像后复跑、已删）实测：fogBuf vs CPU 镜像 pearson=0.998、ratio=1.064——与 M3 HANDOFF 记录逐字一致，`fog.js`/`bloom.js` 在 M4 全部 diff 中未被改动，capture 9/9 PIN+目检的 bloom 朝向也正确。**建议修复（需授权改 `tests/visual/fog.mjs`）**：272 行改写独立变量（如 `out.bloomMirrorBands`）并让两个雾检查读回真 CPU 镜像；`bloom-mirror-chain` 改比未翻转 mirrorRT（阈值 >0.8，实测 0.978）或按 ` vs accum-flipped` 同口径钉，并在注释写明 bloomRT 原始行序与 mirrorRT 同序、composite 再用翻转 uv 采样纠正。M4.9 授权范围不含此文件，故仅记录不擅改。
 - ~~**M1 欠账**~~（M3.5 已补齐）。
 - ~~**M3.1 AO 效果偏弱且带剪影晕**~~（**已解决**：根因是 depth resolve 读错权重通道把天空解析成深度 0；修完后 AO 作用在真实表面上，surface mean 0.967 / min 0.16。G-buffer 仍只含 surface 类（hero 镜头约 22% 画面），所以 AO 的可见范围依旧受限于地面/岩石 —— 这是设计而非缺陷）。
 - ~~**GTAO 天空晕**~~（同因；修完后天空 `aoSkyClear` 99.6%）。
@@ -70,35 +88,47 @@ M0 结果：`.plan/m0-report.md`。
 - **SwiftShader 偶发浏览器崩溃 flake**（`Execution context was destroyed` / 240s 超时，重跑即过；CI 化要加重试）。
 - **WebGL PBO 首帧读黑**（pre-existing；`?backend=webgl` 只断言 boot 不断言像素）。
 - **离线 dev（fonts CDN 不可达）boot 会挂**（M1.9 自托管解决）。
-- **`bench.json` 已过期**（2026-12-09 SwiftShader 实测：q3/1600×900/latency ~429–443ms/throughput ~147–155ms/sort ~0.05ms；M3.1 起 q2/q3 每帧多一次 G-buffer + GTAO，需要重刷）。
-- ~~q/b 快捷键、`dev/app.html` 与 `index.html` 同壳~~（M1.9 已做：`q` 循环档位、`b` 循环 bake、`dev/app.html` 与 `index.html` 同体）。
-- ~~TAAU @0.67 结论（M0.10）~~（M1.7 决策：SwiftShader 上量不出，plain scaling 先行，TAAU 延期 M3/M4 时域工作）。
+- ~~**`bench.json` 已过期**~~（**M4.9 已重刷，2026-12-10** SwiftShader 实测：q3/1600×900/120 帧，erdtree latency 1220.72ms / limgrave 1167.43ms / caelid 1182.96ms，throughput 646.03/682.32/704.51ms，sort ~0.06ms，gen 632/609/718ms；erdtree 复测 1163.88ms 稳定同量级。旧 2026-12-09 值 ~429–443ms 是 M3.3 雾/M3.4 bloom 落地前的存量，M4.9 新值含每帧雾+bloom+G-buffer(含第三附件 mat resolve) 的真实成本。注意 bench 是 `animate=0` 静态路径，TAA/velocity 不跑，数值只在本机相对可比）。
+- ~~q/b 快捷键、`dev/app.html` 与 `index.html` 同壳~~（M1.9 已做：`q` 循环档位、`b` 循环 bake、`dev/app.html` 与 `index.html` 同体；M4.9 补：Q4 按钮改为两页静态标记，`ui.js` 不再运行时补建）。
+- ~~TAAU @0.67 结论（M0.10）~~（M1.7 决策：SwiftShader 上量不出，plain scaling 先行，TAAU 延期 M3/M4 时域工作——**M4.1/M4.2 已落地**：`TAAUNode` 输出==drawing buffer，canvas/内部分辨解耦后 q2 档 `taau` 成为默认，探针证明时域重建与双线性不同（L1 0.002457））。
+- **app-cover 的 q4 口径（M4.9 定）**：`--quality 4` 已放行，但非 150k 分支写死 `[3]`，即 `--counts 50000 --quality 4` 只跑 q3 recorded-only、q4 只在 150k 出现（严格口径 `relaxed=false`，与 q3 同 lim）。全量 q4@150k 未在本机跑过（2560×1440 下 16 帧累积在 SwiftShader 上代价极高），现行证据是 tiers-smoke 的 q4 boot/规格/全分辨 G-buffer + M4.9 的 50k 子集冒烟；真要全量请单独排期跑 `--realm <R> --counts 150000 --quality 4`。
+- **G-buffer/fog 尺寸口径（M4.2 后）**：两者都按 **drawing buffer（canvas）** 尺寸算（`state.size() = drawingBuffer × scale`），不再按内部分辨。q3（gbufScale 0.5）在 `?scale=0.6` 下仍是 800×450（不是旧口径 480×270，`gtao.mjs` 已按此改）；q4 的 gbufScale=1.0 即全 canvas 分辨。fogPass 同样按 drawing buffer×0.5，scale<1 时 fog 在 canvas 尺度采样、经 composite 落到内部分辨，特意不要改成跟内部分辨走（会让 fogSteps/步长语义随 renderScale 漂移）。
+- **`present()` 重求值 final quad（已知语义，非 bug）**：pipeline 的 `present()` 直接把 `finalScene` 重渲到 canvas——final shader（AA tap/FXAA/SMAA 节点结果之外的 grain/vignette/曝光）在内部 RT 上算一遍、到 canvas 再算一遍（采样同一源纹理：compositeRT 或 TAA out）。scale=1 时两次结果一致（capture PIN 字节等的基础）；scale<1 时第二次是在 canvas 像素中心对源纹理的双线性重采样，且 `finalU.uRes` 已按源纹理格赋值（非 canvas 格），grain 尺度因此不漂。代价是每帧多一次 final quad 求值，SwiftShader 上可忽略、真机上是纯浪费——若 M5/M6 要抠帧时，改成 present 从 finalRT 拷贝需同时处理 TAAU out>canvas/TRAA out==internal 两种源尺寸，动它之前先保留 `taa.mjs scale-pin`。
 
 ## 未完成（按 v4 顺序）
 
+- **修 `fog.mjs` 门禁（待授权，最高优先的小项）**：按「已知问题」第一条的两处修法改 `tests/visual/fog.mjs`（保留真 CPU 镜像别名 + bloom 检查改未翻转口径），预期恢复 16/16（实测真值 pearson 0.998 / ratio 1.064 / bloom 未翻转 0.978 都在现有阈值内）。这是 M4.9 唯一未关的红灯，且已证明与 M4 代码无关。
 - **运行时 per-splat 阴影**：需要把光照从烘焙搬到着色器（架构级改动，会动所有视觉门禁），按 v4 保留为待决策项。透射率体现在已经在运行时可用（`R._volume`），真要做只剩把采样搬进 splat 着色器。
-- **M4**：TAAU/`=1` 用 TRAA + 自建 velocity；SMAA 保底；DOF（surface 用 DepthOfFieldNode）；SSGI/SSR；GPU 粒子；OIT 可选实验。
-- **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。
-- **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。
+- **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。注意新 emitter 若进 surface 类会同时进 G-buffer/SSGI/DOF 的 mask 口径，先过 `gtao.mjs` 的 surfFrac 与 `ssgi.mjs` 的 surface-only 再谈画面。
+- **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。OIT 已按 M4.8 实测否决，不要在 M6 重提，除非排序占比先涨到 >5%。
+- **`?bake` 默认值切换仍待办**（见下「建议的下一步」第 2 条，原 M2.4 过渡条款未执行）。
 
 ## 建议的下一步（按优先级，均为单机）
-1. **把 `?bake` 默认从 `cpu` 切到 `gpu`**（v4 M2.4 过渡条款：GTAO 已落地；翻转前提"hash 跨模式相等"已由 M2 保证，翻转时再加一条 bake-smoke 默认值断言）。在此之前默认保持 `cpu`。
-2. **运行时 per-splat 阴影**（若要做）：透射率体已在运行时可用，只需把采样搬进 splat 着色器；会动所有视觉门禁，需要重新评估 capture 阈值。
-3. **M4**：TAAU/TRAA + 自建 velocity、SMAA 保底、DOF、SSGI/SSR、GPU 粒子。
+1. **修 `fog.mjs` 门禁的两处口径 bug**（需改 `tests/visual/fog.mjs`，不在 M4.9 授权内）：EXPECTED 恢复 `fog-matches-cpu-mirror >0.7`（实测 0.998）、`fog-magnitude ratio∈(0.6,1.6)`（实测 1.064）、`bloom-mirror-chain >0.8` 改比未翻转 mirrorRT（实测 0.978）。
+2. **把 `?bake` 默认从 `cpu` 切到 `gpu`**（v4 M2.4 过渡条款：GTAO 已落地；翻转前提"hash 跨模式相等"已由 M2 保证，翻转时再加一条 bake-smoke 默认值断言）。在此之前默认保持 `cpu`。
+3. **运行时 per-splat 阴影**（若要做）：透射率体已在运行时可用，只需把采样搬进 splat 着色器；会动所有视觉门禁，需要重新评估 capture 阈值。
+4. **M5**：内容/美术（叶簇、草地、mode 6-7、水面、布料），每个新 emitter 过覆盖率门禁。
 
 ## 常用命令
 ```
 npm run dev                     # 开发（--https 可选）
 npm run build && npm start      # 构建 + 预览（$PORT）
-npm test                        # 纯逻辑（119：volume 8 / tiers / scale / gate / bake / field / pack / worker / sky / ui-* 等）
+npm test                        # 纯逻辑（120：volume 8 / tiers(含五档) / scale / gate / bake / field / pack / worker / sky / ui-* 等）
 npm run test:slow               # 150k hash + 75k budget
-npm run lint                    # 语法检查（105/105）
-node tests/visual/gtao.mjs [--realm R] [--count N]      # M3.1 G-buffer/GTAO 门禁（40 项：webgpu/scale/webgl + 端到端）
-node tests/visual/fog.mjs [--realm R] [--count N]       # M3.2/3.3/3.4 门禁（16 项：volume + 雾 CPU 镜像 + cover 不变 + mip bloom）
+npm run lint                    # 语法检查（118/118）
+node tests/visual/taa-probe.mjs # M4.0 TRAANode/TAAUNode 探针（7 项，决定是否回退自建 resolve）
+node tests/visual/taa.mjs       # M4.1/M4.2 velocity+TRAA/TAAU+解耦门禁（15 项）
+node tests/visual/aa.mjs        # M4.3 tap/fxaa/smaa 空间 AA 门禁（10 项）
+node tests/visual/dof.mjs       # M4.5 surface-only DOF2 门禁（5 项）
+node tests/visual/ssgi.mjs      # M4.6 第三附件+SSGI/SSR 门禁（8 项）
+node tests/visual/particles.mjs # M4.7 GPU 粒子门禁（9 项）
+node tests/visual/oit.mjs       # M4.8 OIT 决策证据（5 项，结论 not-worth-it）
+node tests/visual/gtao.mjs [--realm R] [--count N]      # M3.1 G-buffer/GTAO 门禁（40 项：webgpu/scale/webgl + 端到端；scale0.6 期望 800x450 按 M4.2 解耦）
+node tests/visual/fog.mjs [--realm R] [--count N]       # M3.2/3.3/3.4 门禁（16 项；⚠ 当前 13/16，门禁自身 2 处口径 bug 待授权修复，见「已知问题」）
 node tests/visual/overdraw.mjs [--realm R] [--count N]  # 三类绘制决策证据（8 项）
 node tests/visual/pixelart.mjs [--realm R] [--count N]  # M3.5 像素画量化门禁（7 项）
 node tests/visual/smoke-app.mjs  # 真 app boot/cover/bench 冒烟（BOOT/COVER/BENCH-OK）
-node tests/visual/tiers-smoke.mjs # 档位+动态分辨率（17 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点/renderScale 3 项）
+node tests/visual/tiers-smoke.mjs # 档位+动态分辨率（22 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点/renderScale 3 项 + q4 三项 + canvas-keeps-tier-size）
 npm run backend-check           # WebGL2 回退（backend/tier-cap/cover/CPU-sort/q-cap 7 项）
 npm run ui-check                # 抽屉 UI（3 视口+交互+bake seg/b键+零外部字体 10 项）
 node tests/visual/bake-smoke.mjs # M2a gpu 烘焙 + M2 契约（cpu/gpu hash 相等 + noAO/shadow 掩码 + sun-latest + rebake/webgl-fallback 8 项）
@@ -107,7 +137,7 @@ node tests/visual/composite-scale.mjs # composite 均值缩放（k1 vs k16 tree-
 node tests/visual/sorter-leak.mjs # 重建不泄漏（geometries 回 baseline）
 node tests/visual/capture.mjs [--realm R] [--shot S] [--record]  # 9 shot L1+PIN 门禁
 node tests/visual/cover.mjs [--realm R] [--counts ..]            # probe 直渲覆盖率门禁
-npm run app-cover [--realm R] [--counts ..] [--quality 0,1,2,3] [--bake cpu|gpu|both]  # 真 app 全矩阵（~40min；日常用子集；--bake gpu 跑 gpu 烘焙覆盖）
+npm run app-cover [--realm R] [--counts ..] [--quality 0,1,2,3,4] [--bake cpu|gpu|both]  # 真 app 全矩阵（~40min；日常用子集；--bake gpu 跑 gpu 烘焙覆盖；q4 只在 150k 跑，50k 始终 q3 recorded-only）
 node tests/visual/bake-compare.mjs [--record]  # M2.4 both 对比门禁（读 __bakediff；--record 重录基线）
 node tests/visual/probe.mjs "realm=..&chain=sky|full[&backend=webgl]"  # 单节点试验（+ atomicSum/field3D/fieldMatch/bakeMatch compute 探针）
 node tests/visual/min.mjs       # TSL 特性二分试验台
@@ -118,12 +148,12 @@ node tests/visual/min.mjs       # TSL 特性二分试验台
 - 设计（已搬出 repo）：`.superpowers/sdd/specs/`（gitignored）
 - 实施计划 + 账本：`.superpowers/sdd/plans/2026-12-08-m1-4-m1-5-plan.md`、`.superpowers/sdd/plans/2026-12-09-m1-6-tiers-plan.md`；执行记录在同名 workspace `progress.md`
 - M0 报告：`.plan/m0-report.md`；原始数据：`artifacts/m0/*.json`（`artifacts/` 被 gitignore）
-- 新渲染层：`src/render/{renderer,tiers}.js`（+`R.renderScale/baseW/baseH/setRenderScale`、`R.setSunVolume`、`R.opts.{fog,fogStrength,bloomMip,bloomThreshold,bloomRadius,bloomGain,drawClass}`，`pipe.setScaledSize`）、`src/render/splat/{splatBuffers,splatUniforms,splatNodes,splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/gbuffer/gbuffer.js`（M3.1 MRT + resolve + GTAO + AO 拷贝）、`src/render/volume/{fog,volumeTexture}.js`（M3.3/M3.2）、`src/render/post/{bloom,composite,final,accum,pipeline}.js`、`src/render/{sky}/*`（skyParams 含 `sunDirFromAzEl/resolveSunDir` + `over.sunDir`；`final.js` 含像素画量化）
+- 新渲染层：`src/render/{renderer,tiers}.js`（+`R.renderScale/baseW/baseH/outW/outH/setRenderScale`（M4.2 解耦）、`R.setSunVolume`、`R.opts.{fog,fogStrength,bloomMip,bloomThreshold,bloomRadius,bloomGain,drawClass,taa,taaMode,taaHistoryKill,aaMode,dof2,ssgi,ssr,ssgiStrength,ssrStrength,particles,particleKind}`，`pipe.setScaledSize`）、`src/render/splat/{splatBuffers,splatUniforms(+uPrevViewProj/uTimePrev),splatNodes(+variant velocity/gbuffer 含 vRough/vMetal),splatMaterial（内含 createSplatGeometry）,sort,CountingSort（vendor+dispose）,covariance,kernel}.js`、`src/render/gbuffer/gbuffer.js`（M3.1 MRT + resolve + GTAO + AO 拷贝；M4.6 起 count=3 第三附件 `mat` + `matRT` + `setScale`）、`src/render/volume/{fog,volumeTexture}.js`（M3.3/M3.2）、`src/render/post/{bloom,composite,final(+FXAA/SMAA),accum,pipeline,taa,velocity,dof,ssgi,ssr}.js`（M4 新增后五者）、`src/render/particles/particles.js`（M4.7 GPU 粒子）、`src/render/{sky}/*`（skyParams 含 `sunDirFromAzEl/resolveSunDir` + `over.sunDir`；`final.js` 含像素画量化）
 - 新生成层：`src/gen/{sample（+createBuilder）,anim,animNode}.js` + M2：`{bakeTerms,bakeCPU,field,fieldNode,pack,worker,pool}.js` + M3.2：`src/gen/volume.js`（`volumeBounds/pointsInVolume/volumeDensity/sunTransmittance/buildSunVolume/sampleVolume`）
 - 应用壳：`src/main.js`（+autoScale/`param{quality,bake,sun*}`/`q`/`b` 键 + worker 池 + `?workers=off` + sun-aware 缓存键 + `__bakediff`） + `src/ui/{ui,layout,styles,theme,icons}.js/css` + `src/ui/fonts/*.woff2` + `index.html` + `dev/app.html`（dev 镜像，同体）
 - 门面 dev handle：`R.pipe`、`window.__app.{syncCam,bus,runStartupBenchmark,camera,renderer,queue?}`
-- 测试：`tests/*.test.mjs`（纯逻辑：tiers/scale/gate/bake 17/field 6/pack 1/worker 2/sky/ui-* 等）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,backend-smoke,bake-smoke,bake-compare,ui,post-regress,composite-scale,sorter-leak,probe,min}.mjs`
-- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（M2 全程未变，合成补齐后仍 3/3）、`baselines/visual/thresholds.json`（C1 后收紧重录，M1.9 后复测仍过无需重录）、`baselines/bench.json`（2026-12-09 SwiftShader 刷新）、`baselines/bake-compare.json`（2026-12-08 掩码口径重录：meanAbs 0.0238/p95 0.1061/ao 0.2767/sh 0.1766/excludedFAR=noAOCount=8172/shadowCount 28814/maxes 0）
+- 测试：`tests/*.test.mjs`（纯逻辑：tiers/scale/gate/bake 17/field 6/pack 1/worker 2/sky/ui-* 等）+ `tests/visual/{lib,capture,cover,app-cover,gate,smoke-app,smoke-facade,tiers-smoke,backend-smoke,bake-smoke,bake-compare,ui,post-regress,composite-scale,sorter-leak,probe,min,taa-probe,taa,aa,dof,ssgi,particles,oit}.mjs`（M4 新增后七者）
+- 门禁基线：`baselines/cover-legacy.json`（本机）、`baselines/hash.json`（M2 全程未变，合成补齐后仍 3/3）、`baselines/visual/thresholds.json`（M4.9 于 2026-12-10 重录：数值与 M3 记录仅末位差，note 已补 M4 运动 pass 绕过说明 + 目检结论）、`baselines/bench.json`（M4.9 于 2026-12-10 重刷：q3 latency 1167–1221ms / throughput 646–705ms，见「已知问题」bench 条）、`baselines/bake-compare.json`（2026-12-08 掩码口径重录：meanAbs 0.0238/p95 0.1061/ao 0.2767/sh 0.1766/excludedFAR=noAOCount=8172/shadowCount 28814/maxes 0）
 - 旧渲染器：`js/*` + `dev/legacy.html`（对照用；M1.5 后可删——尚未删）
 
 ## 注意事项（踩过的坑，别再踩）
@@ -161,7 +191,18 @@ node tests/visual/min.mjs       # TSL 特性二分试验台
 - **只断言"值域 [0,1] / 天空=1.0"会漏掉通道读错**：M3.1 的 depth resolve 读错通道后值域仍然合法、门禁全绿，但 78% 的画面深度塌到近平面。断言要查**分布**（`nearPlaneFrac`、由 window depth 反推的线性距离分位数）与**不变量**（resolve 有效位数 = 附件权重位数）。
 - **G-buffer 深度用后端无关的 window depth**：`f/(f−n)·(1+n/zv)`（view z），在 WebGPU（clip z∈[0,w]）与 WebGL（clip z∈[−w,w]）下都是同一个值；直接写 `clip.z/clip.w` 在 WebGL 回退里会半缩，GTAO 的 `getViewPosition` 再 `2x−1` 展开就把场景压向相机。
 - **`GTAONode`/`BloomNode` 只有被真正渲染的材质引用时才会跑 `updateBefore`**：只引用 `getTextureNode()` 不触发。做独立拷贝 quad（`colorNode` 引用节点）渲染进自己的 RT，顺带让门禁能读回。
-- **镜像/翻转方向先实测再定**：给 BloomNode 喂一张 **naive uv 拷贝（垂直镜像）** 的输入，它的 `uv()` 采样就会把输出翻回屏幕正确，于是 composite 可以统一用翻转 uv 采样 `bloomRT`。别照抄推导，用门禁钉住（`bloom-mirror-chain`：bloomRT 必须等于翻转后的 mirrorRT）。
+- **镜像/翻转方向先实测再定**：给 BloomNode 喂一张 **naive uv 拷贝（垂直镜像）** 的输入，它的 `uv()` 采样就会把输出翻回屏幕正确，于是 composite 可以统一用翻转 uv 采样 `bloomRT`。别照抄推导，用门禁钉住。⚠ **M4.9 复测更正**：committed `fog.mjs` 的 `bloom-mirror-chain` 期望「bloomRT == 翻转后的 mirrorRT」，而实测 bloomRT 与**未翻转** mirrorRT 的 pearson=0.978、与翻转后仅 0.397——该检查的翻转期望与代码现状不符（最终画面朝向经 capture PIN+目检是正确的），修 `fog.mjs` 时应改成未翻转口径并在此留结论，不要为了迁就门禁去翻链路。
 - **运行时透射率体的体素范围用 `scene.bounds`，不是 cloud AABB**：cloud AABB 含 FAR 山脊（±99），res 0.5 下 13.3M 格 ≈ 106 MB rgba16float；scene 包络只有 24–33 万格。v4 §12.5 本来就把透射率体限定在 scene 包络内（包络外雾无阴影）。
 - **体积雾的相位必须有各向同性底项**：纯 `pow(max(dot(view,sun),0),4)` 在太阳位于相机背后时恒为 0，整个 pass 变成 no-op（erdtree hero 就是）。
 - **雾的消光留在逐 splat 着色器**：G-buffer 只含 surface 类（hero 约 22%），屏幕空间消光会把 volume 类树冠按它背后的表面来算雾。只做加性 in-scatter（顺序无关），并把逐 splat 的无阴影太阳色调（`uFogScatterMix`）置 0 避免重复计数。
+- **写深度 quad 必须用 `LessEqualDepth` + 先清 1.0**：WebGPU 校验规则是 `depthWriteEnabled=true` 时 `depthCompare` 不能是 `always`（报 validation error）；清成 1.0 后所有 d∈[0,1] 都能通过 `LessEqualDepth`。深度纹理全内部分辨，从半分辨 G-buffer depth 用整数坐标 `.load(ivec2)` 最近邻上采样——双线性会在剪影处造出中间深度污染 TRAA 的 closest-texel。quad 的 colorNode 同写一份深度供门禁验证 `depthNode` 真的生效（`depth-texture-valid` mirrorL1≈0.00009）。
+- **TRAA 的 beauty 必须是 RTTNode 形态**：`TRAANode` 从 `beautyNode.isRTTNode ? .renderTarget : .passNode.renderTarget` 取尺寸，裸 `texture()` 直接崩。探针验了 A（`rtt()` 镜像拷贝）与 B（`texture()` 节点打标 `isRTTNode=true` + `renderTarget=compositeRT`）bit-identical，生产用 B 省一次拷贝；换 three 版本时须重跑 `taa-probe traa-minimal` 的 A/B 对照再决定。
+- **手动 jitter 的顺序与时机**：本管线没有 `RenderPipeline`，TRAA 自动的 `OnBefore/AfterRenderPipeline` 钩子永不触发，必须手动 `beginJitter()`（G-buffer+splat 用抖动相机、`uJit` 置 0)→`endJitter()`→velocity（**必须未抖动投影**，否则速度多一层假的相机抖动）→resolve。且节点要在材质图里 build 过（`setup()` 才赋 `_velocityNode`）才能调 `setViewOffset`，否则 `Cannot read properties of null (reading 'setProjectionMatrix')`——`taa.js` 的做法是首帧 build 前回落无抖动。另外 TRAANode 是 FRAME 型：同步多帧驱动（门禁）须手动 tick NodeFrame，生产代码**不要**在管线里 tick（会和 three 内部 RAF 抢 frameId）。
+- **velocity 权重在 `.z`、方向只能实测**：累积是 `(Σa·vel, Σa, 0)`，权重 `.z` 与 G-buffer aux 的 `.y`、mat 的 `.z` 各不相同，别想当然（M3.1 的坑重演）。方向四组合 `(flipY,flipRow)` 只有 `(0,0)` 让 `vel=cur−prev（y 向上）` 与 TRAA 的 texel 空间对齐；翻行错 0.10939、翻Y 错 0.11316、双翻 0.12543，零速对照 0.14113（探针数字）。另两个易踩点：velocity 材质必须用 `fragmentNode`（`colorNode` 路径的 `max(0)` clamp 会抹掉负速度分量，天空/回退方向直接错）；不要加探针期那种 `+1 texel` 预偏（那是给恒定场的诊断补偿，生产会整体偏一格）。
+- **canvas 与内部分辨解耦（M4.2）后画幅语义全变了**：canvas=drawing buffer=档位尺寸恒定，内部分辨=`base×renderScale` 只缩 pipeline RT（`applyScale` 走 `renderer.setSize(base)`，别再手改 canvas.width）。连带语义：G-buffer/fog 尺寸以 drawing buffer 为准（scale<1 时不缩）；`capture.mjs` 的 canvas-vs-finalRT PIN 只在 scale=1 字节等，scale<1 以 `taa.mjs scale-pin` 的均值差（≤0.02）为准；`coverRead` 仍读内部分辨 accumRT，覆盖率口径不变。任何新 pass 若 `state.size()` 取的是 drawing buffer，就自动继承这套语义，别再单独乘 renderScale。
+- **`present()` 是重求值不是拷贝**：见「已知问题」present 条——final quad 在 internal RT 与 canvas 上各求值一次，`uRes` 以源纹理格为准。做性能对比时别把这第二次求值的成本算进某个新 pass 头上；改 present 成拷贝前先想清 TAAU（out=canvas 尺寸）与 TRAA/static（out=internal 尺寸）两种源。
+- **MRT 第三附件 `mat` 沿用同一套纪律（且坑是同款的）**：命名 `'mat'`、`setBlendMode('mat', …)`、`setClearColor('mat', 0, 0)` 三件缺一不可，第三个附件之后同样被 WebGPUBackend 默认清成 `(0,0,0,1)`；输出 `vec4(a·rough, a·metal, a, 0)` 权重在 `.z`，resolve 的有效位必须读 `.z`。新不变量别只查值域——`mat-attachment-weight` 是拿 resolve 有效位数对附件权重位数（78184 vs 78183，差 1 是半分辨边缘的权重阈值像素，正常）。
+- **SSGI 的 gather 探针通过 ≠ 生产喂法照抄**：M4.0 证明喂真 DepthTexture 的 `depthNode.gather()` 在本后端无 validation error，但生产按计划回退条款喂 **颜色纹理深度**（`gbDepthRT`，`projectionDepth+getViewPosition` 与 GTAO 同约定），TAA 的 history depth 才用真 `DepthTexture`（在 `taa.js` 内部）。另外 `SSGINode`/`SSRNode`/`DepthOfFieldNode` 的内部 QuadMesh 全用 `uv()` 采样：喂入的 texture 节点**不能**带我们拷贝 quad 的翻转 varying（CoC/pass 内部不跑我们的顶点着色器，varying 是未赋值垃圾）；拷贝 quad 自己用翻转 uv 采样原图与 mask。节点要进材质图才跑 `updateBefore`（同 GTAO 坑）。
+- **DOF/SSGI/SSR 三件套都是 surface-only 混合**：mask 取 G-buffer 法线 resolve 的 alpha，`c=mix(c, 特效色, mask·strength)`，mask=0 处（volume/sky）必须 bit-identical——门禁 `*-surface-only` 是对着这点钉的（volume n≈1.1M、mean=max=0）。谁加新屏幕空间 pass 都要先回答「volume 像素怎么办」，整帧糊/整帧加亮在 hero 镜头上必错（树冠按背后地面的深度处理）。
+- **粒子绝不进 cover/bench/selftest/hash/finalMean 口径**：`main.js` 在 `?bench/?cover/?selftest` 下强制 `particles=0`（门禁外手动 `?particles=1&cover=1` 也关）；门面只在 WebGPU+运动帧+`viewMode=0` 创建（WebGL 无 compute 直接跳过，连调度都不进）；加性渲染发生在 final pass 之后、`present()` 之前，写到 finalRT 上。存储预算 2 个 buffer（pos/vel），仍守 ≤8 老纪律；动画 wrap 造出的大 velocity 是 TRAA 的快运动信号，不要「修正」它（计划 §3-12）。
+- **`viewMode>0` 是 M4 全部新 pass 的总开关**：TAA/DOF2/SSGI/SSR/粒子/空间 AA 在 `viewMode>0`（含 cover=4）一律绕过，靠 `cover-ignores-*` 逐带 bit-identical 钉住。任何绕过这条的改动都会先在 cover 门禁上爆，而 cover 是 §2 主口径，动它等同动所有档位阈值。

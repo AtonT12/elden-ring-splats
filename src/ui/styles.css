@@ -127,7 +127,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:17px;background:var(--acce
 .mode-tag{font-family:var(--mono);font-size:9px;letter-spacing:.08em;color:var(--mute);margin-left:3px}
 .px-row.dim .mode-tag{display:none}
 
-.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.seg{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .seg.bake{grid-template-columns:repeat(3,1fr)}
 .seg button{padding:8px 4px;font-family:var(--mono);font-size:10.5px;font-weight:500;letter-spacing:.06em;
   color:var(--cream-dim);background:#1a1423;border:1px solid var(--line);border-bottom-width:3px;

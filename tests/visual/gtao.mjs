@@ -259,10 +259,14 @@ try {
   /* 1. default backend, full resolution */
   const full = await runBuffers('webgpu', `${q}&gbuf=1`, VIEW_W / 2, VIEW_H / 2);
 
-  /* 2. dynamic resolution: the G-buffer must follow the scaled buffer */
+  /* 2. dynamic resolution (M4.2 canvas/internal decoupling): at scale<1 the
+     canvas (drawing buffer) stays at tier size (1600x900) while only the
+     pipeline RTs shrink, so the G-buffer — sized 0.5 * drawingBuffer — stays
+     800x450. The old pre-M4.2 expectation (0.5 * base * scale = 480x270) is
+     obsolete; see renderer.js applyScale(). */
   const scale = 0.6;
   await runBuffers('scale0.6', `${q}&gbuf=1&scale=${scale}`,
-    Math.round(VIEW_W * scale / 2), Math.round(VIEW_H * scale / 2));
+    VIEW_W / 2, VIEW_H / 2);
 
   /* 3. WebGL2 fallback with the pass forced on (M1.8 allows ?gbuf=1). The
      fallback caps at tier 2, so GTAO runs 4 samples instead of 12. */

@@ -144,6 +144,9 @@ function init() {
 
   /* ---- quality + bake segmented controls ---- */
   if (el.quality) {
+    /* M4.9: Q0–Q4 are static markup (index.html + dev/app.html) and
+       styles.css lays .seg out as repeat(5,1fr) (.seg.bake keeps its own
+       3-column override). Generic wiring only — no runtime button creation. */
     Array.prototype.forEach.call(el.quality.querySelectorAll('button'), function (b) {
       b.addEventListener('click', function () {
         bus.emit('param', { key: 'quality', value: parseInt(b.getAttribute('data-quality'), 10) });

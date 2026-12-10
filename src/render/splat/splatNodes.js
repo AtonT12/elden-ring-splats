@@ -21,7 +21,13 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
      draw class. Only the 'gbuffer' variant writes them. */
   const vNrmView = varyingProperty('vec3', 'vSplatNrmView');
   const vDepthP = varyingProperty('float', 'vSplatDepthP');
+  const vVel = varyingProperty('vec2', 'vSplatVel');
+  /* M4.6 material varyings (gbuffer variant only): roughness/metalness for
+     the third MRT attachment, kept in lockstep with the beauty GGX below. */
+  const vRough = varyingProperty('float', 'vSplatRough');
+  const vMetal = varyingProperty('float', 'vSplatMetal');
   const isGBuffer = variant === 'gbuffer';
+  const isVelocity = variant === 'velocity';
 
   const vertexNode = Fn(() => {
     const idx = orderRead.element(instanceIndex).toVar('splatIndex');
@@ -36,6 +42,18 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     const viewCenter4 = highpModelViewMatrix.mul(vec4(p, 1)).toVar('viewCenter4');
     const viewCenter = viewCenter4.xyz.toVar('viewCenter');
     const centerClip = cameraProjectionMatrix.mul(viewCenter4).toVar('centerClip');
+    /* ---- M4 velocity: current centre (unjittered, before uJit is added to
+       clip below) minus previous centre reprojected with the previous time
+       and previous view-projection. NDC units, y up, cur-prev. No +1 texel
+       compensation (M4.0 measured convention; TRAANode's load bias is a
+       probe artefact of constant fields, production splats vary per texel). */
+    let velNdc = null;
+    if (isVelocity) {
+      const pPrev = animCenterNode(A.xyz, N4.w, Dp.x, u.uTimePrev, u.uAnimate).toVar('pPrev');
+      const clipPrev = u.uPrevViewProj.mul(vec4(pPrev, 1)).toVar('clipPrev');
+      velNdc = centerClip.xy.div(max(centerClip.w, 1e-4))
+        .sub(clipPrev.xy.div(max(clipPrev.w, 1e-4))).toVar('velNdc');
+    }
     const depth = max(viewCenter.z.negate(), 0.05).toVar('depth');
     const focal = cameraViewport.zw.mul(0.5)
       .mul(vec2(cameraProjectionMatrix[0].x, cameraProjectionMatrix[1].y)).toVar('focal');
@@ -198,9 +216,14 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     const offsetNdc = offsetPxSel.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
     const clip = centerClip.add(vec4(offsetNdc.mul(centerClip.w), 0, 0)).toVar('clip');
 
-    /* sub-pixel jitter for the static accumulation */
-    clip.x.addAssign(u.uJit.x.mul(2).div(cameraViewport.z).mul(clip.w));
-    clip.y.addAssign(u.uJit.y.mul(2).div(cameraViewport.w).mul(clip.w));
+    /* sub-pixel jitter for the static accumulation. The velocity variant
+       never adds it: TAA frames jitter via the camera view offset (already
+       cleared by the time velocity renders), and velocity must be measured
+       in the unjittered camera. */
+    if (!isVelocity) {
+      clip.x.addAssign(u.uJit.x.mul(2).div(cameraViewport.z).mul(clip.w));
+      clip.y.addAssign(u.uJit.y.mul(2).div(cameraViewport.w).mul(clip.w));
+    }
 
     const clipLimit = centerClip.w.mul(1.4).toVar('clipLimit');
     If(viewCenter.z.greaterThanEqual(-0.01)
@@ -215,7 +238,7 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     /* Dev-only draw-class filter (tests/visual/overdraw.mjs). The whole
        classification sits inside the branch, so the beauty path pays nothing
        while the filter is off; it lives here because it collapses `clip`. */
-    if (!isGBuffer) {
+    if (!isGBuffer && !isVelocity) {
       If(u.uDrawClass.greaterThan(-0.5), () => {
         const aniOnF = N4.w.greaterThan(0.5).toVar('aniOnF');
         const passF = u.uMatPass.element(mid).toVar('matPassF');
@@ -231,7 +254,7 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     }
 
     const col = vec3(0).toVar('col');
-    if (!isGBuffer) {
+    if (!isGBuffer && !isVelocity) {
     /* ---- analytic exponential height fog ---- */
     const depthFog = max(depth.sub(u.uFogStart), 0).mul(u.uFogDensity).toVar('depthFog');
     const dy = p.y.sub(cameraPosition.y).toVar('dy');
@@ -288,11 +311,26 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
       vCol.assign(vec3(0));
       vNrmView.assign(normalize(nView));
       vDepthP.assign(depthP);
+      /* Material for the 'mat' attachment (M4.6): same source as the beauty
+         GGX (uMatA float array, 4 per material) — rough0 clamped to
+         [0.08,1], wet (index +2) pulls it toward rough0*0.34, metal
+         (index +1) clamped to [0,1]. */
+      const matBaseG = mid.mul(4).toVar('matBaseG');
+      const rough0G = clamp(u.uMatA.element(matBaseG), 0.08, 1.0).toVar('rough0G');
+      const wetG = u.uMatA.element(matBaseG.add(2)).toVar('wetG');
+      vRough.assign(mix(rough0G, rough0G.mul(0.34), wetG));
+      vMetal.assign(clamp(u.uMatA.element(matBaseG.add(1)), 0, 1));
       /* Only surface-class splats reach the G-buffer: collapse every other
          quad so it never rasterises (far / volume classes stay out). */
       If(isSurface.not(), () => { clip.assign(vec4(2, 2, 2, 1)); });
     } else {
       vCol.assign(col);
+    }
+    if (isVelocity) {
+      /* No class filter: every splat contributes velocity (alpha carries the
+         weight), so volume/FAR/animation all reproject. */
+      vCol.assign(vec3(0));
+      vVel.assign(velNdc);
     }
     const vAlphaLegacy = Bc.a.mul(u.uFade).mul(backFade).mul(areaK)
       .div(float(1).add(coc.mul(1.35))).toVar('vAlphaLegacy');
@@ -335,6 +373,24 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     depth: Fn(() => {
       const a = gbufferAlpha();
       return vec4(vDepthP.mul(a), a, float(0), float(0));
+    })(),
+    /* M4.6 third attachment: (a·rough, a·metal, a, 0) — weight in .z, the
+       same convention as the velocity output below (and NOT .a, which the
+       attachment clear would otherwise own). */
+    material: Fn(() => {
+      const a = gbufferAlpha();
+      return vec4(vRough.mul(a), vMetal.mul(a), a, float(0));
+    })()
+  };
+
+  /* M4 velocity output: (vel.x*a, vel.y*a, a, 0) — weight in .z (not .a,
+     which the splat material's blending would treat as coverage alpha).
+     The velocity material must feed this through fragmentNode (see
+     post/velocity.js): the colorNode path clamps negatives to 0. */
+  const velocity = {
+    vel: Fn(() => {
+      const a = gbufferAlpha();
+      return vec4(vVel.mul(a), a, float(0));
     })()
   };
 
@@ -342,7 +398,8 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     vertexNode,
     fragmentNode,
     gbuffer,
-    varyings: { vUv, vCol, vAlpha, vNrmView, vDepthP }
+    velocity,
+    varyings: { vUv, vCol, vAlpha, vNrmView, vDepthP, vVel, vRough, vMetal }
   };
 }
 

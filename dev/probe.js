@@ -566,6 +566,198 @@ await step('sortError', async () => {
   };
 });
 
+/* ---------- OIT experiment (M4.8, ?oit=1): OITPassNode over the volume
+   class only (uDrawClass=2, the overdraw.mjs filter). Reference is the
+   freshly sorted plain render; the operating points under test keep a
+   STALE order (sorted once from a camera yawed 0.45 rad, then rendered at
+   the hero camera without re-sorting — i.e. volume sort frequency → 0
+   between camera moves) or the identity never-sorted order. OIT caps are
+   scored under all four flips (the copy quad's texture orientation is the
+   probe's to calibrate, as in the M4.0 TAA rig) and both frame times are
+   best-of-two-rounds with a drain readback, so the numbers favour OIT.
+   Tests/visual/oit.mjs pins the decision on this. Run with
+   ?oit=1&only=oit so the unrelated steps stay skipped. */
+await step('oit', async () => {
+  if (q.get('oit') !== '1') return 'skipped';
+  const { default: OITPassNode } = await import('three/addons/tsl/display/OITPassNode.js');
+  const tick = () => { try { if (renderer._nodes && renderer._nodes.nodeFrame) renderer._nodes.nodeFrame.update(); } catch (e) { /* optional */ } };
+  const sortAt = (c) => sorter.update(renderer, c, { force: true, now: 0, animating: false, time: 0 });
+  const setIdentity = () => {
+    const arr = sorter.sort.orderAttribute.array;
+    for (let i = 0; i < arr.length; i++) arr[i] = i;
+    sorter.sort.orderAttribute.needsUpdate = true;
+  };
+  const readCap = async (target) => {
+    const buf = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height);
+    const arr = new Float32Array(target.width * target.height * 4);
+    for (let i = 0; i < arr.length; i++) arr[i] = THREE.DataUtils.fromHalfFloat(buf[i] & 0xffff);
+    return arr;
+  };
+  const rgbL1 = (a, b) => {
+    let s = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    }
+    return s / (a.length / 4 * 3);
+  };
+  const l1Maps = (a, b) => {
+    let id = 0, fv = 0, fh = 0, fb = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const j = (y * W + (W - 1 - x)) * 4;
+      const k = ((H - 1 - y) * W + x) * 4;
+      const l = ((H - 1 - y) * W + (W - 1 - x)) * 4;
+      id += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+      fv += Math.abs(a[i] - b[k]) + Math.abs(a[i + 1] - b[k + 1]) + Math.abs(a[i + 2] - b[k + 2]);
+      fh += Math.abs(a[i] - b[j]) + Math.abs(a[i + 1] - b[j + 1]) + Math.abs(a[i + 2] - b[j + 2]);
+      fb += Math.abs(a[i] - b[l]) + Math.abs(a[i + 1] - b[l + 1]) + Math.abs(a[i + 2] - b[l + 2]);
+    }
+    const n = W * H * 3;
+    const maps = { id: id / n, flipV: fv / n, flipH: fh / n, flipBoth: fb / n };
+    let bestName = 'id', best = maps.id;
+    for (const name of Object.keys(maps)) if (maps[name] < best) { best = maps[name]; bestName = name; }
+    return { ...maps, best, bestName };
+  };
+  const refStats = (a) => {
+    let sa = 0, sr = 0, sg = 0, sb = 0, covered = 0, bad = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const al = Math.max(0, a[i + 3]);
+      sa += al; sr += a[i]; sg += a[i + 1]; sb += a[i + 2];
+      if (al > 0.02) covered++;
+      if (!Number.isFinite(a[i]) || !Number.isFinite(a[i + 1]) || !Number.isFinite(a[i + 2]) || !Number.isFinite(a[i + 3])) bad++;
+    }
+    const n = W * H;
+    return {
+      cover: +(covered / n).toFixed(4), meanAlpha: +(sa / n).toFixed(5),
+      meanRgb: [+(sr / n).toFixed(5), +(sg / n).toFixed(5), +(sb / n).toFixed(5)], bad
+    };
+  };
+  const renderPlain = async () => {
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(threeScene, cam);
+    await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1); /* drain */
+  };
+
+  /* OIT copy rig (min.js makeCopyRig shape): the pass node in a fullscreen
+     copy-quad material; FRAME-typed updateBefore needs an explicit tick
+     between synchronous renders or later frames reuse the first resolve. */
+  const oitNode = new OITPassNode(threeScene, cam);
+  const oitMat = new THREE.NodeMaterial();
+  oitMat.vertexNode = Fn(() => vec4(positionGeometry, 1))();
+  oitMat.colorNode = Fn(() => {
+    const c = oitNode.toVar('oitOut');
+    return vec4(c.rgb, float(1));
+  })();
+  oitMat.depthTest = false;
+  oitMat.depthWrite = false;
+  oitMat.transparent = true;
+  oitMat.blending = THREE.NoBlending;
+  const oitGeo = new THREE.BufferGeometry();
+  oitGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  oitGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+  const oitMesh = new THREE.Mesh(oitGeo, oitMat);
+  oitMesh.frustumCulled = false;
+  const oitScene = new THREE.Scene();
+  oitScene.add(oitMesh);
+  const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const renderOit = async () => {
+    tick();
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(oitScene, orthoCam);
+    await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1); /* drain */
+  };
+
+  const targetV = new THREE.Vector3(preset.target[0], preset.target[1], preset.target[2]);
+  const staleCam = cam.clone();
+  staleCam.position.copy(targetV.clone().add(
+    cam.position.clone().sub(targetV).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.45)));
+  staleCam.lookAt(targetV);
+  staleCam.updateMatrixWorld();
+
+  const out = {
+    capable: material.transparent === true && material.blending === THREE.NormalBlending,
+    transparent: material.transparent === true,
+    blending: material.blending,
+    count: cloud.count, w: W, h: H, staleAngleRad: 0.45,
+    sortHzBaseline: 20, sortHzVolumeWithOIT: 0
+  };
+  u.uDrawClass.value = 2;
+  u.uJit.value.set(0, 0);
+  try { await renderer.compileAsync(threeScene, cam); } catch (e) { /* optional */ }
+  try { await renderer.compileAsync(oitScene, orthoCam); } catch (e) { /* optional */ }
+
+  /* reference: freshly sorted plain volume render */
+  sortAt(cam);
+  await renderPlain();
+  const ref = await readCap(rt);
+  out.ref = refStats(ref);
+
+  sortAt(staleCam);
+  await renderPlain();
+  out.plainStaleL1 = +rgbL1(await readCap(rt), ref).toFixed(6);
+  setIdentity();
+  await renderPlain();
+  out.plainIdentityL1 = +rgbL1(await readCap(rt), ref).toFixed(6);
+
+  sortAt(cam);
+  await renderOit();
+  await renderOit();
+  out.oitSorted = l1Maps(await readCap(rt), ref);
+  sortAt(staleCam);
+  await renderOit();
+  out.oitStale = l1Maps(await readCap(rt), ref);
+  setIdentity();
+  await renderOit();
+  out.oitIdentity = l1Maps(await readCap(rt), ref);
+
+  /* sort cost: CPU dispatch submit, and GPU drain (sort + 1px readback) */
+  {
+    const ts = [];
+    for (let i = 0; i < 2; i++) {
+      const t0 = performance.now();
+      sortAt(cam);
+      ts.push(performance.now() - t0);
+    }
+    out.sortDispatchMs = +Math.min(...ts).toFixed(2);
+    const tg = [];
+    for (let i = 0; i < 2; i++) {
+      const t0 = performance.now();
+      sortAt(cam);
+      await renderer.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1);
+      tg.push(performance.now() - t0);
+    }
+    out.sortGpuMs = +Math.min(...tg).toFixed(2);
+  }
+
+  /* frame times, best of two interleaved rounds (n=3 renders + drain each):
+     plain = fresh sort dispatch + plain render; OIT = never-sorted OIT
+     render (identity order throughout), the proposed operating point. */
+  const timeFrames = async (n, fn) => {
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) await fn();
+    return (performance.now() - t0) / n;
+  };
+  const plainRounds = [], oitRounds = [];
+  for (let round = 0; round < 2; round++) {
+    plainRounds.push(+(await timeFrames(3, async () => { sortAt(cam); await renderPlain(); })).toFixed(1));
+    setIdentity();
+    oitRounds.push(+(await timeFrames(3, async () => { await renderOit(); })).toFixed(1));
+  }
+  out.plainRounds = plainRounds;
+  out.oitRounds = oitRounds;
+  out.plainFrameMs = Math.min(...plainRounds);
+  out.oitFrameMs = Math.min(...oitRounds);
+
+  sortAt(cam);
+  u.uDrawClass.value = -1;
+  try { oitNode.dispose(); } catch (e) { /* optional */ }
+  try { oitMat.dispose(); } catch (e) { /* optional */ }
+  oitGeo.dispose();
+  return out;
+});
+
 /* ---------- MRT: do all attachments share the blend? ---------- */
 await step('mrtBlend', async () => {
   const mrtRT = new THREE.RenderTarget(64, 64, { type: THREE.HalfFloatType, count: 2 });

@@ -1,15 +1,33 @@
 {
-  "capturedAt": "2026-12-09",
+  "capturedAt": "2026-12-10",
   "quality": 3,
   "benchFrames": 120,
   "count": 150000,
-  "internal": [1600, 900],
+  "internal": [
+    1600,
+    900
+  ],
   "renderer": "webgpu google swiftshader",
   "backend": "webgpu",
-  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only",
+  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M4.9 rebrush 2026-12-10 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom DO run at q3).",
   "realms": {
-    "erdtree": { "latencyMs": 428.96, "throughputMs": 146.58, "sortMs": 0.05, "genMs": 528 },
-    "limgrave": { "latencyMs": 439.28, "throughputMs": 150.45, "sortMs": 0.05, "genMs": 382 },
-    "caelid": { "latencyMs": 443.43, "throughputMs": 155.11, "sortMs": 0.05, "genMs": 537 }
+    "erdtree": {
+      "latencyMs": 1220.72,
+      "throughputMs": 646.03,
+      "sortMs": 0.06,
+      "genMs": 632
+    },
+    "limgrave": {
+      "latencyMs": 1167.43,
+      "throughputMs": 682.32,
+      "sortMs": 0.06,
+      "genMs": 609
+    },
+    "caelid": {
+      "latencyMs": 1182.96,
+      "throughputMs": 704.51,
+      "sortMs": 0.06,
+      "genMs": 718
+    }
   }
 }

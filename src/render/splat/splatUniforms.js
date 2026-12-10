@@ -13,6 +13,10 @@ export function createSplatUniforms() {
     uTime: uniform(0),
     uAnimate: uniform(1),
     uFade: uniform(1),
+    /* M4 temporal AA: previous frame's view-projection (unjittered) and the
+       previous animation time, so the velocity pass can reproject. */
+    uPrevViewProj: uniform(new Matrix4()),
+    uTimePrev: uniform(0),
 
     /* footprint */
     uScale: uniform(1),

@@ -3,9 +3,12 @@
    seed aster, hero shot, freeze=1) measures ?cover=1 through the facade's
    accumRT readback, gated vs baselines/cover-legacy.json.
    M1.6: --quality N[,..] adds the tier dimension (default 0,1,2,3).
+   M4.4/M4.9: --quality 4 (Ascended) is accepted; it gates like q3 (strict)
+   but ONLY at 150k — the non-150k recorded-only branch below stays q3-only,
+   even when 4 is listed (2560x1440 at 50k would be a slow, non-comparable run).
    150k gates every listed tier (q2+q3 strict §2 limits, q0+q1 relaxed x2);
    50k is recorded-only at q3 (legacy-ref comparison).
-   Usage: node tests/visual/app-cover.mjs [--realm erdtree] [--counts 50000,150000] [--quality 0,1,2,3]
+   Usage: node tests/visual/app-cover.mjs [--realm erdtree] [--counts 50000,150000] [--quality 0,1,2,3] [--quality 4 at 150k only]
    Full matrix ≈ 40 min; iterate with --realm/--quality subsets.
    Also boots ?backend=webgl once (asserts ready + webgl2 backend, no pixels). */
 import fs from 'node:fs';
@@ -27,12 +30,12 @@ const COUNTS = (args.counts || '50000,150000').split(',').map(Number);
 const QUALITIES = (args.quality || '0,1,2,3').split(',').map(Number);
 const BAKE = args.bake || null;
 if (BAKE !== null && BAKE !== 'cpu' && BAKE !== 'gpu' && BAKE !== 'both') {
-  console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] [--bake cpu|gpu|both] (got --bake ${args.bake})`);
+  console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3,4] [--bake cpu|gpu|both] (got --bake ${args.bake})`);
   process.exit(2);
 }
 for (const q of QUALITIES) {
-  if (!Number.isInteger(q) || q < 0 || q > 3) {
-    console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3] (got --quality ${args.quality})`);
+  if (!Number.isInteger(q) || q < 0 || q > 4) {
+    console.error(`usage: node tests/visual/app-cover.mjs [--realm R] [--counts a,b] [--quality 0,1,2,3,4] (got --quality ${args.quality})`);
     process.exit(2);
   }
 }
@@ -52,7 +55,10 @@ try {
   for (const realm of REALMS) {
     out.cover[realm] = {};
     for (const count of COUNTS) {
-      /* 50k stays recorded-only at q3 (legacy-ref comparison); tiers gate at 150k. */
+      /* 50k stays recorded-only at q3 (legacy-ref comparison); tiers gate at 150k.
+         M4.9: q4 (Ascended, 2560x1440) is therefore only ever run at 150k —
+         at any other count this branch is still exactly [3], so q0-q3
+         behaviour is unchanged even if --quality lists 4. */
       const qs = count === 150000 ? QUALITIES : [3];
       for (const q of qs) {
         const key = count === 150000 ? `q${q}` : `q3-${count}`;

@@ -79,6 +79,44 @@ else if (q.get('fog') === '1') R.opts.fog = 1;
 if (q.get('fogStrength') !== null) R.opts.fogStrength = num('fogStrength', 1);
 if (q.get('bloomMip') === '0') R.opts.bloomMip = 0;
 else if (q.get('bloomMip') === '1') R.opts.bloomMip = 1;
+/* M4.1 temporal AA overrides: ?taa=0|1 forces, ?taaMode=traa|taau picks the
+   resolve, ?vel=1 exports the velocity buffer as a PNG (below). Default:
+   follow the tier (R.opts.taa stays undefined). */
+if (q.get('taa') === '0') R.opts.taa = 0;
+else if (q.get('taa') === '1') R.opts.taa = 1;
+if (q.get('taaMode') === 'traa' || q.get('taaMode') === 'taau') R.opts.taaMode = q.get('taaMode');
+/* M4.3 spatial AA overrides: ?aaMode=tap|fxaa|smaa picks the final-pass AA
+   (motion frames with TAA off; TAA/viewMode/pixel-art frames bypass it),
+   ?aa=0|1 keeps the legacy master on/off (0 = AA fully off). */
+if (q.get('aaMode') === 'tap' || q.get('aaMode') === 'fxaa' || q.get('aaMode') === 'smaa') R.opts.aaMode = q.get('aaMode');
+if (q.get('aa') === '0') R.opts.aa = 0;
+else if (q.get('aa') === '1') R.opts.aa = 1;
+/* M4.5 screen-space DOF2 overrides: ?dof2=0|1 forces the surface-only DOF
+   pass (motion frames, viewMode 0; default follows the tier, q4 only). */
+if (q.get('dof2') === '0') R.opts.dof2 = 0;
+else if (q.get('dof2') === '1') R.opts.dof2 = 1;
+/* M4.6 SSGI/SSR overrides: ?ssgi=0|1 and ?ssr=0|1 force the surface/metal
+   passes (motion frames, viewMode 0; default follows the tier, q4 only),
+   ?ssgiStrength/?ssrStrength scale their surface-masked mix. */
+if (q.get('ssgi') === '0') R.opts.ssgi = 0;
+else if (q.get('ssgi') === '1') R.opts.ssgi = 1;
+if (q.get('ssr') === '0') R.opts.ssr = 0;
+else if (q.get('ssr') === '1') R.opts.ssr = 1;
+if (q.get('ssgiStrength') !== null) R.opts.ssgiStrength = num('ssgiStrength', 1);
+if (q.get('ssrStrength') !== null) R.opts.ssrStrength = num('ssrStrength', 1);
+/* M4.7 GPU particles: gate pages default OFF (existing visual gates must
+   stay particle-free); ?particles=0|1|rain|ember|dust|<count> opts in, and
+   ?particlesN=<count> pins the count via R.setParticles. WebGL never
+   constructs a system (facade guard). */
+if (q.get('particles') === null) R.opts.particles = 0;
+else if (q.get('particles') === 'rain' || q.get('particles') === 'ember' || q.get('particles') === 'dust') R.opts.particles = q.get('particles');
+else if (q.get('particles') === '0') R.opts.particles = 0;
+else if (q.get('particles') === '1') R.opts.particles = 1;
+else if (q.get('particles') !== null) R.opts.particles = num('particles', 0);
+if (q.get('particlesN') !== null && R.setParticles) {
+  const pk = (q.get('particles') === 'rain' || q.get('particles') === 'ember' || q.get('particles') === 'dust') ? q.get('particles') : 'rain';
+  R.setParticles({ kind: pk, count: num('particlesN', 0) });
+}
 /* pixel-art path (M1 欠账): ?pa=1&dith=0.6 */
 R.opts.pixelArt = q.get('pa') === '1' ? 1 : 0;
 R.opts.dither = R.opts.pixelArt ? num('dith', 0.6) : 0;
@@ -123,6 +161,51 @@ pipe.ms = ms;
 pipe.finalMean = mean;
 pipe.count = cloud.count;
 log('ready', JSON.stringify({ ms, mean, count: cloud.count }));
+
+/* M4.1 velocity export (?vel=1): drive two motion frames (warmup zero +
+   one measured), then dump velRT as a PNG data URL on __pipe.velocityPNG
+   and as a visible canvas for screenshot eyeballing. Velocity is mapped
+   x4 around neutral grey so subpixel motion is visible. */
+if (q.get('vel') === '1') {
+  try {
+    R.opts.animate = 1;
+    R.opts.taa = 1;
+    const tickFrame = () => { try { if (R.three._nodes && R.three._nodes.nodeFrame) R.three._nodes.nodeFrame.update(); } catch (e) { /* optional */ } };
+    tickFrame();
+    await R.draw(cam, 0, W / H);
+    tickFrame();
+    await R.draw(cam, 1 / 30, W / H);
+    const velRT = R._velocity && R._velocity.targets.vel;
+    if (velRT) {
+      const vbuf = await R.three.readRenderTargetPixelsAsync(velRT, 0, 0, velRT.width, velRT.height);
+      const vhalf = velRT.texture.type !== THREE.UnsignedByteType;
+      const vrd = (k) => vhalf ? THREE.DataUtils.fromHalfFloat(vbuf[k]) : vbuf[k] / 255;
+      const vc = document.createElement('canvas');
+      vc.width = velRT.width; vc.height = velRT.height;
+      const vctx = vc.getContext('2d');
+      const img = vctx.createImageData(vc.width, vc.height);
+      const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+      for (let p = 0; p < vc.width * vc.height; p++) {
+        const i = p * 4;
+        const vx = vrd(i), vy = vrd(i + 1), valid = vrd(i + 2);
+        img.data[i] = clamp255(vx * 4 + 0.5);
+        img.data[i + 1] = clamp255(vy * 4 + 0.5);
+        img.data[i + 2] = clamp255(valid);
+        img.data[i + 3] = 255;
+      }
+      vctx.putImageData(img, 0, 0);
+      vc.id = 'velpreview';
+      vc.style.cssText = 'position:fixed;right:0;top:0;width:480px;height:auto;z-index:9;';
+      document.body.appendChild(vc);
+      pipe.velocityPNG = vc.toDataURL('image/png');
+      pipe.velocitySize = [velRT.width, velRT.height];
+      log('vel-export', JSON.stringify(pipe.velocitySize));
+    }
+  } catch (e) {
+    pipe.velocityError = String((e && e.message) || e);
+    log('vel-export-error', pipe.velocityError);
+  }
+}
 
 if (q.get('animate') === '1') {
   R.opts.animate = 1;

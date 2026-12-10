@@ -163,7 +163,13 @@ try {
       const stN = cropStats(imgN);
       const stL = cropStats(imgL);
       /* canvas-vs-RT pin check over the FULL frame (finalMean is full-frame):
-         PNG-decoded canvas bytes must equal the linear finalRT readback */
+         PNG-decoded canvas bytes must equal the linear finalRT readback.
+         M4.2 note: this PIN assumes renderScale=1, where the canvas and
+         finalRT are the same size and present() is a 1:1 final evaluation.
+         At scale<1 the canvas stays at tier size while the pipeline RTs
+         shrink to base*scale, so canvas bytes are a resampling of the
+         internal image and byte-equality no longer applies (taa.mjs's
+         scale-pin checks the mean only there, lim 0.02). */
       let pr = 0, pg = 0, pb = 0;
       const nf = imgN.w * imgN.h;
       for (let p = 0; p < nf; p++) {
