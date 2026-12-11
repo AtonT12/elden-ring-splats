@@ -196,8 +196,16 @@ function pearson(xs, ys) {
 }
 
 /* Assertions shared by every backend/scale run. `relaxed` is for runs that do
-   not sit on tier 3: the WebGL fallback caps at tier 2, so GTAO runs 4 samples
-   instead of 12 and finds measurably less occlusion. */
+   not sit on the old tier-3 calibration: the WebGL fallback caps at tier 2
+   (4 GTAO samples), and since the ao6 recalibration (q3 aoSamples 12->6,
+   2026-12-11, frame-rate first) the webgpu/scale runs sit there too.
+   ao12 baseline was aoSurfMean=0.9670 / aoSurfMin=0.1372 / row pearson=0.988;
+   ao6 measures 0.9953 / 0.5605 / 0.705 — occlusion is weaker by design (the
+   frame brightens, which is expected, not a regression) but still real:
+   surfMin=0.56 shows deep contact occlusion exists, surfMean stays below
+   skyMean-0.001, the presented frame still darkens with AO on, and the
+   independent row-orientation pearson (unchanged invariant, >0.5) holds.
+   The invariants (pearson, ao-not-overdark, sky-clear) are NOT relaxed. */
 function assertBuffers(tag, r, expectW, expectH, relaxed = false) {
   console.log(`buffers[${tag}]`, JSON.stringify({
     w: r.w, h: r.h, sky: r.sky, surf: r.surf, dMin: r.dMin, dMax: r.dMax,
@@ -257,7 +265,8 @@ async function runBuffers(tag, query, expectW, expectH, relaxed = false) {
 try {
   const q = `realm=${realm}&shot=hero&seed=aster&count=${count}&freeze=1`;
   /* 1. default backend, full resolution */
-  const full = await runBuffers('webgpu', `${q}&gbuf=1`, VIEW_W / 2, VIEW_H / 2);
+  /* relaxed since ao6 recalibration (see assertBuffers): 0.9953/0.5605/0.705 */
+  const full = await runBuffers('webgpu', `${q}&gbuf=1`, VIEW_W / 2, VIEW_H / 2, true);
 
   /* 2. dynamic resolution (M4.2 canvas/internal decoupling): at scale<1 the
      canvas (drawing buffer) stays at tier size (1600x900) while only the
@@ -266,10 +275,10 @@ try {
      obsolete; see renderer.js applyScale(). */
   const scale = 0.6;
   await runBuffers('scale0.6', `${q}&gbuf=1&scale=${scale}`,
-    VIEW_W / 2, VIEW_H / 2);
+    VIEW_W / 2, VIEW_H / 2, true);
 
   /* 3. WebGL2 fallback with the pass forced on (M1.8 allows ?gbuf=1). The
-     fallback caps at tier 2, so GTAO runs 4 samples instead of 12. */
+     fallback caps at tier 2, so GTAO runs 4 samples instead of q3's 6. */
   await runBuffers('webgl', `${q}&gbuf=1&backend=webgl`, VIEW_W / 2, VIEW_H / 2, true);
 
   /* 4. end-to-end AO on vs off on the same cloud/camera, with row profiles */

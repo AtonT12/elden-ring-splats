@@ -435,12 +435,31 @@ try {
     check('traa-static-converges', p2.l1LastTwo < 0.002,
       `lastTwo=${p2.l1LastTwo.toFixed(6)} (lim 0.002) first=${p2.firstL1 !== null ? p2.firstL1.toFixed(6) : '?'}`);
     const combos = p2.combos || [];
-    const ORI_THRESH = 0.0044;
-    const good = combos.filter((c) => c.l1Single < ORI_THRESH);
+    /* ao6/fog12 recalibration (2026-12-11): q3 GTAO 12->6 + fog 20->12 brightens
+       the static frame, so every combo's absolute l1Single dropped and the old
+       fixed ORI_THRESH=0.0044 (ao12 calibration) now admits the runner-up too
+       (correct (0,0)=0.00338, second=0.00415). Orientation is a relative claim,
+       so assert it relatively and delete the fixed admission threshold: the
+       correct (flipY=0,flipRow=0) combo must be the argmin on BOTH l1Single
+       and l1Edge (controls must lose on both metrics), beat the l1Single
+       runner-up by a clear gap (>0.0002; observed 0.00077), and stay under a
+       loose anti-vacuum ceiling (0.01, ~3x observed) so a degenerate field
+       cannot pass by being smallest-by-accident. */
+    const ORI_SANITY_CEILING = 0.01;
+    const bySingle = combos.slice().sort((a, b) => a.l1Single - b.l1Single);
     const byEdge = combos.slice().sort((a, b) => a.l1Edge - b.l1Edge);
-    check('velocity-orientation', combos.length === 4 && good.length === 1 && good[0].flipY === 0 && good[0].flipRow === 0,
+    const correct = combos.find((c) => c.flipY === 0 && c.flipRow === 0);
+    const isCorrect = (c) => !!c && c.flipY === 0 && c.flipRow === 0;
+    const gapSingle = (combos.length === 4 && correct && bySingle[1])
+      ? bySingle[1].l1Single - correct.l1Single : 0;
+    const gapEdge = (combos.length === 4 && correct && byEdge[1])
+      ? byEdge[1].l1Edge - correct.l1Edge : 0;
+    check('velocity-orientation',
+      combos.length === 4 && isCorrect(bySingle[0]) && isCorrect(byEdge[0]) &&
+      gapSingle > 0.0002 && gapEdge > 0 && correct.l1Single < ORI_SANITY_CEILING,
       combos.map((c) => `(flipY=${c.flipY},flipRow=${c.flipRow})=${c.l1Single.toFixed(5)}/edge${c.l1Edge.toFixed(5)}`).join(' ') +
-      ` thresh=${ORI_THRESH} edgeBest=(flipY=${byEdge[0].flipY},flipRow=${byEdge[0].flipRow}) edgeN=${p2.edgeN}`);
+      ` gapSingle=${gapSingle.toFixed(5)} gapEdge=${gapEdge.toFixed(5)} sanityCeiling=${ORI_SANITY_CEILING}` +
+      ` edgeBest=(flipY=${byEdge[0] ? byEdge[0].flipY : '?'},flipRow=${byEdge[0] ? byEdge[0].flipRow : '?'}) edgeN=${p2.edgeN}`);
     const wt = p2.weight;
     check('velocity-weight-channel',
       wt.accZ > wt.w * wt.h * 0.05 && wt.accA < wt.accZ * 0.02 &&

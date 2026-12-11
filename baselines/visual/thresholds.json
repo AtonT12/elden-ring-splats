@@ -1,77 +1,77 @@
 {
-  "capturedAt": "2026-12-10T14:10:17.107Z",
-  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1. M4.9 re-recorded 2026-12-10 after the temporal-AA/DOF/SSGI/particles work: these 9 shots are freeze=1 + viewMode=0 static 16-frame Halton accumulation, so M4 motion-only passes (TRAA/TAAU, DOF2, SSGI/SSR, GPU particles) are bypassed here by design — values are essentially unchanged from the M3 record (last-digit jitter only), which is itself the static-path-unchanged evidence; the M4 passes are gated separately by taa.mjs/dof.mjs/ssgi.mjs/particles.mjs/oit.mjs. Eyeballed: erdtree/limgrave/caelid hero correct orientation, no black/flipped frames.",
+  "capturedAt": "2026-12-11T13:46:30.048Z",
+  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1. ao6/fog12 recalibration re-recorded 2026-12-11 (this run): q3 aoSamples 12->6 and fogSteps 20->12 (frame-rate first) weaken AO/fog by design, so all 27 finalMean channels moved up slightly (+0.0002..+0.0041 vs the 2026-12-10 record, none down) and L1 vs legacy stayed within 0.002 — brightening is the expected direction, not a regression. Eyeballed erdtree/limgrave/caelid hero PNGs: correct orientation, no black/flipped frames. Prior M4.9 note is superseded by this record; motion-only M4 passes remain gated separately by taa.mjs/dof.mjs/ssgi.mjs/particles.mjs/oit.mjs.",
   "shots": {
     "erdtree-hero": {
-      "l1": 0.069,
+      "l1": 0.0696,
       "finalMean": [
-        0.4078,
-        0.2744,
-        0.2408
+        0.4089,
+        0.2753,
+        0.2415
       ]
     },
     "erdtree-wide": {
-      "l1": 0.0796,
+      "l1": 0.0798,
       "finalMean": [
-        0.391,
-        0.2603,
-        0.2394
+        0.3916,
+        0.2608,
+        0.2398
       ]
     },
     "erdtree-detail": {
-      "l1": 0.0676,
+      "l1": 0.0696,
       "finalMean": [
-        0.5001,
-        0.3542,
-        0.2541
+        0.5042,
+        0.3579,
+        0.2565
       ]
     },
     "limgrave-hero": {
-      "l1": 0.0811,
+      "l1": 0.0802,
       "finalMean": [
-        0.1696,
-        0.2864,
-        0.343
+        0.1706,
+        0.2876,
+        0.3442
       ]
     },
     "limgrave-wide": {
-      "l1": 0.0962,
+      "l1": 0.0957,
       "finalMean": [
-        0.168,
-        0.2891,
-        0.3526
+        0.1686,
+        0.2898,
+        0.3532
       ]
     },
     "limgrave-detail": {
-      "l1": 0.1024,
+      "l1": 0.1016,
       "finalMean": [
-        0.1677,
-        0.2696,
-        0.3094
+        0.1696,
+        0.2722,
+        0.3117
       ]
     },
     "caelid-hero": {
-      "l1": 0.0379,
+      "l1": 0.0376,
       "finalMean": [
-        0.2044,
-        0.0788,
-        0.0664
+        0.2057,
+        0.0795,
+        0.0668
       ]
     },
     "caelid-wide": {
-      "l1": 0.0394,
+      "l1": 0.0393,
       "finalMean": [
-        0.1977,
-        0.0727,
-        0.0633
+        0.1983,
+        0.073,
+        0.0635
       ]
     },
     "caelid-detail": {
-      "l1": 0.0373,
+      "l1": 0.0371,
       "finalMean": [
-        0.2306,
-        0.1029,
-        0.0812
+        0.2341,
+        0.1048,
+        0.0825
       ]
     }
   }

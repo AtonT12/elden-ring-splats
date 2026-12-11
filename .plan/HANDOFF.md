@@ -1,7 +1,7 @@
 # SPLATLANDS 迁移交接（three.js WebGPU/TSL）
 
 ## 一句话现状
-M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + M3 **全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）+ **M4 全部完成并收口**（M4.0 探针、M4.1 velocity+TRAA、M4.2 TAAU+解耦、M4.3 FXAA/SMAA、M4.4 档4 Ascended、M4.5 屏幕空间 DOF、M4.6 SSGI/SSR+第三附件、M4.7 GPU 粒子、M4.8 OIT 按实测不做、M4.9 收口重录 + fog 门禁口径补修）：`npm test` 120/120、`lint` 118/118；`taa-probe/taa/aa/dof/ssgi/particles/oit/gtao(40/40)/fog(16/16)/overdraw/pixelart/capture(9/9)/cover/tiers-smoke(22)/backend/ui/bake/smoke-app` 全绿。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
+M1 **全部完成并绿灯**（M1.1–M1.9）+ M2 **契约完成并绿灯** + M3 **全部完成并绿灯**（M3.1 G-buffer/GTAO、M3.2 太阳透射率体、M3.3 体积雾、M3.4 mip-chain bloom、M3.5 像素画/调试视图、三类绘制按实测不做）+ **M4 全部完成并收口**（M4.0 探针、M4.1 velocity+TRAA、M4.2 TAAU+解耦、M4.3 FXAA/SMAA、M4.4 档4 Ascended、M4.5 屏幕空间 DOF、M4.6 SSGI/SSR+第三附件、M4.7 GPU 粒子、M4.8 OIT 按实测不做、M4.9 收口重录 + fog 门禁口径补修）：`npm test` 120/120、`lint` 118/118；`taa-probe/taa/aa/dof/ssgi/particles/oit/gtao(41/41)/fog(16/16)/overdraw/pixelart/capture(9/9)/cover/tiers-smoke(22)/backend/ui/bake/smoke-app` 全绿。**M3 过程中查出并修掉一个 M3.1 的真实缺陷**（depth resolve 读错权重通道，天空被解析成深度 0 —— 见下）。
 
 计划全文：[`.plan/documents/splatlands-three-webgpu-migration-v4.md`](documents/splatlands-three-webgpu-migration-v4.md)（决策完备版）。
 M1 收尾实施计划 + 账本：`.superpowers/sdd/plans/2026-12-09-m1-closeout-plan.md`，执行记录在同名 workspace `progress.md`。
@@ -51,19 +51,19 @@ M0 结果：`.plan/m0-report.md`。
 |---|---|---|
 | `npm test` / `lint` | 零依赖 node --test | 120/120；118/118（含 volume 8、bake 17、field 6、pack 1、worker 2、sky 7、tiers(M4.4 五档)/scale/gate/ui-surface） |
 | `taa-probe.mjs`（M4.0） | TRAANode/TAAUNode 可行性探针（写深度 quad/minimal/jitter/方向/SSGI gather） | **7/7 PASS**，exit=0（`TAA-PROBE-OK`；A/B beauty 同值选 B、无需回退自建 resolve） |
-| `taa.mjs`（M4.1/4.2） | 运动帧 TRAA/TAAU + velocity + 解耦 PIN | **15/15 PASS**，exit=0（`TAA-OK`；含 `velocity-weight-channel` accZ=626753、scale-pin delta 0.00032） |
+| `taa.mjs`（M4.1/4.2） | 运动帧 TRAA/TAAU + velocity + 解耦 PIN | **15/15 PASS**，exit=0（`TAA-OK`；含 `velocity-weight-channel` accZ=626753、scale-pin delta 0.00031；2026-12-11 ao6/fog12 重标定：`static-path-unchanged` delta=0.00000（新基线）、`velocity-orientation` 改相对双 argmin——正确组合 (0,0)=0.00338/edge0.03381，gapSingle=0.00077、gapEdge=0.00506，固定 `ORI_THRESH` 已删、仅留 0.01 防真空上限） |
 | `aa.mjs`（M4.3） | tap/fxaa/smaa 三模式 + 像素画/viewMode 绕过 | **10/10 PASS**，exit=0（`AA-OK`） |
 | `dof.mjs`（M4.5） | surface-only DOF2 | **5/5 PASS**，exit=0（`DOF-OK`） |
 | `ssgi.mjs`（M4.6，含第三附件） | mat 附件不变量 + SSGI/SSR surface-only | **8/8 PASS**，exit=0（`SSGI-OK`） |
 | `particles.mjs`（M4.7） | GPU 粒子计数/运动/off 一致/cover 绕过/storage≤8/WebGL 跳过 | **9/9 PASS**，exit=0（`PARTICLES-OK`，storage=2） |
 | `oit.mjs`（M4.8 决策证据） | OIT 接管 volume 类的视觉差+帧时 | **5/5 PASS**，exit=0（`oit-not-worth-it`：OIT 449.8ms > plain 415.9ms，排序仅占 0.72%） |
-| `gtao.mjs`（M3.1） | dev/pipe `?gbuf=1` 150k→50k 探针 × {webgpu, scale0.6, webgl} + AO on/off 端到端 | **40/40**，exit=0（含 `aux-clear-weight`、`depth-encoding`、`ao-row-orientation` pearson 0.989；M4.9 起 scale0.6 期望按 M4.2 解耦为 800x450，M4 前的 480x270 已作废） |
+| `gtao.mjs`（M3.1） | dev/pipe `?gbuf=1` 150k→50k 探针 × {webgpu, scale0.6, webgl} + AO on/off 端到端 | **41/41**，exit=0（`GTAO-OK`；含 `aux-clear-weight`、`depth-encoding`、`ao-row-orientation` pearson 0.702（>0.5 不变量未放宽）；2026-12-11 ao6 重标定：webgpu/scale 走 relaxed（webgl 同口径）——ao12 基线 0.9670/0.1372/0.988 → ao6 实测 surfMean=0.9953/surfMin=0.5605/pearson=0.702，AO 变弱是保帧率的有意取舍；M4.9 起 scale0.6 期望按 M4.2 解耦为 800x450，M4 前的 480x270 已作废） |
 | `fog.mjs`（M3.2/3.3/3.4） | 单页多状态：volume 维度/雾 on-off-strength0/cover 不变/mip bloom | **16/16 PASS**，exit=0（M4.9 后补修门禁口径：`out.mirrorBands` 覆盖改 `out.bloomMirrorBands`、`bloom-mirror-chain` 改比未翻转 mirrorRT；实测 fog pearson=0.998、ratio=1.064、bloom 未翻转 0.978） |
 | `overdraw.mjs`（三类绘制决策） | 逐类 cover/meanAlpha（erdtree hero 150k） | **8/8**；三类绘制最多省 1.79% 填充 → **不做** |
 | `pixelart.mjs`（M3.5） | `?pa=1` 全帧离调色板像素数 | 7/7（0/1440000 离调色板，11 色） |
 | `bake-compare.mjs`（M2.4 both 对比，掩码口径） | `?bake=both` erdtree 150k；阈值 = 实测 + pad；颜色全点、ao 仅非 noAO、sh 仅 shadow 点 | PASS（meanAbs 0.0238≤0.0338、p95 0.1061≤0.1361、ao 0.2767≤0.2967、sh 0.1766≤0.1966、excludedFAR=noAOCount=8172、shadowCount 28814、noAOAoMax=0、nonShadowShMax=0；基线 `baselines/bake-compare.json` 2026-12-08 重录） |
 | `cover.mjs`（probe 直渲） | 150k 主口径 vs `cover-legacy.json` | 3/3 PASS（erdtree hole 0.0313/thin 0.390/mean 0.749；limgrave 0.0502/0.192/0.868；caelid 0.0362/0.182/0.869） |
-| `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，finalMean 双边 ≤0.01，PIN-OK ≤0.02，backend=webgpu | 9/9 PASS + 9/9 finalMean + 9/9 PIN-OK（erdtree 0.069/0.0796/0.0676，limgrave 0.0811/0.0961/0.1024，caelid 0.0379/0.0394/0.0374；canvas-vs-RT ≤0.0007）；M4.9 已 `--record` 重录（2026-12-10）并目检三主图——9 shot 是 freeze 静态累积路径，运动专用 M4 pass 按设计绕过，数值与 M3 记录仅末位差（即静态路径不变的证据），M4 pass 由各自门禁单独钉 |
+| `capture.mjs`（pipe 新 vs legacy 截图） | L1 ≤ 记录+0.01，finalMean 双边 ≤0.01，PIN-OK ≤0.02，backend=webgpu | 9/9 PASS + 9/9 finalMean + 9/9 PIN-OK（erdtree 0.0696/0.0798/0.0696，limgrave 0.0802/0.0957/0.1016，caelid 0.0376/0.0393/0.0371；canvas-vs-RT ≤0.0007）；2026-12-11 ao6/fog12 已 `--record` 重录并目检三主图（方向正确、无黑屏/镜像）——9 shot 是 freeze 静态累积路径，运动专用 M4 pass 按设计绕过；新记录 27 通道 finalMean 全升 +0.0002..+0.0041（AO/fog 变弱的预期变亮，非回归），M4 pass 由各自门禁单独钉 |
 | `app-cover`（真 app `?cover=1`） | 3 realm × 150k × q0–q3（q2+q3 主口径，q0+q1 放宽×2）+ webgl smoke；`--bake gpu` 全量；**M4.9 起 `--quality` 放行 4（仅 150k 跑 q4，非 150k 仍 q3-only）** | 历史全量：CPU 12/12 PASS + GPU 路径 12/12 PASS + webgl smoke PASS；M4.9 子集冒烟：`--realm erdtree --counts 50000 --quality 4` → INFO q3 recorded（q4 未在 50k 运行）+ webgl PASS，`--quality 5` exit=2。q4@150k 全量未在本轮跑（2560×1440 SwiftShader 极慢，沿 M4.4 口径只 boot+少量帧，见 tiers-smoke q4 项） |
 | `npm run build` | vite，manualChunks | 绿（✓ built in 1.44s，本轮） |
 | `post-regress` / `composite-scale` / `sorter-leak` / `tiers-smoke` (22) / `backend-smoke` (7) / `ui-check` (10) / `bake-smoke` (8) / `smoke-app` | 定向回归 | 全 PASS（本轮复跑：tiers-smoke 22/22 含 q4 三项 + canvas-keeps-tier-size、backend-check 7/7、ui-check 10/10、bake-smoke 8/8、bake-compare 8/8、smoke-app BOOT/COVER/BENCH-OK） |
@@ -97,7 +97,6 @@ M0 结果：`.plan/m0-report.md`。
 
 ## 未完成（按 v4 顺序）
 
-- ~~**修 `fog.mjs` 门禁（待授权，最高优先的小项）**~~（**已完成**，16/16）。
 - **运行时 per-splat 阴影**：需要把光照从烘焙搬到着色器（架构级改动，会动所有视觉门禁），按 v4 保留为待决策项。透射率体现在已经在运行时可用（`R._volume`），真要做只剩把采样搬进 splat 着色器。
 - **M5 内容/美术**：叶簇/草地/mode 6-7/水面/布料——每个新 emitter 过 §2 覆盖率门禁。注意新 emitter 若进 surface 类会同时进 G-buffer/SSGI/DOF 的 mask 口径，先过 `gtao.mjs` 的 surfFrac 与 `ssgi.mjs` 的 surface-only 再谈画面。
 - **M6**：先看 M2c gen 是否达标；不达标才 compute 化 emitter；排序 4096→16384/分块 LOD（依据 M0.8）。OIT 已按 M4.8 实测否决，不要在 M6 重提，除非排序占比先涨到 >5%。

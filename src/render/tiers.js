@@ -16,7 +16,7 @@ export var TIERS = [
   { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00, sortHz: 8, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 0 },
   { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05, sortHz: 10, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 2000 },
   { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15, gbuf: 1, gbufScale: 0.5, aoSamples: 4, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 'taau', dof2: 0, ssgi: 0, ssr: 0, particles: 6000 },
-  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20, gbuf: 1, gbufScale: 0.5, aoSamples: 12, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 20, bloomMip: 1, taa: 'traa', dof2: 0, ssgi: 0, ssr: 0, particles: 12000 },
+  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20, gbuf: 1, gbufScale: 0.5, aoSamples: 6, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 12, bloomMip: 1, taa: 'traa', dof2: 0, ssgi: 0, ssr: 0, particles: 12000 },
   { w: 2560, h: 1440, maxPx: 64, dof: 1.50, bloom: 0.14, sortHz: 30, gbuf: 1, gbufScale: 1.0, aoSamples: 16, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 32, bloomMip: 1, taa: 'traa', dof2: 1, ssgi: 1, ssr: 1, particles: 20000 }
 ];
 for (const row of TIERS) Object.freeze(row);
@@ -39,13 +39,13 @@ export function sortHzFor(q, explicit) {
    at tier 3 (M4.4): auto selection never raises to Ascended (4). */
 export function autoStep(s) {
   var low = s.lowFor, high = s.highFor;
-  if (s.fps < 34) { low += s.elapsed; high = 0; }
+  if (s.fps < 45) { low += s.elapsed; high = 0; }
   else if (s.fps > 56) { high += s.elapsed; low = 0; }
   else {
     low = Math.max(0, low - s.elapsed * 0.45);
     high = Math.max(0, high - s.elapsed * 0.25);
   }
-  if (low > 3.0 && s.quality > 0) return { action: 'down', lowFor: 0, highFor: 0 };
+  if (low > 2.0 && s.quality > 0) return { action: 'down', lowFor: 0, highFor: 0 };
   if (high > 6.0 && s.quality < 3) return { action: 'up', lowFor: 0, highFor: 0 };
   return { action: null, lowFor: low, highFor: high };
 }
@@ -65,8 +65,10 @@ export function benchTier(initial, avgMs) {
 }
 
 /* Dynamic resolution (M1.7): plain resolution scaling, no TAAU nodes.
-   Tiers 0/1 target 33.3ms, tiers 2/3/4 target 16.7ms (v4 M1.7; M4.4 q4). */
-export const RENDER_SCALE = { MIN: 0.5, MAX: 1.0, STEP: 0.05 };
+   Tiers 0/1 target 33.3ms, tiers 2/3/4 target 16.7ms (v4 M1.7; M4.4 q4).
+   Scale only buys ~10% (perf-ablation2: 0.5 saves ~10.5%); the real
+   frame-rate lever is the tier row itself, so STEP stays coarse. */
+export const RENDER_SCALE = { MIN: 0.5, MAX: 1.0, STEP: 0.1 };
 
 export function scaleTargetMs(quality) {
   return clampQuality(quality) <= 1 ? 33.3 : 16.7;
