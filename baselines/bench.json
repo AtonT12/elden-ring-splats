@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-10",
+  "capturedAt": "2026-12-13",
   "quality": 3,
   "benchFrames": 120,
   "count": 150000,
@@ -9,25 +9,25 @@
   ],
   "renderer": "webgpu google swiftshader",
   "backend": "webgpu",
-  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M4.9 rebrush 2026-12-10 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom DO run at q3).",
+  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M5.7 rebrush 2026-12-13 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom + M5 shader detail at q3 DO run). M5 content (leaf clusters/grass/cloudsea emitters, water surface, cloth anim) is in the 150k cloud; compare vs M4.9 values (latency 1167-1221ms / throughput 646-705ms) as same-machine relative numbers only.",
   "realms": {
     "erdtree": {
-      "latencyMs": 1220.72,
-      "throughputMs": 646.03,
+      "latencyMs": 1189.45,
+      "throughputMs": 666.04,
       "sortMs": 0.06,
-      "genMs": 632
+      "genMs": 571
     },
     "limgrave": {
-      "latencyMs": 1167.43,
-      "throughputMs": 682.32,
+      "latencyMs": 1191.28,
+      "throughputMs": 687.35,
       "sortMs": 0.06,
-      "genMs": 609
+      "genMs": 490
     },
     "caelid": {
-      "latencyMs": 1182.96,
-      "throughputMs": 704.51,
-      "sortMs": 0.06,
-      "genMs": 718
+      "latencyMs": 1186.39,
+      "throughputMs": 676.16,
+      "sortMs": 0.05,
+      "genMs": 715
     }
   }
 }

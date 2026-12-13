@@ -320,7 +320,9 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
   const vNrmW = varyingProperty('vec3', 'vSplatNrmW');
   // vertex（clip 之前）：
   const dView = vec3(offsetPx.x.div(focal.x).mul(depth), offsetPx.y.div(focal.y).mul(depth), float(0)).toVar('detailView');
-  vWorld.assign(p.add(vec3(dot(r0, dView), dot(r1, dView), dot(r2, dView))));
+  vWorld.assign(p.add(r0.mul(dView.x).add(r1.mul(dView.y)).add(r2.mul(dView.z))));
+  /* M5.7 订正（M5.6 探针结论）：逐分量形式 vec3(dot(r0,d),dot(r1,d),dot(r2,d)) 是 R·d
+     而非 Rᵀ·d（右采样误差 ~0.9、z 翻号），只有上面的矢量和形式正确——代码已按此修正。 */
   vDetail.assign(u.uMatDetail.element(mid).mul(u.uDetail));
   vNrmW.assign(Nf);
 ```
