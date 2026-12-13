@@ -702,6 +702,7 @@ var TAU = C.TAU;
         GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35, roughness: 0.38, metalness: 0.35, solid: true },
         CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16, roughness: 0.65 },
         LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12, roughness: 0.55 },
+        LEAF_CLUSTER: { color: '#ffe08a', r: 0.062, a: 0.52, glow: 1.10, roughness: 0.55 },
         MOTE: { color: '#fff2c8', r: 0.040, a: 0.36, glow: 1.50 },
         MIST: { color: '#cba67c', r: 2.3, a: 0.028, noAO: true },
         CLOTH: { color: '#8f322f', r: 0.075, a: 0.94, roughness: 0.88, doubleSided: true },
@@ -773,6 +774,42 @@ var TAU = C.TAU;
               gen.volume(rng, sub[2], g.x + ox, g.y + g.ry * 0.16, g.z + oz,
                 g.rx * 0.48, g.ry * 0.52, g.rz * 0.48,
                 b.push, { mat: 'LEAF' });
+            }
+          } },
+        { name: 'leafClusters', weight: 5, fn: function (b, n, rng) {
+            var groups = b.shared.tree.canopyGroups, sizes = [], i;
+            for (i = 0; i < groups.length; i++) sizes.push(groups[i].rx * groups[i].rz);
+            /* Exact production: alloc distributes whole clusters (per=5), the
+               n%per remainder becomes a partial cluster in the first group. */
+            var per = 5, cq = alloc(sizes, Math.floor(n / per)), sumC = 0;
+            for (i = 0; i < cq.length; i++) sumC += cq[i];
+            var extra = n - per * sumC, d = [0, 0, 0];
+            for (i = 0; i < groups.length; i++) {
+              var g = groups[i], q = cq[i];
+              for (var j = 0; j < q; j++) {
+                dir3(rng, d);
+                var k = 0.70 + rng() * 0.36;
+                var cx = g.x + d[0] * g.rx * k, cy = g.y + d[1] * g.ry * k, cz = g.z + d[2] * g.rz * k;
+                /* 一簇 5 片叶：每片一个 splat，phase = 振幅权重 (0=枝梗 → 1=叶尖) */
+                for (var lf = 0; lf < per; lf++) {
+                  var w = lf / 4;
+                  var ox = (rng() - 0.5) * 0.42, oy = (rng() - 0.5) * 0.30, oz = (rng() - 0.5) * 0.42;
+                  b.push(cx + ox * (0.3 + w), cy + oy * (0.3 + w), cz + oz * (0.3 + w),
+                    d[0], d[1] * 0.6 + 0.4, d[2], 'LEAF_CLUSTER', 0.85 + w * 0.3, 0.75 + w * 0.25, 6, w);
+                }
+              }
+            }
+            if (extra > 0 && groups.length) {
+              var g0 = groups[0];
+              dir3(rng, d);
+              var k0 = 0.70 + rng() * 0.36;
+              var ex0 = g0.x + d[0] * g0.rx * k0, ey0 = g0.y + d[1] * g0.ry * k0, ez0 = g0.z + d[2] * g0.rz * k0;
+              for (var le = 0; le < extra; le++) {
+                var w0 = le / 4;
+                var exx = (rng() - 0.5) * 0.42, eyy = (rng() - 0.5) * 0.30, ezz = (rng() - 0.5) * 0.42;
+                b.push(ex0 + exx * (0.3 + w0), ey0 + eyy * (0.3 + w0), ez0 + ezz * (0.3 + w0),
+                  d[0], d[1] * 0.6 + 0.4, d[2], 'LEAF_CLUSTER', 0.85 + w0 * 0.3, 0.75 + w0 * 0.25, 6, w0);
+              }
             }
           } },
         { name: 'grove', weight: 5, fn: function (b, n, rng) {

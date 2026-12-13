@@ -51,11 +51,21 @@ const COUNT = Number(args.count || 150000);
    exact-quota still passes). First M5.4 measurements (150k quotas):
    banners hole 0.9740, cover 0.0032, speckle 0.0022;
    castle  hole 0.8974, cover 0.0466, speckle 0.0002. Bounds padded below. */
+/* M5.1 (mode-6 leaf clusters, erdtree only):
+     node tests/visual/emitter-cover.mjs --only leafClusters --realm erdtree
+   Clusters sit in canopyGroups (mean y≈16.6, y 8.8..21.9), i.e. above the
+   hero ROI ([0.20,0.28]-[0.80,0.48]) — the pre-existing canopy emitter alone
+   measures the same way (hole 1.0, cover 0.0359), so ROI hole is legitimately
+   1.0 here and the binding constraints are exact-quota (cloned=0), speckle,
+   and the full-frame cover floor (a vanished emitter fails cover).
+   First M5.1 measurements (150k quota): produced=6119=quota, cloned=0,
+   hole 1.0, thin 1.0, mean 0, cover 0.0311, speckle 0. Bounds padded below. */
 const BOUNDS = {
   far: { holeMax: 0.55, speckleMax: 0.02, coverMin: 0.25 },
   cloudsea: { holeMax: 0.75, speckleMax: 0.02, coverMin: 0.12 },
   banners: { holeMax: 0.99, speckleMax: 0.02, coverMin: 0.0015 },
   castle: { holeMax: 0.95, speckleMax: 0.02, coverMin: 0.02 },
+  leafClusters: { holeMax: 1.0, speckleMax: 0.02, coverMin: 0.02 },
 };
 
 const HALF = `
