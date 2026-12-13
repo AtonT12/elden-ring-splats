@@ -240,7 +240,7 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 > **预算精确性**：`alloc(sizes, n)` 的和必须等于 `n`（`alloc` 已保证），内层固定 5 片 → 产出 = `5 × Σcq[i]` ≠ `n`。**改为**：`var per = 5, cq = alloc(sizes, Math.floor(n / per)), extra = n - per * Σcq`（余数补到第一个 group），保证 `produced === n`（budget ±3%）。
 > `dir3(rng, o)` 已存在于 `sdf/index.js`（L36）。
 
-**门禁**：`emitter-cover.mjs --only leafClusters`（ROI hole/thin/mean + speckle）；`budget.test`；`anim.test`；`overdraw.mjs`（叶簇是 class 2，volume meanAlpha 上升）；**整云 `cover.mjs` 3/3 必须仍 PASS**。
+**门禁（方案B·每轮版，按影响裁剪）**：每轮必跑 `npm test`（含 `anim.test` mode 6）+ `lint` + `build` + `budget` + `emitter-cover.mjs --only leafClusters`（ROI hole/thin/mean + speckle）；按影响跑：mode 6 动画类加跑 `taa.mjs` 的 `camera-motion-no-ghost` 一项、`cover.mjs` 单 realm 50k 子集（erdtree）、`capture.mjs` 单 shot 抽查（erdtree-hero，不 `--record`）；叶簇保持 class 2、预期不动 G-buffer mask，`gtao/ssgi/dof` 按 mask 实测影响决定（surfFrac 意外变化才补跑，飘红记已知预期红、收口重标定，不打回当站）；**本轮不跑**整云 `cover.mjs` 3/3、`app-cover` 全矩阵、`capture --record` 9 shot 与 `overdraw` 全链——统一留 M5.7 收口版（§5）。
 
 ---
 
@@ -273,7 +273,7 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 > 同样要**精确产出 `n`**：`alloc(…, Math.floor(n/3))` + 余数补齐；`G.scatter` 的 `maxTries` 兜底保证 tufts 非空（`scatter` L255-289）。
 > 材质：`GRASS`（erdtree `#6f7a45`、limgrave 复用 `WET_GRASS`、caelid `#5b4a36` 枯草），`r: 0.055, a: 0.90, roughness: 0.80`，**不加 solid/doubleSided**（保持 class 2）。
 
-**门禁**：`emitter-cover.mjs --only grass`（**重点看 speckle**：草最易出点状色块）；`budget.test`；整云 `cover.mjs`；`taa.mjs` 的 `camera-motion-no-ghost`（草地动画产生 velocity，验证无鬼影）。
+**门禁（方案B·每轮版，按影响裁剪）**：每轮必跑 `npm test`（含 `anim.test` mode 7）+ `lint` + `build` + `budget` + `emitter-cover.mjs --only grass`（**重点看 speckle**：草最易出点状色块）；按影响跑：mode 7 动画类加跑 `taa.mjs` 的 `camera-motion-no-ghost`（草地动画产生 velocity，验证无鬼影）、`cover.mjs` 单 realm 50k 子集（按本轮改动 realm 取一，erdtree/limgrave 均可）、`capture.mjs` 单 shot 抽查（不 `--record`）；草保持 class 2、预期不动 G-buffer mask，`gtao/ssgi/dof` 按 mask 实测影响决定（意外变化才补跑，飘红记已知预期红、收口重标定）；**本轮不跑**整云 `cover.mjs` 3/3、`app-cover` 全矩阵、`capture --record` 9 shot——统一留 M5.7 收口版（§5）。
 
 ---
 
@@ -304,7 +304,7 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 ```
 > 只在 beauty 与 gbuffer 变体里需要（velocity 变体不关心法线）；`uMatFx` 为 0 的材质整段不执行（`If` 分支）。
 
-**门禁 `tests/visual/water.mjs`（新）**：`water-is-surface`（G-buffer valid 像素里水面区域出现）、`water-metal-enters-ssr`（SSR 信号只落在金属像素，`ssr-metal-only` 语义不变）、`water-ripple-animates`（`animate=1` 两帧着色不同但 `viewMode=3` 深度图不变 → 中心没动）、`water-static-identical`（`animate=0` 与 M4 记录一致）、`cover-ignores-water`（viewMode 4 bit-identical）；同步更新 `gtao.mjs`（`surfFrac` 上升）、`ssgi.mjs`（surface-only 仍成立）、`dof.mjs`。
+**门禁（方案B·每轮版，按影响裁剪）`tests/visual/water.mjs`（新）**：`water-is-surface`（G-buffer valid 像素里水面区域出现）、`water-metal-enters-ssr`（SSR 信号只落在金属像素，`ssr-metal-only` 语义不变）、`water-ripple-animates`（`animate=1` 两帧着色不同但 `viewMode=3` 深度图不变 → 中心没动）、`water-static-identical`（`animate=0` 与 M4 记录一致）、`cover-ignores-water`（viewMode 4 bit-identical）；每轮必跑 `npm test` + `lint` + `build` + `budget` + `emitter-cover.mjs --only water`；**按影响跑（本里程碑动 mask 分布：水面升 class 1 进 G-buffer）**：`gtao.mjs`（`surfFrac` 上升）、`ssgi.mjs`（surface-only 仍成立）、`dof.mjs` 必跑，期望值变化若飘红先记已知预期红、不当站打回，M5.7 收口按最终 class 分布一次重标定；辅以 `cover.mjs` 单 realm 50k 子集与 `capture.mjs` 单 shot 抽查（均 limgrave，不 `--record`）；水面只扰动法线、中心不动，无 velocity 变化，故不加跑 `taa` ghost 一项；**本轮不跑**整云 `cover.mjs` 3/3、`app-cover` 全矩阵、`capture --record` 9 shot——统一留 M5.7 收口版（§5）。
 
 ---
 
@@ -346,12 +346,13 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 > `vCol` 在 fragment 里是 varying（`fragmentNode` 目前只算 alpha）→ 细节要放在 `fragmentNode` 里改 `vCol`（`vec4(vCol, a)`）。`noise2Node` 从 `../../gen/bakeGPU.js` import（已导出）。**M5.6 triplanar 探针先行**（`dev/min.js`）：先只验 `vWorld` 方向（门禁 `detail-world-pos`：把 `vWorld` 直接当颜色输出，与 CPU 侧 splat 中心对照）；**vWorld方向不对就不进M5.6正式**（不落 triplanar/砖缝正式实现，先修 varying 方向或停在探针结论）。探针过后才进下方正式实现。
 > 材质侧：`detail` 字段给 `STONE/STONE_DK/CLIFF/GROUND/CRUST/RUST` 等（`detail: 0.6~1.0`），其余 0。
 
-**门禁 `tests/visual/detail.mjs`（新）**：`detail-off-identical`（`?detail=0` 与 M4 记录 L1=0）、`detail-changes-frame`（开时 finalMean 变化 > 0）、`detail-seams-present`（边缘能量上升）、`detail-world-pos`（探针先行：vWorld方向不对就不进M5.6正式）、`cover-ignores-detail`（viewMode 4 bit-identical）、`detail-tier-gating`（q0/q1/q2 默认关，q3/q4 默认开；`?detail=1` 可强开低档、`?detail=0` 可强关保留）、`no-pageerrors` + 记录开/关帧时间（仍受 §4/§5 的 thr 相对对比与涨幅<10% 约束）。
+**门禁（方案B·每轮版，按影响裁剪）`tests/visual/detail.mjs`（新）**：`detail-off-identical`（`?detail=0` 与 M4 记录 L1=0）、`detail-changes-frame`（开时 finalMean 变化 > 0）、`detail-seams-present`（边缘能量上升）、`detail-world-pos`（探针先行：vWorld方向不对就不进M5.6正式）、`cover-ignores-detail`（viewMode 4 bit-identical）、`detail-tier-gating`（q0/q1/q2 默认关，q3/q4 默认开；`?detail=1` 可强开低档、`?detail=0` 可强关保留）、`no-pageerrors` + 记录开/关帧时间（仍受 §4/§5 的 thr 相对对比与涨幅<10% 约束）；每轮必跑 `npm test` + `lint` + `build` + `budget`（本里程碑无新 emitter，`emitter-cover --only` 不适用）；按影响跑：`capture.mjs` 单 shot 抽查（开 detail 一 shot 目检砖缝，不 `--record`）、`cover.mjs` 单 realm 50k 子集仅作 `cover-ignores-detail` 的辅证（预期不变）；detail 只动 beauty、不动 mask/velocity，故 `gtao/ssgi/dof` 与 `taa` ghost 不跑；**本轮不跑** `capture --record` 9 shot、`app-cover` 全矩阵与收口全链——统一留 M5.7 收口版（§5）。
 
 ---
 
 ### M5.7 收口
 > **帧率预算**：收口门禁（见 §4/§5：q3 真机 <33ms 目标 + SwiftShader thr 相对对比，涨幅<10%）。
+> **门禁（方案B·收口版）**：慢门禁在此一次跑齐（§5 收口版全链：`cover` 3/3、`app-cover` 全矩阵、`capture --record` 9 shot、`bench` 重刷、`taa/aa/dof/ssgi/particles/oit/gtao/fog/overdraw/pixelart` 全链、`backend/ui/bake/smoke`）；中间站记下的已知预期红在此一次重标定（`hash`/`hash2`、`capture` 阈值、`gtao/ssgi/dof/overdraw` 期望按最终 class 分布更新），重标定后全链必须全绿才算收口。
 - `node tests/visual/capture.mjs --record` + **目检三主图**；`baselines/visual/thresholds.json` note 更新。
 - 重录 `baselines/hash.json`（含新 `hash2` 字段）+ `tests/slow/baseline-hash.test.mjs` 扩展断言 `hash2`；`tests/slow/budget.test.mjs` 全绿。
 - `cover.mjs` 3/3、`app-cover`（q2+q3 主口径）、`gtao/fog/overdraw/pixelart/taa/aa/dof/ssgi/particles/oit` 全绿（`gtao`/`ssgi`/`dof`/`overdraw` 的期望值按新 class 分布更新）。
@@ -366,6 +367,8 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 - **假设**：three 0.187.0 不升级；`noise2Node`/`ihashNode` 可从 `src/gen/bakeGPU.js` 导入到 `splatNodes.js`（已导出，import 链只多 `bakeTerms`/`flags`）。
 - **假设（已修订，保帧率优先）**：帧率门禁以 q3 真机为准——`animate=1` hero 镜头 <33ms 为目标；SwiftShader 不设绝对值门禁、只用相对值：改档前后 thr 对比，新增 emitter 后 thr 涨幅<10%（超线先降 count/maxPx 或关高成本项，不放宽门禁）。
 - **决策**：配额硬线——新 emitter 总权重超15%必须先降 count/maxPx，再借预算/调配比；`hash2`/`budget`/`emitter-cover` 口径不动。
+- **决策（方案B·分层门禁，用户已确认）**：M5 推进按两层跑门禁，不再每站跑慢门禁全链——①**每轮版**（§5）：每轮必跑 `npm test`/`lint`/`build` + `budget` + `emitter-cover --only 本轮emitter`；按影响跑：动 mask 分布（surface/volume class 迁移、`surfFrac` 变化）才跑 `gtao/ssgi/dof`，动画类（mode 6/7/8 等产生 velocity 的改动）加跑 `taa` ghost 一项（`camera-motion-no-ghost`），`cover` 只跑单 realm 50k 子集，`capture` 只跑单 shot 抽查（不 `--record`）。②**收口版**（§5）：慢门禁统一留 M5.7 收口一次跑齐——`cover` 3/3、`app-cover` 全矩阵、`capture --record` 9 shot、`bench` 重刷、`taa/aa/dof/ssgi/particles/oit/gtao/fog/overdraw/pixelart` 全链、`backend/ui/bake/smoke`。各里程碑门禁行已按此裁剪（M5.1/M5.2/M5.5/M5.6 见 §3 对应「门禁（方案B·每轮版…）」行）。
+- **决策（方案B·预期红标记法）**：中间站阈值飘红若由本里程碑有意内容变更引起（新 emitter 稀释配额、class 分布迁移、`hash`/`hash2` 变化等），记为**已知预期红**（在 HANDOFF「已知问题」与门禁现状记：门禁名、期望 vs 实测、归属里程碑、收口重标定动作），**中间站不打回、不当站改阈值或重录基线**，M5.7 收口一次重标定；非预期红（页面错误/崩溃、与本里程碑改动无关的回归、`bit-identical` 类断言被意外打破）仍当站修，不得借方案B豁免。门禁阈值本身仍不动（收口重标定除外）。
 - **决策**：不加 `?m5` 内容开关（v4 无此要求）；只加渲染期开关 `?detail=0|1`（不进 `cacheKey`）。
 - **决策**：水面只做 limgrave（其它 realm 无水）；草地/叶簇按 realm 分别给材质。
 - **决策**：云海/山脊走 emitter（class 0），不动 `skyNode.js`。
@@ -373,22 +376,51 @@ erdtree `banners` emitter 改用 `{ mat: 'CLOTH', anim: 8, phase: 'v' }`（`v=0`
 
 ---
 
-## 5. 验证命令
+## 5. 验证命令（方案B：每轮版 + 收口版）
+
+### 5.1 每轮版（每个里程碑站必跑）
 
 ```
 npm test && npm run lint && npm run build
-npm run test:slow                      # 150k hash（含 hash2）+ 75k budget（±3%）
-node tests/visual/emitter-cover.mjs [--only leafClusters,grass,far,cloudsea,banners,water]
-node tests/visual/water.mjs            # M5.5
-node tests/visual/detail.mjs           # M5.6
-node tests/visual/cover.mjs            # §2 主门禁（阈值不动）
-npm run app-cover [--realm R] [--counts ..] [--quality 0,1,2,3]
+node --test tests/slow/budget.test.mjs # 每轮必跑：75k budget（±3%）
+node tests/visual/emitter-cover.mjs --only <本轮emitter>  # 如 leafClusters / grass / far,cloudsea / banners / water
+node tests/visual/water.mjs            # M5.5 本轮专属（仅本里程碑）
+node tests/visual/detail.mjs           # M5.6 本轮专属（仅本里程碑）
+```
+
+按影响跑（命中才跑，不命中不跑全链）：
+
+```
+# 动 mask 分布（surface/volume class 迁移、surfFrac 变化，如 M5.5 水面升 surface）才跑：
+node tests/visual/gtao.mjs && node tests/visual/ssgi.mjs && node tests/visual/dof.mjs
+# 动画类（mode 6/7/8 等产生 velocity 的改动）加跑 taa ghost 一项：
+node tests/visual/taa.mjs              # camera-motion-no-ghost
+# cover 只跑单 realm 50k 子集：
+node tests/visual/cover.mjs --realm <R> --counts 50000
+# capture 只跑单 shot 抽查（不 --record、不重录阈值）：
+node tests/visual/capture.mjs --shot <S>
+```
+
+**已知预期红标记法（每轮版）**：中间站某门禁阈值飘红，若由本里程碑有意内容变更引起，记为已知预期红——在 `.plan/HANDOFF.md` 记门禁名、期望 vs 实测、归属里程碑、收口重标定动作；不打回当站、不当站改阈值/重录基线，收口一次重标定。`hash`/`hash2` 变化同法处理：中间站不重录 `baselines/hash.json`（`test:slow` 的 baseline-hash 断言因此飘红属预期红），M5.7 收口重录后恢复。非预期红（崩溃、页面错误、无关回归、`bit-identical` 意外被破）仍当站修。
+
+### 5.2 收口版（M5.7 一次跑齐，慢门禁全链）
+
+```
+npm test && npm run lint && npm run build
+npm run test:slow                      # 重录后 150k hash（含 hash2）+ 75k budget（±3%）
+node tests/visual/emitter-cover.mjs --only leafClusters,grass,far,cloudsea,banners,water
+node tests/visual/water.mjs            # M5.5 专属复跑
+node tests/visual/detail.mjs           # M5.6 专属复跑
+node tests/visual/cover.mjs            # §2 主门禁 3/3（阈值不动，收口重标定以最终分布为准）
+npm run app-cover [--realm R] [--counts ..] [--quality 0,1,2,3]  # 全矩阵
 node tests/visual/gtao.mjs && node tests/visual/fog.mjs && node tests/visual/overdraw.mjs && node tests/visual/pixelart.mjs
 node tests/visual/taa.mjs && node tests/visual/aa.mjs && node tests/visual/dof.mjs && node tests/visual/ssgi.mjs && node tests/visual/particles.mjs && node tests/visual/oit.mjs
-node tests/visual/capture.mjs --record # 收口重录 + 目检
-# 改档前后thr对比 + q3帧率门禁：q3 animate=1 hero镜头<33ms（真机目标）；SwiftShader用相对值（改档前后thr对比，新增emitter后thr涨幅<10%）
+node tests/visual/capture.mjs --record # 9 shot 收口重录 + 目检三主图
+# bench 重刷 + 改档前后thr对比 + q3帧率门禁：q3 animate=1 hero镜头<33ms（真机目标）；SwiftShader用相对值（改档前后thr对比，新增emitter后thr涨幅<10%）
 npm run backend-check && npm run ui-check && node tests/visual/bake-smoke.mjs && node tests/visual/bake-compare.mjs && node tests/visual/smoke-app.mjs
 ```
+
+收口完成后更新基线（`baselines/hash.json` 含 `hash2`、`baselines/visual/thresholds.json`、`baselines/bench.json`）并把中间站全部已知预期红一次重标定销账；收口版全链全绿才算 M5.7 完成。
 
 ---
 
