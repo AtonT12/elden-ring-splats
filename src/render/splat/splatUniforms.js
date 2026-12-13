@@ -72,6 +72,13 @@ export function createSplatUniforms() {
        evaluated per splat in the vertex node. */
     uMatPass: uniformArray(new Float32Array(MAX_MATERIALS).fill(-1), 'float'),
     uMatFar: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    /* M5 per-material effect id (0 none, 1 water ripple) + shader detail
+       amount, both float arrays (vec4 uniformArray reads back zeros on
+       SwiftShader — see the uMatA note). uDetail is the global tier/?
+       detail gate multiplied against uMatDetail in later stages. */
+    uMatFx: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    uMatDetail: uniformArray(new Float32Array(MAX_MATERIALS), 'float'),
+    uDetail: uniform(0),
     /* Dev-only draw-class filter (-1 = off). Used by tests/visual/overdraw.mjs
        to measure per-class overdraw before deciding on the three-class draw
        (v4 M3). The classification only runs while a filter is active. */
@@ -98,7 +105,10 @@ export function setSceneUniforms(u, p) {
 export function setMaterialUniforms(u, table) {
   const a = u.uMatA.array, s = u.uSolid.array, d = u.uDbl.array;
   const p = u.uMatPass.array, f = u.uMatFar.array;
+  const fx = u.uMatFx ? u.uMatFx.array : null, dt = u.uMatDetail ? u.uMatDetail.array : null;
   a.fill(0); s.fill(0); d.fill(0); p.fill(-1); f.fill(0);
+  if (fx) fx.fill(0);
+  if (dt) dt.fill(0);
   if (!table) return;
   const n = Math.min(MAX_MATERIALS, table.list.length);
   for (let i = 0; i < n; i++) {
@@ -111,5 +121,7 @@ export function setMaterialUniforms(u, table) {
     const rec = table.list[i];
     if (rec.pass !== undefined && rec.pass !== null) p[i] = rec.pass;
     f[i] = (rec.key || '').indexOf('FAR') === 0 ? 1 : 0;
+    if (fx) fx[i] = rec.fx || 0;
+    if (dt) dt[i] = rec.detail || 0;
   }
 }

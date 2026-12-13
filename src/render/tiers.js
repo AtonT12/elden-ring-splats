@@ -10,14 +10,15 @@
    M4.4 adds tier 4 Ascended (q4 only via ?quality=4 or the UI seg — the
    auto reducers below never raise to 4) plus the M4 pass knobs it will gate:
    dof2/ssgi/ssr flags and the GPU particle budget. M4.4 only exposes the
-   numbers; the passes themselves land in M4.5–M4.7. */
+   numbers; the passes themselves land in M4.5–M4.7.
+   M5.0 adds detail (shader-detail gate: q0/q1/q2 = 0, q3/q4 = 1). */
 
 export var TIERS = [
-  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00, sortHz: 8, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 0 },
-  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05, sortHz: 10, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 2000 },
-  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15, gbuf: 1, gbufScale: 0.5, aoSamples: 4, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 'taau', dof2: 0, ssgi: 0, ssr: 0, particles: 6000 },
-  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20, gbuf: 1, gbufScale: 0.5, aoSamples: 6, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 12, bloomMip: 1, taa: 'traa', dof2: 0, ssgi: 0, ssr: 0, particles: 12000 },
-  { w: 2560, h: 1440, maxPx: 64, dof: 1.50, bloom: 0.14, sortHz: 30, gbuf: 1, gbufScale: 1.0, aoSamples: 16, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 32, bloomMip: 1, taa: 'traa', dof2: 1, ssgi: 1, ssr: 1, particles: 20000 }
+  { w: 640, h: 360, maxPx: 20, dof: 0.00, bloom: 0.00, sortHz: 8, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 0, detail: 0 },
+  { w: 960, h: 540, maxPx: 26, dof: 0.70, bloom: 0.05, sortHz: 10, gbuf: 0, gbufScale: 0.5, aoSamples: 0, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 0, dof2: 0, ssgi: 0, ssr: 0, particles: 2000, detail: 0 },
+  { w: 1280, h: 720, maxPx: 34, dof: 1.15, bloom: 0.10, sortHz: 15, gbuf: 1, gbufScale: 0.5, aoSamples: 4, aoRadius: 1.2, aoScale: 1.25, fog: 0, fogSteps: 0, bloomMip: 0, taa: 'taau', dof2: 0, ssgi: 0, ssr: 0, particles: 6000, detail: 0 },
+  { w: 1600, h: 900, maxPx: 42, dof: 1.50, bloom: 0.14, sortHz: 20, gbuf: 1, gbufScale: 0.5, aoSamples: 6, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 12, bloomMip: 1, taa: 'traa', dof2: 0, ssgi: 0, ssr: 0, particles: 12000, detail: 1 },
+  { w: 2560, h: 1440, maxPx: 64, dof: 1.50, bloom: 0.14, sortHz: 30, gbuf: 1, gbufScale: 1.0, aoSamples: 16, aoRadius: 1.2, aoScale: 1.25, fog: 1, fogSteps: 32, bloomMip: 1, taa: 'traa', dof2: 1, ssgi: 1, ssr: 1, particles: 20000, detail: 1 }
 ];
 for (const row of TIERS) Object.freeze(row);
 Object.freeze(TIERS);

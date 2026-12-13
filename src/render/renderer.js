@@ -125,7 +125,10 @@ export async function init(canvas, opts = {}) {
          any other number = that count. R.setParticles({kind,count}) is the
          imperative form. Cover/bench/selftest force 0 in main.js, and
          viewMode > 0 / static frames never run them (cover bit-identical). */
-      particles: undefined, particleKind: 'rain'
+      particles: undefined, particleKind: 'rain',
+      /* M5.0 shader detail: detail undefined = follow the tier (spec.detail,
+         q3/q4 on), 0/1 forces. Pushed to u.uDetail every draw. */
+      detail: undefined
     },
     features: { dof: 1, bloom: 1 },
     renderer: adapterName,
@@ -464,6 +467,11 @@ export async function init(canvas, opts = {}) {
     /* M3 screen-space AO: tier decides unless ?gbuf forces it. Sample count is
        baked into the GTAO shader, so only push it when it actually changes. */
     const spec = R.qualitySpec(R.quality);
+    /* M5.0 shader detail gate: opts.detail 0/1 forces, undefined follows
+       the tier (spec.detail). Pushed every frame so a tier switch or a
+       ?detail= override takes effect on the next draw. */
+    u.uDetail.value = (R.opts.detail === 0 || R.opts.detail === 1)
+      ? R.opts.detail : (spec.detail ? 1 : 0);
     /* WebGL2 fallback has no compute and a CPU sort: keep the G-buffer off
        there unless ?gbuf=1 explicitly forces it (M1.8 policy). */
     const forced = R.opts.gbuffer === 1;

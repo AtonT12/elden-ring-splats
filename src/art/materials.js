@@ -33,6 +33,8 @@
         erosion: clamp(src.erosion, 0, 1, 0),
         solid: !!src.solid,
         doubleSided: !!src.doubleSided,
+        fx: clamp(src.fx, 0, 1, 0),
+        detail: clamp(src.detail, 0, 1, 0),
         pass: src.pass === undefined ? undefined : src.pass
       };
       params[i * 4] = rec.roughness;

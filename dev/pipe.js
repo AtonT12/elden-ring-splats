@@ -117,6 +117,10 @@ if (q.get('particlesN') !== null && R.setParticles) {
   const pk = (q.get('particles') === 'rain' || q.get('particles') === 'ember' || q.get('particles') === 'dust') ? q.get('particles') : 'rain';
   R.setParticles({ kind: pk, count: num('particlesN', 0) });
 }
+/* M5.0 shader detail override: ?detail=0|1 forces the gate (default:
+   follow the tier, R.opts.detail stays undefined). */
+if (q.get('detail') === '0') R.opts.detail = 0;
+else if (q.get('detail') === '1') R.opts.detail = 1;
 /* pixel-art path (M1 欠账): ?pa=1&dith=0.6 */
 R.opts.pixelArt = q.get('pa') === '1' ? 1 : 0;
 R.opts.dither = R.opts.pixelArt ? num('dith', 0.6) : 0;

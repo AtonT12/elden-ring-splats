@@ -7,6 +7,7 @@ import { normalize } from '../art/materials.js';
 import { localRng } from '../art/geometry.js';
 import { HA, AO_W, SUN_T } from './bakeTerms.js';
 import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
+import { animCPU } from './anim.js';
 
   function makeCloud(cap) {
     var B = {
@@ -208,26 +209,9 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
   }
 
   function sortPosition(cloud, i, time, animate) {
-    var x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
-    if (!animate) return [x, y, z];
-    var mode = Math.round(cloud.ani[i] || 0), ph = cloud.pha[i] || 0;
-    function fract(v) { return v - Math.floor(v); }
-    function mod(a, b) { return a - b * Math.floor(a / b); }
-    if (mode === 1) {
-      y += fract(time * 0.045 + ph * 0.159) * 5.0 - 1.0;
-      x += Math.sin(time * 0.5 + ph) * 0.16;
-      z += Math.cos(time * 0.43 + ph * 1.7) * 0.16;
-    } else if (mode === 2) {
-      y = mod(x * 0 + y - time * 11.0 + ph * 4.0, 16.0);
-    } else if (mode === 3) {
-      y -= mod(time * 0.55 + ph * 1.3, 2.2);
-      x += Math.sin(time * 0.7 + ph) * 0.22;
-    } else if (mode === 4) {
-      x += Math.sin(time * 1.7 + y * 2.0 + ph) * 0.07;
-    } else if (mode === 5) {
-      y += Math.sin(time * 0.8 + ph) * 0.14;
-    }
-    return [x, y, z];
+    var out = [cloud.pos[i * 3], cloud.pos[i * 3 + 1], cloud.pos[i * 3 + 2]];
+    if (!animate) return out;
+    return animCPU(cloud, i, time, out);
   }
 
   function hashCloud(B) {
@@ -257,6 +241,21 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
     for (var i = 0; i < B.count; i++) {
       h ^= Math.round(B.rad[i] * 10000) | 0;
       h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  }
+
+  /* M5 hash2 (v4 §2): FNV-1a over rad/alp/ao/ori/ani/pha, same quantisation
+     and mixing as digestRad. Additive only — hash/radHash are untouched. */
+  function digestExtra(B) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < B.count; i++) {
+      h ^= Math.round(B.rad[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
+      h ^= Math.round(B.alp[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
+      h ^= Math.round(B.ao[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
+      h ^= Math.round(B.ori[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
+      h ^= Math.round(B.ani[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
+      h ^= Math.round(B.pha[i] * 10000) | 0; h = Math.imul(h, 0x01000193);
     }
     return (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
   }
@@ -305,6 +304,16 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
     }
 
     var qs = quotas(scene.emit, target);
+    if (opts && (Array.isArray(opts.only) || typeof opts.only === 'string') &&
+        (Array.isArray(opts.only) ? opts.only.length : opts.only.length)) {
+      /* Emitter-only gates: give quota only to the named emitters, force the
+         rest to 0. Emitter order and per-emitter RNG seeding are unchanged
+         (a zero-quota emitter is simply skipped by runEmitter). */
+      var onlyList = Array.isArray(opts.only) ? opts.only : [opts.only];
+      for (var qi = 0; qi < qs.length; qi++) {
+        if (onlyList.indexOf(scene.emit[qi].name) < 0) qs[qi] = 0;
+      }
+    }
 
     function runEmitter(em) {
       var e = scene.emit[em];
@@ -374,6 +383,7 @@ import { bakeLight, finishPoint, surfaceKey } from './bakeCPU.js';
 
       B.hash = hashCloud(B);
       B.radHash = digestRad(B);
+      B.hash2 = digestExtra(B);
       return B;
     }
 
