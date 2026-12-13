@@ -702,7 +702,8 @@ var TAU = C.TAU;
         BANNER: { color: '#7e2b2a', r: 0.075, a: 0.94, doubleSided: true },
         WINDOW: { color: '#ffdc9c', r: 0.052, a: 0.62, glow: 1.65 },
         FAR: { color: '#5c4756', r: 0.92, a: 0.48, noAO: true },
-        FAR_DEEP: { color: '#3f3040', r: 1.25, a: 0.36, noAO: true }
+        FAR_DEEP: { color: '#3f3040', r: 1.25, a: 0.36, noAO: true },
+        FAR_CLOUD: { color: '#7d5f6d', r: 3.4, a: 0.05, noAO: true }
       },
       emit: [
         { name: 'ground', weight: 22, shadow: true, fn: function (b, n, rng) {
@@ -948,9 +949,19 @@ var TAU = C.TAU;
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (flags.far === false) return;
-            var q = alloc([0.55, 0.45], n);
-            gen.farRidge(rng, q[0], 56, -13, 25, 16, 219, b.push, { mat: 'FAR' });
-            gen.farRidge(rng, q[1], 86, -17, 38, 24, 409, b.push, { mat: 'FAR_DEEP' });
+            var q = alloc([0.34, 0.26, 0.22, 0.18], n);
+            gen.farRidge(rng, q[0], 44, -12, 20, 12, 219, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[1], 56, -13, 25, 16, 331, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[2], 74, -16, 32, 20, 409, b.push, { mat: 'FAR_DEEP' });
+            gen.farRidge(rng, q[3], 96, -19, 42, 26, 517, b.push, { mat: 'FAR_DEEP' });
+          } },
+        { name: 'cloudsea', weight: 3, fn: function (b, n, rng) {
+            if (flags.far === false) return;
+            for (var i = 0; i < n; i++) {
+              var a = rng() * TAU, r = 26 + Math.pow(rng(), 0.7) * 70;
+              var y = -7.5 + (rng() - 0.5) * 2.6 + 1.8 * C.noise2(Math.cos(a) * 2.1, Math.sin(a) * 2.1, 613);
+              b.push(Math.cos(a) * r, y, Math.sin(a) * r, 0, 1, 0, 'FAR_CLOUD', 1, 1);
+            }
           } },
         { name: 'motes', weight: 2, fn: function (b, n, rng) {
             var q = alloc([0.54, 0.34, 0.12], n), i, a, r, y;
@@ -1179,7 +1190,8 @@ var TAU = C.TAU;
         MUD: { color: '#4a4438', r: 0.142, a: 0.98, vary: 1, nJit: 0.15, wetness: 0.72, roughness: 0.58, solid: true },
         WET_GRASS: { color: '#3f5a44', r: 0.055, a: 0.90, nJit: 0.08, wetness: 0.60, roughness: 0.80 },
         FAR: { color: '#3f5558', r: 0.96, a: 0.48, noAO: true },
-        FAR_DEEP: { color: '#2a3c40', r: 1.28, a: 0.36, noAO: true }
+        FAR_DEEP: { color: '#2a3c40', r: 1.28, a: 0.36, noAO: true },
+        FAR_CLOUD: { color: '#6d8a8d', r: 3.4, a: 0.05, noAO: true }
       },
       emit: [
         { name: 'ground', weight: 24, shadow: true, fn: function (b, n, rng) {
@@ -1482,9 +1494,19 @@ var TAU = C.TAU;
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (flags.far === false) return;
-            var q = alloc([0.55, 0.45], n);
-            gen.farRidge(rng, q[0], 56, -14, 25, 18, 219, b.push, { mat: 'FAR' });
-            gen.farRidge(rng, q[1], 86, -18, 38, 24, 377, b.push, { mat: 'FAR_DEEP' });
+            var q = alloc([0.34, 0.26, 0.22, 0.18], n);
+            gen.farRidge(rng, q[0], 44, -12, 20, 12, 219, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[1], 56, -13, 25, 16, 331, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[2], 74, -16, 32, 20, 409, b.push, { mat: 'FAR_DEEP' });
+            gen.farRidge(rng, q[3], 96, -19, 42, 26, 517, b.push, { mat: 'FAR_DEEP' });
+          } },
+        { name: 'cloudsea', weight: 3, fn: function (b, n, rng) {
+            if (flags.far === false) return;
+            for (var i = 0; i < n; i++) {
+              var a = rng() * TAU, r = 26 + Math.pow(rng(), 0.7) * 70;
+              var y = -7.5 + (rng() - 0.5) * 2.6 + 1.8 * C.noise2(Math.cos(a) * 2.1, Math.sin(a) * 2.1, 613);
+              b.push(Math.cos(a) * r, y, Math.sin(a) * r, 0, 1, 0, 'FAR_CLOUD', 1, 1);
+            }
           } },
         { name: 'rain', weight: 7, fn: function (b, n, rng) {
             var q = alloc([0.66, 0.24, 0.10], n), i;
@@ -1732,7 +1754,8 @@ var TAU = C.TAU;
         CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.22, roughness: 0.97, wetness: 0.04, solid: true },
         HAZE: { color: '#6e2a20', r: 2.0, a: 0.022, noAO: true },
         FAR: { color: '#5c2a24', r: 0.96, a: 0.48, noAO: true },
-        FAR_DEEP: { color: '#3f1a18', r: 1.28, a: 0.36, noAO: true }
+        FAR_DEEP: { color: '#3f1a18', r: 1.28, a: 0.36, noAO: true },
+        FAR_CLOUD: { color: '#7a463c', r: 3.4, a: 0.05, noAO: true }
       },
       emit: [
         { name: 'ground', weight: 23, shadow: true, fn: function (b, n, rng) {
@@ -1906,9 +1929,19 @@ var TAU = C.TAU;
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (flags.far === false) return;
-            var q = alloc([0.55, 0.45], n);
-            gen.farRidge(rng, q[0], 54, -14, 25, 18, 219, b.push, { mat: 'FAR' });
-            gen.farRidge(rng, q[1], 84, -18, 38, 24, 431, b.push, { mat: 'FAR_DEEP' });
+            var q = alloc([0.34, 0.26, 0.22, 0.18], n);
+            gen.farRidge(rng, q[0], 44, -12, 20, 12, 219, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[1], 56, -13, 25, 16, 331, b.push, { mat: 'FAR' });
+            gen.farRidge(rng, q[2], 74, -16, 32, 20, 409, b.push, { mat: 'FAR_DEEP' });
+            gen.farRidge(rng, q[3], 96, -19, 42, 26, 517, b.push, { mat: 'FAR_DEEP' });
+          } },
+        { name: 'cloudsea', weight: 3, fn: function (b, n, rng) {
+            if (flags.far === false) return;
+            for (var i = 0; i < n; i++) {
+              var a = rng() * TAU, r = 26 + Math.pow(rng(), 0.7) * 70;
+              var y = -7.5 + (rng() - 0.5) * 2.6 + 1.8 * C.noise2(Math.cos(a) * 2.1, Math.sin(a) * 2.1, 613);
+              b.push(Math.cos(a) * r, y, Math.sin(a) * r, 0, 1, 0, 'FAR_CLOUD', 1, 1);
+            }
           } },
         { name: 'ash', weight: 5, fn: function (b, n, rng) {
             var q = alloc([0.72, 0.20, 0.08], n), i;
@@ -1983,7 +2016,7 @@ var TAU = C.TAU;
     path: 'terrain', water: 'terrain',
     stones: 'dressing', pines: 'dressing', banners: 'dressing', rot: 'dressing', rubble: 'dressing',
     grove: 'dressing', wetland: 'terrain', washed: 'dressing',
-    far: 'background', rain: 'atmosphere', motes: 'atmosphere', ash: 'atmosphere'
+    far: 'background', cloudsea: 'background', rain: 'atmosphere', motes: 'atmosphere', ash: 'atmosphere'
   };
   var heroMin = {
     roots: 120, trunk: 120, boughs: 120, canopy: 120,
