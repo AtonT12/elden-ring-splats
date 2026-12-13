@@ -7,9 +7,11 @@ import {
   cameraViewport, cameraNear, cameraFar, highpModelViewMatrix,
   vec2, vec3, vec4, float, int,
   dot, exp, sqrt, min, max, atan, cos, sin, mix, clamp, pow, fract, normalize, smoothstep,
+  abs, floor,
   EPSILON
 } from 'three/tsl';
 import { animCenterNode } from '../../gen/animNode.js';
+import { noise2Node } from '../../gen/bakeGPU.js';
 import { covarianceFromNormal } from './covariance.js';
 import { kernelAlphaNode } from './kernel.js';
 
@@ -26,6 +28,13 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
      the third MRT attachment, kept in lockstep with the beauty GGX below. */
   const vRough = varyingProperty('float', 'vSplatRough');
   const vMetal = varyingProperty('float', 'vSplatMetal');
+  /* M5.6 shader-detail varyings (beauty variant only): per-fragment world
+     position reconstructed from the splat centre plus the quad's pixel
+     offset un-projected at the centre depth, the per-material detail
+     amount (uMatDetail * uDetail gate), and the world shading normal. */
+  const vWorld = varyingProperty('vec3', 'vSplatWorld');
+  const vDetail = varyingProperty('float', 'vSplatDetail');
+  const vNrmW = varyingProperty('vec3', 'vSplatNrmW');
   const isGBuffer = variant === 'gbuffer';
   const isVelocity = variant === 'velocity';
 
@@ -233,6 +242,22 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     // Build-time A/B: `legacy` is a plain JS boolean, so only the chosen
     // branch is wired into the graph (unreferenced TSL nodes are pruned).
     const offsetPxSel = legacy ? offsetPxLegacy : offsetPx;
+    /* ---- M5.6 world position: the quad offset in pixels (right/up) back
+       to view space at the centre depth, then view->world with the
+       transpose map p + r0*dView.x + r1*dView.y + r2*dView.z (r0/r1/r2 are
+       the view-matrix rows = camera right/up/back in world).
+       Probe finding (dev/min.js ?detail=1, detail-world-pos): the
+       componentwise form vec3(dot(r0,d), dot(r1,d), dot(r2,d)) applies R
+       instead of R^T (right-sample error ~0.9, z flipped vs the oracle);
+       only the vector-sum form above is correct. Do not rewrite this as
+       per-component dots without re-running the oracle. ---- */
+    if (!isGBuffer && !isVelocity) {
+      const dView = vec3(offsetPxSel.x.div(focal.x).mul(depth),
+        offsetPxSel.y.div(focal.y).mul(depth), float(0)).toVar('detailDView');
+      vWorld.assign(p.add(r0.mul(dView.x).add(r1.mul(dView.y)).add(r2.mul(dView.z))));
+      vDetail.assign(u.uMatDetail.element(mid).mul(u.uDetail));
+      vNrmW.assign(Nf);
+    }
     const offsetNdc = offsetPxSel.mul(2).div(cameraViewport.zw).toVar('offsetNdc');
     const clip = centerClip.add(vec4(offsetNdc.mul(centerClip.w), 0, 0)).toVar('clip');
 
@@ -323,6 +348,11 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
       col.assign(vec3(Dp.y));
     }).ElseIf(u.uViewMode.equal(3), () => {
       col.assign(vec3(fract(depth.mul(0.08))));
+    }).ElseIf(u.uViewMode.equal(5), () => {
+      /* M5.6 probe/debug view: encoded world position so tests can read
+         vWorld back and compare it against CPU-projected splat centres
+         (detail-world-pos). Not a beauty path. */
+      col.assign(vWorld.mul(0.04).add(0.5));
     });
     }
 
@@ -374,7 +404,35 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
       : hard;
     const a = select(u.uSplatView.equal(1), hardUse, kUse).mul(vAlpha).toVar('alpha');
     If(a.lessThan(0.010), () => { Discard(); });
-    return vec4(vCol, a);
+    /* ---- M5.6 shader detail (beauty variant only, built into this graph;
+       gbuffer/velocity graphs never contain it): world-space triplanar
+       value noise + brick seams, scaled per material by vDetail
+       (uMatDetail * uDetail tier/?detail gate from the vertex stage).
+       viewMode>0 (debug views incl. cover=4 and the probe view 5) bypasses
+       it entirely, so cover/depth/normal frames stay bit-identical.
+       noise2Node is the bakeGPU bit-exact value noise — no third copy. ---- */
+    let outCol = vCol;
+    if (!isGBuffer && !isVelocity) {
+      const detCol = vCol.toVar('detailCol');
+      If(u.uViewMode.equal(0).and(vDetail.greaterThan(0.001)), () => {
+        const dw = vWorld;
+        const tri = abs(vNrmW);
+        const tw = tri.div(max(tri.x.add(tri.y).add(tri.z), float(0.0001))).toVar('detTw');
+        const nXY = noise2Node(dw.x.mul(3.1), dw.y.mul(3.1), 911);
+        const nYZ = noise2Node(dw.y.mul(3.1), dw.z.mul(3.1), 912);
+        const nZX = noise2Node(dw.z.mul(3.1), dw.x.mul(3.1), 913);
+        const dn = nXY.mul(tw.z).add(nYZ.mul(tw.x)).add(nZX.mul(tw.y)).toVar('detNoise');
+        const row = floor(dw.y.mul(2.4));
+        const seam = smoothstep(0.42, 0.5, abs(fract(dw.y.mul(2.4)).sub(0.5))).toVar('detSeam');
+        const brick = smoothstep(0.44, 0.5,
+          abs(fract(dw.x.add(dw.z).mul(1.3).add(row.mul(0.5))).sub(0.5))).toVar('detBrick');
+        const detK = float(1).sub(seam.max(brick).mul(0.42))
+          .mul(float(0.86).add(dn.mul(0.28))).toVar('detK');
+        detCol.assign(detCol.mul(mix(float(1), detK, vDetail)));
+      });
+      outCol = detCol;
+    }
+    return vec4(outCol, a);
   })();
 
   /* G-buffer outputs (M3): the pass renders with renderer.setMRT(), so the
@@ -419,7 +477,7 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     fragmentNode,
     gbuffer,
     velocity,
-    varyings: { vUv, vCol, vAlpha, vNrmView, vDepthP, vVel, vRough, vMetal }
+    varyings: { vUv, vCol, vAlpha, vNrmView, vDepthP, vVel, vRough, vMetal, vWorld, vDetail, vNrmW }
   };
 }
 

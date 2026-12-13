@@ -1,6 +1,6 @@
 /* Bisection page: which node feature breaks the WGSL "empty struct" error? */
 import * as THREE from 'three/webgpu';
-import { Fn, If, Discard, select, varyingProperty, uniform, uniformArray, vec2, vec3, vec4, float, int, dot, exp, sqrt, min, max, mix, clamp, pow, instanceIndex, positionGeometry } from 'three/tsl';
+import { Fn, If, Discard, select, varyingProperty, uniform, uniformArray, storage, vec2, vec3, vec4, float, int, dot, exp, sqrt, min, max, mix, clamp, pow, instanceIndex, positionGeometry } from 'three/tsl';
 
 const out = { cases: {}, errors: [] };
 window.__min = out;
@@ -852,8 +852,172 @@ await runCase('mrtNodePlusColor', () => {
   return quad(mat);
 });
 
+/* ---- M5.6 detail probe (?detail=1): synthetic splats with KNOWN centres
+   through the REAL splatNodes beauty vertex (viewMode 5 encodes vWorld as
+   rgb = world*0.04 + 0.5). The oracle un-projects each sampled RT pixel
+   (centre / +24px right / +24px up) onto the splat-centre view plane with
+   plain three math, so a mirrored, offset or zero vWorld shows up as a
+   large component error. tests/visual/detail.mjs asserts on __detail. ---- */
+async function runDetailProbe(renderer) {
+  const { createSplatNodes } = await import('../src/render/splat/splatNodes.js');
+  const { createSplatBuffers, fillSplatBuffers } = await import('../src/render/splat/splatBuffers.js');
+  const { createSplatGeometry, createSplatMaterial } = await import('../src/render/splat/splatMaterial.js');
+  const { createSplatUniforms } = await import('../src/render/splat/splatUniforms.js');
+  const W = 320, H = 240;
+  const results = { items: {}, errors: [] };
+  window.__detail = results;
+  const say = (s) => console.log('[detail-probe] ' + s);
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H, false);
+  renderer.autoClear = false;
+
+  const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, 100);
+  cam.position.set(7, 3.5, 9);
+  cam.lookAt(0, 0.5, 0);
+  cam.updateMatrixWorld();
+  cam.updateProjectionMatrix();
+  const fwd = cam.getWorldDirection(new THREE.Vector3()).normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const upv = new THREE.Vector3().crossVectors(right, fwd).normalize();
+  const T0 = new THREE.Vector3(0, 0.5, 0);
+  const grid = [
+    { a: -1.9, b: -1.1, c: 0.5, tx: -0.3, ty: 0.2 },
+    { a: 1.7, b: -0.7, c: -0.4, tx: 0.4, ty: -0.1 },
+    { a: -0.6, b: 1.8, c: -0.8, tx: 0.1, ty: 0.5 },
+    { a: 1.4, b: 1.5, c: 0.8, tx: -0.5, ty: -0.3 }
+  ];
+  const N = grid.length;
+  const centers = grid.map((g) => T0.clone()
+    .addScaledVector(right, g.a).addScaledVector(upv, g.b).addScaledVector(fwd, g.c));
+  const cloud = {
+    count: N,
+    pos: new Float32Array(N * 3), nor: new Float32Array(N * 3), col: new Float32Array(N * 3),
+    alp: new Float32Array(N), rad: new Float32Array(N), ani: new Float32Array(N),
+    pha: new Float32Array(N), ao: new Float32Array(N), ori: new Float32Array(N), mat: new Float32Array(N)
+  };
+  centers.forEach((c, i) => {
+    cloud.pos.set([c.x, c.y, c.z], i * 3);
+    const n = new THREE.Vector3().copy(fwd).negate()
+      .addScaledVector(right, grid[i].tx).addScaledVector(upv, grid[i].ty).normalize();
+    cloud.nor.set([n.x, n.y, n.z], i * 3);
+    cloud.col.set([0.5, 0.4, 0.3], i * 3);
+    cloud.alp[i] = 1; cloud.rad[i] = 1.1; cloud.ani[i] = 0; cloud.pha[i] = 0;
+    cloud.ao[i] = 1; cloud.ori[i] = 0.7; cloud.mat[i] = 0;
+  });
+
+  const u = createSplatUniforms();
+  u.uViewMode.value = 5;      /* encoded-vWorld debug view */
+  u.uAnimate.value = 0;
+  u.uDetail.value = 1;
+  u.uMatDetail.array[0] = 1;
+  u.uJit.value.set(0, 0);
+
+  const buffers = createSplatBuffers(N);
+  fillSplatBuffers(buffers, cloud);
+  const orderAttr = new THREE.StorageBufferAttribute(new Uint32Array([0, 1, 2, 3]), 1);
+  const orderRead = storage(orderAttr, 'uint', N).toReadOnly();
+  const nodes = createSplatNodes({ buffers, orderRead, u });
+  const mat = createSplatMaterial(nodes);
+  mat.blending = THREE.NoBlending;
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.transparent = false;
+  const mesh = new THREE.Mesh(createSplatGeometry(N), mat);
+  mesh.frustumCulled = false;
+  const scene = new THREE.Scene();
+  scene.add(mesh);
+
+  const rt = new THREE.RenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false });
+  renderer.setRenderTarget(rt);
+  renderer.setClearColor(new THREE.Color(0.5, 0.5, 0.5), 1);
+  renderer.clear();
+  renderer.render(scene, cam);
+  renderer.clear();
+  renderer.render(scene, cam);
+  try {
+    const info = await renderer.debug.getShaderAsync(scene, cam, mesh);
+    const vs = (info && info.vertexShader) || '';
+    const lines = vs.split('\n').filter((l) => /detail|vSplatWorld/.test(l));
+    say('wgsl=' + JSON.stringify(lines.slice(0, 24)));
+    results.wgslLines = lines.slice(0, 24);
+  } catch (e) { say('wgsl err ' + String((e && e.message) || e)); }
+  const buf = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, W, H);
+  const dec = new Float32Array(W * H * 3);
+  for (let p = 0; p < W * H; p++) {
+    for (let k = 0; k < 3; k++) dec[p * 3 + k] = THREE.DataUtils.fromHalfFloat(buf[p * 4 + k] & 0xffff);
+  }
+  /* readRenderTargetPixelsAsync returns rows top-first (row 0 = NDC y=+1):
+     measured by the TFS scores below — sample takes "y from bottom" (the
+     project()/unproject convention) and flips to the readback row. */
+  const sample = (px, pyBottom) => {
+    const row = H - 1 - Math.round(pyBottom);
+    const i = (row * W + Math.round(px)) * 3;
+    return [(dec[i] - 0.5) / 0.04, (dec[i + 1] - 0.5) / 0.04, (dec[i + 2] - 0.5) / 0.04];
+  };
+  /* Oracle: un-project a RT pixel (x right, y from bottom) and intersect
+     the ray with the plane through `centre` facing the camera (the
+     dView.z=0 plane the shader reconstructs). */
+  const oracle = (px, pyBottom, centre) => {
+    const v = new THREE.Vector3(px / W * 2 - 1, pyBottom / H * 2 - 1, 0.5).unproject(cam);
+    const dir = v.sub(cam.position).normalize();
+    const t = centre.clone().sub(cam.position).dot(fwd) / dir.dot(fwd);
+    return cam.position.clone().addScaledVector(dir, t);
+  };
+  const errOf = (got, exp) => Math.max(Math.abs(got[0] - exp.x), Math.abs(got[1] - exp.y), Math.abs(got[2] - exp.z));
+  const TFS = {
+    id: (x, y) => [x, y],
+    flipY: (x, y) => [x, H - 1 - y],
+    flipX: (x, y) => [W - 1 - x, y],
+    flipBoth: (x, y) => [W - 1 - x, H - 1 - y]
+  };
+  const modeScores = {};
+  for (const k of Object.keys(TFS)) {
+    let s = 0;
+    centers.forEach((c) => {
+      const ndc = c.clone().project(cam);
+      const [px, py] = TFS[k]((ndc.x + 1) / 2 * W, (ndc.y + 1) / 2 * H);
+      s += errOf(sample(px, py), c);
+    });
+    modeScores[k] = s / N;
+  }
+  const perSplat = centers.map((c, i) => {
+    const ndc = c.clone().project(cam);
+    const cx = (ndc.x + 1) / 2 * W, cy = (ndc.y + 1) / 2 * H;
+    const at = (dx, dy) => {
+      const got = sample(cx + dx, cy + dy);
+      const exp = oracle(cx + dx, cy + dy, c);
+      return { got: got.map((v) => +v.toFixed(4)), exp: [exp.x, exp.y, exp.z].map((v) => +v.toFixed(4)), err: +errOf(got, exp).toFixed(4) };
+    };
+    return {
+      center: [c.x, c.y, c.z].map((v) => +v.toFixed(4)),
+      px: [+cx.toFixed(1), +cy.toFixed(1)],
+      atCentre: at(0, 0), atRight24: at(16, 0), atUp24: at(0, 16)
+    };
+  });
+  results.items = {
+    modeScores, perSplat,
+    centerErrMax: Math.max(...perSplat.map((s) => s.atCentre.err)),
+    rightErrMax: Math.max(...perSplat.map((s) => s.atRight24.err)),
+    upErrMax: Math.max(...perSplat.map((s) => s.atUp24.err)),
+    decodedCentres: perSplat.map((s) => s.atCentre.got)
+  };
+  say('modeScores=' + JSON.stringify(modeScores));
+  perSplat.forEach((s, i) => say('splat' + i + ' cErr=' + s.atCentre.err + ' r16Err=' + s.atRight24.err + ' u16Err=' + s.atUp24.err));
+  rt.dispose();
+}
+
 /* M4.0 TAA probe: runs after the bisection cases on the same renderer when
    ?taa=1 (tests/visual/taa-probe.mjs). Default path below is unchanged. */
+/* M5.6 detail probe: ?detail=1 (tests/visual/detail.mjs detail-world-pos). */
+if (new URLSearchParams(location.search).get('detail') === '1') {
+  try {
+    await runDetailProbe(renderer);
+  } catch (e) {
+    window.__detail = { fatal: String((e && e.message) || e), items: {}, errors: [String((e && e.message) || e)] };
+    log('DETAIL-FATAL ' + String((e && e.message) || e));
+  }
+}
+
 if (new URLSearchParams(location.search).get('taa') === '1') {
   try {
     await runTaaProbe(renderer);
