@@ -40,9 +40,22 @@ const COUNT = Number(args.count || 150000);
    far      hole 0.0595/0.3455/0.4455, cover 0.370/0.378/0.402, speckle 0
    cloudsea hole 0.2059/0.5096/0.6542, cover 0.214/0.230/0.248, speckle 0
    (erdtree/limgrave/caelid). Bounds below are those worst values padded. */
+/* M5.4 (mode-8 cloth): banners exists only in erdtree, castle (which carries
+   the two keep-front cloth banners) only in limgrave — run them per-realm:
+     node tests/visual/emitter-cover.mjs --only banners --realm erdtree
+     node tests/visual/emitter-cover.mjs --only castle  --realm limgrave
+   Both are sparse in the hero ROI by design (5 small cloth quads at R=8 /
+   one keep at (5.6,-4.2)), so hole is legitimately high and full-frame
+   cover tiny; what the gate pins is exact quota, low speckle, and a
+   non-trivial cover floor (a vanished/invisible emitter fails cover while
+   exact-quota still passes). First M5.4 measurements (150k quotas):
+   banners hole 0.9740, cover 0.0032, speckle 0.0022;
+   castle  hole 0.8974, cover 0.0466, speckle 0.0002. Bounds padded below. */
 const BOUNDS = {
   far: { holeMax: 0.55, speckleMax: 0.02, coverMin: 0.25 },
   cloudsea: { holeMax: 0.75, speckleMax: 0.02, coverMin: 0.12 },
+  banners: { holeMax: 0.99, speckleMax: 0.02, coverMin: 0.0015 },
+  castle: { holeMax: 0.95, speckleMax: 0.02, coverMin: 0.02 },
 };
 
 const HALF = `

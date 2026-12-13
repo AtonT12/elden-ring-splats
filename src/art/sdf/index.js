@@ -153,10 +153,14 @@ var TAU = C.TAU;
         // tilt the normal back against the taper
         nx = nx * L + ux * (r0 - r1); ny = ny * L + uy * (r0 - r1); nz = nz * L + uz * (r0 - r1);
         l = 1 / (Math.hypot(nx, ny, nz) || 1);
-        push(ax + ux * L * t + (vx * ca + wx * sa) * rr,
+        if (o.anim === undefined) push(ax + ux * L * t + (vx * ca + wx * sa) * rr,
              ay + uy * L * t + (vy * ca + wy * sa) * rr,
              az + uz * L * t + (vz * ca + wz * sa) * rr,
              nx * l, ny * l, nz * l, mat);
+        else push(ax + ux * L * t + (vx * ca + wx * sa) * rr,
+             ay + uy * L * t + (vy * ca + wy * sa) * rr,
+             az + uz * L * t + (vz * ca + wz * sa) * rr,
+             nx * l, ny * l, nz * l, mat, 1, 1, o.anim, o.phase === 'v' ? t : o.phase);
       }
       // rounded end caps
       for (i = 0; i < q[1]; i++) {
@@ -166,7 +170,8 @@ var TAU = C.TAU;
         dir3(rng, _d);
         var dot = (_d[0] * ux + _d[1] * uy + _d[2] * uz) * sgn;
         if (dot < 0) { _d[0] *= -1; _d[1] *= -1; _d[2] *= -1; }
-        push(ex + _d[0] * rad, ey + _d[1] * rad, ez + _d[2] * rad, _d[0], _d[1], _d[2], mat);
+        if (o.anim === undefined) push(ex + _d[0] * rad, ey + _d[1] * rad, ez + _d[2] * rad, _d[0], _d[1], _d[2], mat);
+        else push(ex + _d[0] * rad, ey + _d[1] * rad, ez + _d[2] * rad, _d[0], _d[1], _d[2], mat, 1, 1, o.anim, o.phase === 'v' ? end : o.phase);
       }
     },
 
@@ -321,7 +326,8 @@ var TAU = C.TAU;
         var dsy = 0.12 * w * Math.sin(u * 3.1) / h;
         var nx = sa - slope * ca, nz = ca + slope * sa, ny = -dsy;
         var nl = 1 / (Math.hypot(nx, ny, nz) || 1);
-        push(px, py, pz, nx * nl, ny * nl, nz * nl, mat);
+        if (o.anim === undefined) push(px, py, pz, nx * nl, ny * nl, nz * nl, mat);
+        else push(px, py, pz, nx * nl, ny * nl, nz * nl, mat, 1, 1, o.anim, o.phase === 'v' ? v : o.phase);
       }
     }
   };
@@ -983,10 +989,11 @@ var TAU = C.TAU;
             }
           } },
         { name: 'banners', weight: 2, fn: function (b, n, rng) {
+            var q = alloc([1, 1, 1, 1, 1], n);
             for (var i = 0; i < 5; i++) {
               var a = 0.5 + i * 1.2, R = 8.0;
               var x = Math.cos(a) * R, z = Math.sin(a) * R;
-              gen.cloth(rng, Math.round(n / 5), x, ground(x, z) + 3.6, z, 0.7, 1.9, Math.PI / 2 - a, b.push, { mat: 'CLOTH' });
+              gen.cloth(rng, q[i], x, ground(x, z) + 3.6, z, 0.7, 1.9, Math.PI / 2 - a, b.push, { mat: 'CLOTH', anim: 8, phase: 'v' });
             }
           } }
       ],
@@ -1301,7 +1308,7 @@ var TAU = C.TAU;
               if (!clothQ[wi]) continue;
               var bp = wallPoint(bx, bz, ky, wi ? 0.9 : -0.9, 0, 1.78);
               gen.cloth(rng, clothQ[wi], bp[0], keepBase + 5.75, bp[2], 0.75, 2.0, ky,
-                b.push, { mat: 'CLOTH' });
+                b.push, { mat: 'CLOTH', anim: 8, phase: 'v' });
             }
           } },
         { name: 'outlands', weight: 5, fn: function (b, n, rng) {
