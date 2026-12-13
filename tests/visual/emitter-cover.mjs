@@ -60,12 +60,26 @@ const COUNT = Number(args.count || 150000);
    and the full-frame cover floor (a vanished emitter fails cover).
    First M5.1 measurements (150k quota): produced=6119=quota, cloned=0,
    hole 1.0, thin 1.0, mean 0, cover 0.0311, speckle 0. Bounds padded below. */
+/* M5.2 (mode-7 grass, all three realms; limgrave reuses WET_GRASS):
+     node tests/visual/emitter-cover.mjs --only grass
+   Grass is a thin overlay on the ground emitter (r=0.055 splats in tight
+   tufts, radius 13), so alone it cannot fill the ROI the ground covers:
+   ROI hole is legitimately high and thin ~1.0; the binding constraints are
+   exact-quota (cloned=0), speckle, and the full-frame cover floor (a
+   vanished emitter fails cover while exact-quota still passes).
+   First M5.2 measurements (150k quotas, erdtree/limgrave/caelid):
+   produced 6999/7932/8610 = quota, cloned=0;
+   hole 0.8336/0.7615/0.7105, thin 0.9944/0.9927/0.9920,
+   cover 0.0225/0.0384/0.0497, speckle 0.0175/0.0217/0.0252.
+   Bounds are those worst values padded (hole +0.07, speckle +0.007,
+   cover floor lowered to 0.015). */
 const BOUNDS = {
   far: { holeMax: 0.55, speckleMax: 0.02, coverMin: 0.25 },
   cloudsea: { holeMax: 0.75, speckleMax: 0.02, coverMin: 0.12 },
   banners: { holeMax: 0.99, speckleMax: 0.02, coverMin: 0.0015 },
   castle: { holeMax: 0.95, speckleMax: 0.02, coverMin: 0.02 },
   leafClusters: { holeMax: 1.0, speckleMax: 0.02, coverMin: 0.02 },
+  grass: { holeMax: 0.90, speckleMax: 0.032, coverMin: 0.015 },
 };
 
 const HALF = `

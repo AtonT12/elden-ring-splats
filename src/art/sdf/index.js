@@ -703,6 +703,7 @@ var TAU = C.TAU;
         CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16, roughness: 0.65 },
         LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12, roughness: 0.55 },
         LEAF_CLUSTER: { color: '#ffe08a', r: 0.062, a: 0.52, glow: 1.10, roughness: 0.55 },
+        GRASS: { color: '#6f7a45', r: 0.055, a: 0.90, roughness: 0.80 },
         MOTE: { color: '#fff2c8', r: 0.040, a: 0.36, glow: 1.50 },
         MIST: { color: '#cba67c', r: 2.3, a: 0.028, noAO: true },
         CLOTH: { color: '#8f322f', r: 0.075, a: 0.94, roughness: 0.88, doubleSided: true },
@@ -809,6 +810,42 @@ var TAU = C.TAU;
                 var exx = (rng() - 0.5) * 0.42, eyy = (rng() - 0.5) * 0.30, ezz = (rng() - 0.5) * 0.42;
                 b.push(ex0 + exx * (0.3 + w0), ey0 + eyy * (0.3 + w0), ez0 + ezz * (0.3 + w0),
                   d[0], d[1] * 0.6 + 0.4, d[2], 'LEAF_CLUSTER', 0.85 + w0 * 0.3, 0.75 + w0 * 0.25, 6, w0);
+              }
+            }
+          } },
+        { name: 'grass', weight: 6, fn: function (b, n, rng) {
+            var tufts = [], i;
+            G.scatter(rng, Math.max(8, Math.round(n / 14)), { cx: 0, cz: 0, radius: 13.0 }, {
+              hfn: ground, slopeMin: 0.0, slopeMax: 0.42, density: 0.85
+            }, function (x, z, y) { tufts.push([x, z, y]); return true; });
+            if (!tufts.length) tufts.push([0, 0, ground(0, 0)]);
+            /* Exact production: alloc distributes whole blades (per=3), the
+               n%3 remainder becomes a partial blade in the first tuft. */
+            var per = 3, tq = alloc(new Array(tufts.length).fill(1), Math.floor(n / per)), sumB = 0;
+            for (i = 0; i < tq.length; i++) sumB += tq[i];
+            var extra = n - per * sumB;
+            for (i = 0; i < tufts.length; i++) {
+              var q = tq[i];
+              for (var j = 0; j < q; j++) {
+                var a = rng() * TAU, lean = 0.05 + rng() * 0.16, hgt = 0.20 + rng() * 0.34;
+                var bx = tufts[i][0] + Math.cos(a) * 0.10 * rng(), bz = tufts[i][1] + Math.sin(a) * 0.10 * rng();
+                var by = tufts[i][2];
+                /* 一根草 = 3 个 splat（根/中/尖），phase = 振幅权重 */
+                for (var s = 0; s < per; s++) {
+                  var w = s / 2;
+                  b.push(bx + Math.cos(a) * lean * w, by + hgt * w, bz + Math.sin(a) * lean * w,
+                    Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3, 'GRASS', 1.0 - w * 0.35, 0.95 - w * 0.25, 7, w);
+                }
+              }
+            }
+            if (extra > 0) {
+              var a0 = rng() * TAU, lean0 = 0.05 + rng() * 0.16, hgt0 = 0.20 + rng() * 0.34;
+              var bx0 = tufts[0][0] + Math.cos(a0) * 0.10 * rng(), bz0 = tufts[0][1] + Math.sin(a0) * 0.10 * rng();
+              var by0 = tufts[0][2];
+              for (var se = 0; se < extra; se++) {
+                var w0 = se / 2;
+                b.push(bx0 + Math.cos(a0) * lean0 * w0, by0 + hgt0 * w0, bz0 + Math.sin(a0) * lean0 * w0,
+                  Math.cos(a0) * 0.3, 0.95, Math.sin(a0) * 0.3, 'GRASS', 1.0 - w0 * 0.35, 0.95 - w0 * 0.25, 7, w0);
               }
             }
           } },
@@ -1536,6 +1573,42 @@ var TAU = C.TAU;
                 { mat: 'WET_STONE', inflate: 0.96, jit: 0.35 });
             }
           } },
+        { name: 'grass', weight: 6, fn: function (b, n, rng) {
+            var tufts = [], i;
+            G.scatter(rng, Math.max(8, Math.round(n / 14)), { cx: 0, cz: 0, radius: 13.0 }, {
+              hfn: ground, slopeMin: 0.0, slopeMax: 0.42, density: 0.85
+            }, function (x, z, y) { tufts.push([x, z, y]); return true; });
+            if (!tufts.length) tufts.push([0, 0, ground(0, 0)]);
+            /* Exact production: alloc distributes whole blades (per=3), the
+               n%3 remainder becomes a partial blade in the first tuft. */
+            var per = 3, tq = alloc(new Array(tufts.length).fill(1), Math.floor(n / per)), sumB = 0;
+            for (i = 0; i < tq.length; i++) sumB += tq[i];
+            var extra = n - per * sumB;
+            for (i = 0; i < tufts.length; i++) {
+              var q = tq[i];
+              for (var j = 0; j < q; j++) {
+                var a = rng() * TAU, lean = 0.05 + rng() * 0.16, hgt = 0.20 + rng() * 0.34;
+                var bx = tufts[i][0] + Math.cos(a) * 0.10 * rng(), bz = tufts[i][1] + Math.sin(a) * 0.10 * rng();
+                var by = tufts[i][2];
+                /* 一根草 = 3 个 splat（根/中/尖），phase = 振幅权重 */
+                for (var s = 0; s < per; s++) {
+                  var w = s / 2;
+                  b.push(bx + Math.cos(a) * lean * w, by + hgt * w, bz + Math.sin(a) * lean * w,
+                    Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3, 'WET_GRASS', 1.0 - w * 0.35, 0.95 - w * 0.25, 7, w);
+                }
+              }
+            }
+            if (extra > 0) {
+              var a0 = rng() * TAU, lean0 = 0.05 + rng() * 0.16, hgt0 = 0.20 + rng() * 0.34;
+              var bx0 = tufts[0][0] + Math.cos(a0) * 0.10 * rng(), bz0 = tufts[0][1] + Math.sin(a0) * 0.10 * rng();
+              var by0 = tufts[0][2];
+              for (var se = 0; se < extra; se++) {
+                var w0 = se / 2;
+                b.push(bx0 + Math.cos(a0) * lean0 * w0, by0 + hgt0 * w0, bz0 + Math.sin(a0) * lean0 * w0,
+                  Math.cos(a0) * 0.3, 0.95, Math.sin(a0) * 0.3, 'WET_GRASS', 1.0 - w0 * 0.35, 0.95 - w0 * 0.25, 7, w0);
+              }
+            }
+          } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
             if (flags.far === false) return;
             var q = alloc([0.34, 0.26, 0.22, 0.18], n);
@@ -1796,6 +1869,7 @@ var TAU = C.TAU;
         PALE: { color: '#6e604e', r: 0.148, a: 0.97, vary: 1, nJit: 0.14, roughness: 0.92, wetness: 0.08, solid: true },
         ROT: { color: '#7a251d', r: 0.135, a: 0.70, roughness: 0.42, wetness: 0.92 },
         CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.22, roughness: 0.97, wetness: 0.04, solid: true },
+        GRASS: { color: '#5b4a36', r: 0.055, a: 0.90, roughness: 0.80 },
         HAZE: { color: '#6e2a20', r: 2.0, a: 0.022, noAO: true },
         FAR: { color: '#5c2a24', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#3f1a18', r: 1.28, a: 0.36, noAO: true },
@@ -1969,6 +2043,42 @@ var TAU = C.TAU;
               var aa = rng() * TAU, rr = Math.sqrt(rng()) * 4.6;
               b.push(poolX + Math.cos(aa) * rr, ground(poolX, poolZ) + rng() * 0.7,
                 poolZ + Math.sin(aa) * rr, 0, 1, 0, 'EMBER', 1, 1, 3, rng() * TAU);
+            }
+          } },
+        { name: 'grass', weight: 6, fn: function (b, n, rng) {
+            var tufts = [], i;
+            G.scatter(rng, Math.max(8, Math.round(n / 14)), { cx: 0, cz: 0, radius: 13.0 }, {
+              hfn: ground, slopeMin: 0.0, slopeMax: 0.42, density: 0.85
+            }, function (x, z, y) { tufts.push([x, z, y]); return true; });
+            if (!tufts.length) tufts.push([0, 0, ground(0, 0)]);
+            /* Exact production: alloc distributes whole blades (per=3), the
+               n%3 remainder becomes a partial blade in the first tuft. */
+            var per = 3, tq = alloc(new Array(tufts.length).fill(1), Math.floor(n / per)), sumB = 0;
+            for (i = 0; i < tq.length; i++) sumB += tq[i];
+            var extra = n - per * sumB;
+            for (i = 0; i < tufts.length; i++) {
+              var q = tq[i];
+              for (var j = 0; j < q; j++) {
+                var a = rng() * TAU, lean = 0.05 + rng() * 0.16, hgt = 0.20 + rng() * 0.34;
+                var bx = tufts[i][0] + Math.cos(a) * 0.10 * rng(), bz = tufts[i][1] + Math.sin(a) * 0.10 * rng();
+                var by = tufts[i][2];
+                /* 一根草 = 3 个 splat（根/中/尖），phase = 振幅权重 */
+                for (var s = 0; s < per; s++) {
+                  var w = s / 2;
+                  b.push(bx + Math.cos(a) * lean * w, by + hgt * w, bz + Math.sin(a) * lean * w,
+                    Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3, 'GRASS', 1.0 - w * 0.35, 0.95 - w * 0.25, 7, w);
+                }
+              }
+            }
+            if (extra > 0) {
+              var a0 = rng() * TAU, lean0 = 0.05 + rng() * 0.16, hgt0 = 0.20 + rng() * 0.34;
+              var bx0 = tufts[0][0] + Math.cos(a0) * 0.10 * rng(), bz0 = tufts[0][1] + Math.sin(a0) * 0.10 * rng();
+              var by0 = tufts[0][2];
+              for (var se = 0; se < extra; se++) {
+                var w0 = se / 2;
+                b.push(bx0 + Math.cos(a0) * lean0 * w0, by0 + hgt0 * w0, bz0 + Math.sin(a0) * lean0 * w0,
+                  Math.cos(a0) * 0.3, 0.95, Math.sin(a0) * 0.3, 'GRASS', 1.0 - w0 * 0.35, 0.95 - w0 * 0.25, 7, w0);
+              }
             }
           } },
         { name: 'far', weight: 6, fn: function (b, n, rng) {
