@@ -1262,7 +1262,7 @@ var TAU = C.TAU;
         TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45, solid: true },
         PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.13, roughness: 0.90, wetness: 0.45 },
         PINE_HI: { color: '#3c5643', r: 0.108, a: 0.90, nJit: 0.10, roughness: 0.82, wetness: 0.55 },
-        WATER: { color: '#6b8c91', r: 0.115, a: 0.55, wetness: 1.0, roughness: 0.16 },
+        WATER: { color: '#6b8c91', r: 0.115, a: 0.74, wetness: 1.0, roughness: 0.12, metalness: 0.5, solid: true, fx: 1 },
         RAIN: { color: '#bdd3da', r: 0.025, a: 0.32, roughness: 0.10, wetness: 1.0 },
         CLOTH: { color: '#822f37', r: 0.072, a: 0.93, roughness: 0.90, wetness: 0.55, doubleSided: true },
         WINDOW: { color: '#ffd693', r: 0.052, a: 0.62, glow: 2.1, roughness: 0.35 },
@@ -1474,7 +1474,7 @@ var TAU = C.TAU;
             gen.box(rng, q[1], x - 1.5, gy + 0.55, z, 0.52, 1.3, 0.46, 0.2, b.push, { mat: 'STONE' });
             gen.box(rng, q[2], x + 1.5, gy + 0.55, z, 0.52, 1.3, 0.46, -0.1, b.push, { mat: 'STONE' });
           } },
-        { name: 'water', weight: 3, fn: function (b, n, rng) {
+        { name: 'water', weight: 5, fn: function (b, n, rng) {
             gen.disc(rng, Math.round(n * 0.5), -2.0, ground(-2, 5.6) + 0.06, 5.6, 2.2, b.push, { mat: 'WATER' });
             gen.disc(rng, Math.round(n * 0.3), 2.6, ground(2.6, 7.2) + 0.06, 7.2, 1.4, b.push, { mat: 'WATER' });
             gen.disc(rng, n - Math.round(n * 0.5) - Math.round(n * 0.3), -6.4, ground(-6.4, -1.2) + 0.05, -1.2, 1.1, b.push, { mat: 'WATER' });

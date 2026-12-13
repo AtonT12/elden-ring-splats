@@ -80,6 +80,16 @@ const BOUNDS = {
   castle: { holeMax: 0.95, speckleMax: 0.02, coverMin: 0.02 },
   leafClusters: { holeMax: 1.0, speckleMax: 0.02, coverMin: 0.02 },
   grass: { holeMax: 0.90, speckleMax: 0.032, coverMin: 0.015 },
+  /* M5.5 (water surface, limgrave only):
+       node tests/visual/emitter-cover.mjs --only water --realm limgrave
+     Three small discs (R 2.2/1.4/1.1) at ground level, so alone it cannot
+     fill the hero ROI the ground covers: ROI hole is legitimately high;
+     the binding constraints are exact-quota (cloned=0), speckle, and the
+     full-frame cover floor (a vanished emitter fails cover while
+     exact-quota still passes). First M5.5 measurement (150k quota):
+     produced=6565=quota, cloned=0, hole 0.9436, speckle 0.0021,
+     cover 0.0069. Bounds are that measurement padded. */
+  water: { holeMax: 0.97, speckleMax: 0.01, coverMin: 0.004 },
 };
 
 const HALF = `

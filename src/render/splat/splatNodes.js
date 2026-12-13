@@ -73,6 +73,26 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     const facingF = select(flip, facing.negate(), facing).toVar('facingF');
     const backFade = select(solid.and(backOn), smoothstep(-0.18, 0.08, facingF), float(1)).toVar('backFade');
 
+    /* ---- M5.5 water ripple (beauty + gbuffer only): perturb the shading
+       normal, never the centre, so a water splat keeps its surface draw
+       class and its G-buffer / SSR / DOF mask. fx=1 rows (WATER) only; the
+       whole block is one If so non-water materials pay nothing. Time is
+       gated by uAnimate (same convention as animCenterNode): with
+       animate=0 the pattern freezes, so a static frame is time-invariant.
+       The velocity variant skips it entirely: centres do not move, so there
+       is no velocity to measure and normals never feed velocity. ---- */
+    if (!isVelocity) {
+      const matFx = u.uMatFx.element(mid).toVar('matFx');
+      If(matFx.greaterThan(0.5), () => {
+        const rt = u.uTime.mul(u.uAnimate).toVar('waterT');
+        const wx = p.x.mul(1.7).add(rt.mul(0.9)).toVar('waterWx');
+        const wz = p.z.mul(1.9).sub(rt.mul(0.7)).toVar('waterWz');
+        const dx = sin(wx).mul(cos(wz.mul(0.8))).mul(0.10).toVar('waterDx');
+        const dz = cos(wz).mul(sin(wx.mul(0.9))).mul(0.10).toVar('waterDz');
+        Nf.assign(normalize(Nf.add(vec3(dx, float(0), dz))));
+      });
+    }
+
     /* ---- draw class: mirrors art/materials.js classifyPoint. Only the
        G-buffer variant needs it, so the beauty path pays nothing. ---- */
     let isSurface = null;
