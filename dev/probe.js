@@ -147,7 +147,13 @@ u.uFade.value = 1;
 const legacyFoot = q.get('legacyFoot') === '1';
 u.uSunDir.value.set(scene.light[0], scene.light[1], scene.light[2]);
 
-const sorter = createSorter({ count: cloud.count, buffers });
+/* M6.1: ?bins= sets the sorter bin count (default BIN_COUNT=16384);
+   ?bins=4096 reproduces the pre-M6.1 sorter as a control. */
+const binsParam = Number.parseInt(q.get('bins') || '', 10);
+const sorter = createSorter({
+  count: cloud.count, buffers,
+  binCount: Number.isFinite(binsParam) && binsParam > 0 ? binsParam : undefined
+});
 sorter.setCloud(cloud);
 if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuffers(buffers);
 const nodes = createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, legacy: legacyFoot });
@@ -521,14 +527,20 @@ await step('sortError', async () => {
   let identity = 0;
   for (let i = 0; i < order.length; i++) if (order[i] === i) identity++;
   // bin monotonicity along the read-back order (same bin function as the CPU path)
+  // M6.1: ?bins= overrides the analysis bin count (default = sorter binCount,
+  // 16384 after M6.1); sorter above honours the same ?bins=, so ?bins=4096 is
+  // a true pre-M6.1 control (sorter + analysis both at 4096).
+  const binsParam = Number.parseInt(q.get('bins') || '', 10);
+  const bins = Number.isFinite(binsParam) && binsParam > 0
+    ? binsParam : (sorter.sort.binCount || 16384);
   const binNear = sorter.depthRange.value.x;
   const binRange = Math.max(sorter.depthRange.value.y - binNear, 1e-4);
-  const binScale = (4096 - 1) / binRange;
+  const binScale = (bins - 1) / binRange;
   const binOf = (i) => {
     const i3 = i * 3;
     const d = -(e[2] * cloud.pos[i3] + e[6] * cloud.pos[i3 + 1] + e[10] * cloud.pos[i3 + 2] + e[14]);
-    const b = Math.min(4095, Math.max(0, Math.floor((d - binNear) * binScale)));
-    return 4095 - b;
+    const b = Math.min(bins - 1, Math.max(0, Math.floor((d - binNear) * binScale)));
+    return (bins - 1) - b;
   };
   let binInversions = 0;
   const binsUsed = new Set();
@@ -560,8 +572,9 @@ await step('sortError', async () => {
     identityMatches: identity,
     exactMatches,
     binInversions,
+    bins,
     binsUsed: binsUsed.size,
-    binSize: +((range.y - range.x) / 4096).toFixed(4),
+    binSize: +((range.y - range.x) / bins).toFixed(4),
     range: [+range.x.toFixed(2), +range.y.toFixed(2)]
   };
 });

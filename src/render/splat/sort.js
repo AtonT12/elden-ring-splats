@@ -1,5 +1,5 @@
 /* sort.js — back-to-front ordering.
-   GPU path: CountingSort (4 compute passes, 4096 bins) with an
+   GPU path: CountingSort (4 compute passes, 16384 bins) with an
    animation-aware bin node. WebGL2 path: the same counting sort on the CPU.
    The bin range is fitted to the cloud's own bounding sphere; the legacy
    two-segment near/far mapping is available through `nearBoost`. */
@@ -9,7 +9,10 @@ import { instanceIndex, uint, uniform, vec4, max } from 'three/tsl';
 import { animCenterNode } from '../../gen/animNode.js';
 import { animCPU } from '../../gen/anim.js';
 
-export const BIN_COUNT = 4096;
+/* M6.1 (v4 §M6 / M0.8): 4096 -> 16384 bins. Bucket width (range/16384,
+   ~0.0123 vs 0.0494 at 4096) quarters the intra-bucket depth error.
+   Cost: histogram/offset buffers 64KB each (16384*4B), prefix loop 4x. */
+export const BIN_COUNT = 16384;
 
 export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
   const sort = new CountingSort(count, { binCount, workgroupSize: 256 });
