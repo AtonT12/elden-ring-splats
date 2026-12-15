@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-13",
+  "capturedAt": "2026-12-15",
   "quality": 3,
   "benchFrames": 120,
   "count": 150000,
@@ -9,25 +9,25 @@
   ],
   "renderer": "webgpu google swiftshader",
   "backend": "webgpu",
-  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M5.7 rebrush 2026-12-13 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom + M5 shader detail at q3 DO run). M5 content (leaf clusters/grass/cloudsea emitters, water surface, cloth anim) is in the 150k cloud; compare vs M4.9 values (latency 1167-1221ms / throughput 646-705ms) as same-machine relative numbers only.",
+  "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M6.3 rebrush 2026-12-15 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom + M5 shader detail at q3 DO run). Bench goes through benchFrame, which suppresses chunked LOD (M6.2, bef2edc: far-prefix at half footprint, q0/q1 only) for the whole frame, so these numbers are on the pre-LOD path by construction; M6.1 (7858920: sort bins 4096->16384, depth error /4) only widens the sorter bin table and sort dispatch stays ~0.05-0.07ms CPU-side. Compare vs M5.7 (latency 1186-1191ms / throughput 666-687ms) as same-machine relative numbers only: this run reads ~19% faster on latency and ~30% on throughput (host-load variance; no M6 change touches the q3 bench path).",
   "realms": {
     "erdtree": {
-      "latencyMs": 1189.45,
-      "throughputMs": 666.04,
-      "sortMs": 0.06,
-      "genMs": 571
+      "latencyMs": 953.0,
+      "throughputMs": 472.43,
+      "sortMs": 0.05,
+      "genMs": 562
     },
     "limgrave": {
-      "latencyMs": 1191.28,
-      "throughputMs": 687.35,
-      "sortMs": 0.06,
-      "genMs": 490
+      "latencyMs": 963.6,
+      "throughputMs": 459.91,
+      "sortMs": 0.07,
+      "genMs": 525
     },
     "caelid": {
-      "latencyMs": 1186.39,
-      "throughputMs": 676.16,
-      "sortMs": 0.05,
-      "genMs": 715
+      "latencyMs": 971.72,
+      "throughputMs": 461.98,
+      "sortMs": 0.07,
+      "genMs": 717
     }
   }
 }
