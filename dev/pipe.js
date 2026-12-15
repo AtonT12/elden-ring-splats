@@ -121,6 +121,12 @@ if (q.get('particlesN') !== null && R.setParticles) {
    follow the tier, R.opts.detail stays undefined). */
 if (q.get('detail') === '0') R.opts.detail = 0;
 else if (q.get('detail') === '1') R.opts.detail = 1;
+/* M6.2 chunked LOD override: ?lod=0|1 forces the far-block split (default:
+   follow the tier; pipe pins q3 so LOD is off unless forced), ?lodDist=<m>
+   sets the camera-space depth threshold. */
+if (q.get('lod') === '0') R.opts.lod = 0;
+else if (q.get('lod') === '1') R.opts.lod = 1;
+if (q.get('lodDist') !== null) R.opts.lodDist = num('lodDist', 45);
 /* pixel-art path (M1 欠账): ?pa=1&dith=0.6 */
 R.opts.pixelArt = q.get('pa') === '1' ? 1 : 0;
 R.opts.dither = R.opts.pixelArt ? num('dith', 0.6) : 0;

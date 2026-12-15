@@ -44,7 +44,8 @@ export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
     radius: 1,
     center: new Vector3(),
     modelMatrix: new Matrix4(),
-    _tmp: [0, 0, 0]
+    _tmp: [0, 0, 0],
+    _lodDir: null, _lodPos: null, _lodCloud: null, _lodDist: -1, _lodCount: -1
   };
 
   /* Mesh world matrix for the view transform. The probe keeps the splat mesh
@@ -76,6 +77,41 @@ export function createSorter({ count, buffers, binCount = BIN_COUNT }) {
     const near = Math.max(camera.near, depth - state.radius);
     const far = Math.max(near + 1e-4, depth + state.radius);
     state.depthRange.value.set(near, far);
+  };
+
+  /* M6.2 chunked LOD split: how many splats sit beyond `dist` metres of
+     camera-space depth. The global sort is back-to-front, so those splats are
+     exactly the PREFIX of the sorted order; the renderer draws that prefix as
+     the far chunk (reduced footprint) and the suffix as the near chunk at full
+     quality. Read-only: it never touches the order buffer, so binInversions
+     are unchanged by construction. Depths use REST positions (animated
+     displacement is small next to the threshold band; a boundary splat at
+     worst lands in the other chunk, which only changes its scale — far+near
+     always partitions the cloud exactly once). Cached on the same
+     moved-camera gates as update() below, so static accumulation pays the
+     O(N) scan once per significant camera move. */
+  state.countBeyond = (camera, dist) => {
+    const cloud = state.cloud;
+    if (!cloud || !(dist > 0)) return 0;
+    camera.updateMatrixWorld();
+    const dir = new Vector3().setFromMatrixColumn(camera.matrixWorld, 2).normalize();
+    const pos = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const cacheHit = state._lodCloud === cloud && state._lodDist === dist && state._lodCount >= 0
+      && state._lodDir && state._lodPos
+      && dir.dot(state._lodDir) >= 0.9995
+      && pos.distanceTo(state._lodPos) <= state.radius * 0.02;
+    if (cacheHit) return state._lodCount;
+    const m = new Matrix4().multiplyMatrices(camera.matrixWorldInverse, state.modelMatrix).elements;
+    const p = cloud.pos;
+    let c = 0;
+    for (let i = 0; i < cloud.count; i++) {
+      const i3 = i * 3;
+      const depth = -(m[2] * p[i3] + m[6] * p[i3 + 1] + m[10] * p[i3 + 2] + m[14]);
+      if (depth > dist) c++;
+    }
+    state._lodDir = dir; state._lodPos = pos;
+    state._lodCloud = cloud; state._lodDist = dist; state._lodCount = c;
+    return c;
   };
 
   /* Re-sort when the view direction OR the camera position moved enough, or

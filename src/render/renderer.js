@@ -6,6 +6,7 @@
    applySky scene mapping, running-average accumulation, viewMode semantics
    (4 = cover = raw accumulated alpha, ignores coverBoost). */
 import * as THREE from 'three/webgpu';
+import { uniform, uint } from 'three/tsl';
 import { bus } from '../core/bus.js';
 import { hexToRgb } from '../core/color.js';
 import { materials } from '../art/materials.js';
@@ -128,7 +129,14 @@ export async function init(canvas, opts = {}) {
       particles: undefined, particleKind: 'rain',
       /* M5.0 shader detail: detail undefined = follow the tier (spec.detail,
          q3/q4 on), 0/1 forces. Pushed to u.uDetail every draw. */
-      detail: undefined
+      detail: undefined,
+      /* M6.2 chunked LOD: lod undefined = follow the tier (spec.lod, q0/q1 on),
+         0/1 forces. lodDist is the camera-space depth threshold (metres,
+         default 45) splitting the sorted order into the far prefix (drawn at
+         LOD_FAR_SCALE footprint) and the near suffix (full quality). Forced
+         OFF on the WebGL backend, in viewMode > 0 frames (cover/debug), and
+         inside benchFrame, so cover/bench/selftest metrics never see it. */
+      lod: undefined, lodDist: undefined
     },
     features: { dof: 1, bloom: 1 },
     renderer: adapterName,
@@ -141,10 +149,24 @@ export async function init(canvas, opts = {}) {
   };
 
   const u = createSplatUniforms();
+  /* M6.2 far-chunk uniforms: the far mesh's material reads clones of uMaxPx /
+     uDensity scaled by LOD_FAR_SCALE; every other uniform object is shared
+     with the near mesh, so the near chunk is pixel-identical to the pre-LOD
+     single-mesh draw. uLodOffset is the near mesh's instanceIndex offset into
+     the shared sorted order (the far prefix length). */
+  const LOD_FAR_SCALE = 0.5;
+  const uFarMaxPx = uniform(21);
+  const uFarDensity = uniform(1);
+  const uFar = Object.assign({}, u, { uMaxPx: uFarMaxPx, uDensity: uFarDensity });
+  const uLodOffset = uniform(0);
+  let lodSuppress = 0;
+  R._lod = null;
   let buffers = null;
   let sorter = null;
   let splatScene = null;
-  let splatMesh = null;
+  let farMesh = null;
+  let nearMesh = null;
+  let sharedGeo = null;
   let gbuffer = null;
   let pipe = null;
   /* M3.2 sun-transmittance volume (3D texture + its AABB). */
@@ -353,24 +375,50 @@ export async function init(canvas, opts = {}) {
       if (velocity) { velocity.dispose(); velocity = null; R._velocity = null; }
       if (taa) { taa.dispose(); taa = null; R._taa = null; R._taaMode = null; }
       if (gbuffer) { gbuffer.dispose(); gbuffer = null; }
-      if (splatMesh) {
-        splatScene.remove(splatMesh);
-        splatMesh.geometry.dispose();
-        splatMesh.material.dispose();
-        splatMesh = null;
+      if (farMesh) {
+        splatScene.remove(farMesh);
+        farMesh.geometry.dispose();
+        farMesh.material.dispose();
+        farMesh = null;
       }
+      if (nearMesh) {
+        splatScene.remove(nearMesh);
+        nearMesh.geometry.dispose();
+        nearMesh.material.dispose();
+        nearMesh = null;
+      }
+      if (sharedGeo) { sharedGeo.dispose(); sharedGeo = null; }
       if (buffers) disposeSplatBuffers(buffers);
       buffers = createSplatBuffers(cloud.count);
       fillSplatBuffers(buffers, cloud);
       if (renderer.backend && renderer.backend.isWebGLBackend === true) enableWebGLBuffers(buffers);
       sorter = createSorter({ count: cloud.count, buffers });
       const geometry = createSplatGeometry(cloud.count);
-      const material = createSplatMaterial(createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u }));
-      const m = new THREE.Mesh(geometry, material);
-      m.frustumCulled = false;
+      sharedGeo = geometry;
+      /* M6.2: the beauty scene holds TWO meshes over the one global sort.
+         farMesh draws the sorted-order prefix (instanceCount set per frame in
+         draw(); 0 = LOD off) with the scaled far uniforms; nearMesh draws the
+         suffix through an orderRead wrapper that adds the far-prefix length
+         (uLodOffset) to instanceIndex, at full uniforms. renderOrder pins
+         far-before-near so the transparent painter order matches the single
+         back-to-front pass. The G-buffer / velocity below keep the shared
+         full-count geometry, so AO/depth/velocity are LOD-independent. */
+      const orderRead = sorter.sort.orderRead;
+      const nearOrderRead = { element: (idx) => orderRead.element(idx.add(uint(uLodOffset))) };
+      const farGeo = createSplatGeometry(cloud.count);
+      farGeo.instanceCount = 0;
+      const nearGeo = createSplatGeometry(cloud.count);
+      const farM = new THREE.Mesh(farGeo, createSplatMaterial(createSplatNodes({ buffers, orderRead, u: uFar })));
+      farM.frustumCulled = false;
+      farM.renderOrder = 1;
+      const nearM = new THREE.Mesh(nearGeo, createSplatMaterial(createSplatNodes({ buffers, orderRead: nearOrderRead, u })));
+      nearM.frustumCulled = false;
+      nearM.renderOrder = 2;
+      farMesh = farM;
+      nearMesh = nearM;
       splatScene = new THREE.Scene();
-      splatScene.add(m);
-      splatMesh = m;
+      splatScene.add(farM);
+      splatScene.add(nearM);
       /* M3 G-buffer: same geometry / order / buffers, surface-class material.
          The pipeline skips it entirely when the tier (or ?gbuf=0) disables AO. */
       gbuffer = createGBuffer(renderer, {
@@ -634,6 +682,30 @@ export async function init(canvas, opts = {}) {
     const bloomAmt = (R.features.bloom ? R.qBloom : 0) || 0;
     const useBloom = wantBloom && bloomAmt > 0;
     u.uFogScatterMix.value = useFog ? 0 : 0.58;
+    /* M6.2 chunked LOD: opts.lod 0/1 forces, undefined follows the tier
+       (spec.lod: q0/q1 on, q2/q3/q4 off). Forced off on WebGL, in viewMode > 0
+       frames (cover = raw accum alpha, debug views) and inside benchFrame, so
+       those metrics stay on the pre-LOD path bit-for-bit. The split count
+       comes from the sorter's rest-depth scan (cached per significant camera
+       move); far+near always partition the sorted order exactly once, and the
+       far uniforms track the near ones scaled by LOD_FAR_SCALE every frame. */
+    {
+      let wantLod = (R.opts.lod === 1) ? true : (R.opts.lod === 0) ? false : !!spec.lod;
+      if (isGL || viewModeNow > 0 || lodSuppress > 0) wantLod = false;
+      const lodDist = (R.opts.lodDist !== undefined && R.opts.lodDist !== null && R.opts.lodDist > 0) ? R.opts.lodDist : 45;
+      let farCount = 0;
+      if (wantLod && sorter && typeof sorter.countBeyond === 'function' && farMesh && nearMesh) {
+        farCount = Math.max(0, Math.min(R.count, sorter.countBeyond(cam, lodDist) | 0));
+      }
+      if (farMesh && nearMesh) {
+        farMesh.geometry.instanceCount = farCount;
+        nearMesh.geometry.instanceCount = R.count - farCount;
+        uLodOffset.value = farCount;
+      }
+      uFarMaxPx.value = u.uMaxPx.value * LOD_FAR_SCALE;
+      uFarDensity.value = (R.opts.dens ? R.density : 1.0) * LOD_FAR_SCALE;
+      R._lod = { on: farCount > 0, far: farCount, near: R.count - farCount, dist: lodDist, scale: LOD_FAR_SCALE };
+    }
     const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
       compOpts: {
@@ -769,7 +841,10 @@ export async function init(canvas, opts = {}) {
   /* One presented frame + 1px async readback (forces GPU drain, mirrors the
      legacy latency readback). Used by the Task 8 bench harness. */
   R.benchFrame = async (cam, time, aspect) => {
-    await R.draw(cam, time, aspect);
+    /* M6.2: bench metrics stay on the pre-LOD path (chunked LOD is a
+       draw-time policy decision, suppressed for the whole bench frame). */
+    lodSuppress++;
+    try { await R.draw(cam, time, aspect); } finally { lodSuppress--; }
     const t0 = performance.now();
     const b = await renderer.readRenderTargetPixelsAsync(pipe.targets.final, 0, 0, 1, 1);
     void b;
