@@ -127,11 +127,11 @@ M0 结果：`.plan/m0-report.md`。
 - **运行时 per-splat 阴影**：需要把光照从烘焙搬到着色器（架构级改动，会动所有视觉门禁），按 v4 保留为待决策项。透射率体现在已经在运行时可用（`R._volume`），真要做只剩把采样搬进 splat 着色器。
 - ~~**M5 内容/美术（方案B 分层门禁）**~~（**全部完成，M5.7 收口于 2026-12-13**：M5.0 `c27b822`、M5.3 `5c032a9`、M5.4 `81d84e1`、M5.1 `142fd40`、M5.2 `a922a84`、M5.5 `169a3a7`、M5.6 `4176929`、M5.7 收口重录全链全绿；全部已知预期红已销账）。后续若再加内容 emitter，沿用方案B两层门禁与「新 emitter 先过 `gtao` surfFrac / `ssgi` surface-only 再谈画面」的纪律（详见 M5 计划 §4/§5）。
 - ~~**M6**~~（**全部完成，M6.3 收口于 2026-12-15**：M6.0 判定 gen 达标跳过 compute 化 emitter；M6.1 `7858920` 排序桶 4096→16384；M6.2 `bef2edc` 分块 LOD；M6.3 收口全链全绿 + bench 重刷 + lod 开档标定记账）。OIT 已按 M4.8/M6.3 实测否决（sort 占比 0.77% < 5%），不要重提，除非排序占比先涨到 >5%。
-- **`?bake` 默认值切换仍待办**（见下「建议的下一步」第 2 条，原 M2.4 过渡条款未执行；切换前需真机 GPU 验证 `?bake=gpu` 默认路径，SwiftShader 只给相对口径）。
+- **`?bake` 默认值切换已完成**（原 M2.4 过渡条款：默认 `'gpu'`，WebGL 强制 cpu，缓存键含 bakePref；`bake-smoke` 9/9 含 `default-bake-gpu`）。
 
 ## 建议的下一步（按优先级，均为单机）
 1. ~~**修 `fog.mjs` 门禁的两处口径 bug**~~（**已完成**，16/16）。
-2. **把 `?bake` 默认从 `cpu` 切到 `gpu`**（v4 M2.4 过渡条款：GTAO 已落地；翻转前提"hash 跨模式相等"已由 M2 保证，翻转时再加一条 bake-smoke 默认值断言；前置：真机 GPU 上验证 `?bake=gpu` 默认路径的帧时/画面，SwiftShader 不能替代）。在此之前默认保持 `cpu`。
+2. ~~**把 `?bake` 默认从 `cpu` 切到 `gpu`**~~（**已完成**，v4 M2.4：默认 `Q.bake||'gpu'`，WebGL 强制 cpu 回退保留，缓存键含 bakePref 故无陈旧命中；`bake-smoke` 新增 `default-bake-gpu` 断言，三路 hash 一致；`bake-compare`/cover/capture 抽查零漂移）。
 3. **运行时 per-splat 阴影**（若要做）：透射率体已在运行时可用，只需把采样搬进 splat 着色器；会动所有视觉门禁，需要重新评估 capture 阈值。
 4. ~~**M5**：内容/美术（叶簇、草地、mode 6-7、水面、布料）~~（**已完成，M5.7 收口 2026-12-13**）+ ~~**M6**：排序桶/分块 LOD~~（**已完成，M6.3 收口 2026-12-15**）。后续项只剩第 2、3 条（`?bake` 切 gpu 真机验证、per-splat 阴影待决策），无排期里程碑内容。
 
@@ -160,7 +160,7 @@ node tests/visual/detail.mjs      # M5.6 shader 砖缝/风化 + vWorld 探针门
 node tests/visual/tiers-smoke.mjs # 档位+动态分辨率（22 项：setQuality 契约/固定档/基准开关/sortHz/尺寸端点/renderScale 3 项 + q4 三项 + canvas-keeps-tier-size）
 npm run backend-check           # WebGL2 回退（backend/tier-cap/cover/CPU-sort/q-cap 7 项）
 npm run ui-check                # 抽屉 UI（3 视口+交互+bake seg/b键+零外部字体 10 项）
-node tests/visual/bake-smoke.mjs # M2a gpu 烘焙 + M2 契约（cpu/gpu hash 相等 + noAO/shadow 掩码 + sun-latest + rebake/webgl-fallback 8 项）
+node tests/visual/bake-smoke.mjs # M2a gpu 烘焙 + M2 契约（cpu/gpu hash 相等 + noAO/shadow 掩码 + sun-latest + rebake/webgl-fallback + 默认值走 gpu 9 项）
 node tests/visual/post-regress.mjs # Review-Focus 回归（resize 均匀/accum 清零/boost 旁路/无 pageerror）
 node tests/visual/composite-scale.mjs # composite 均值缩放（k1 vs k16 tree-crop <6%）
 node tests/visual/sorter-leak.mjs # 重建不泄漏（geometries 回 baseline）

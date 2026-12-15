@@ -116,7 +116,7 @@ var app = {
   dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
   needsDraw: true, countTimer: 0, lastSoftDraw: 0, didBenchmark: false,
   scaleElapsed: 0, scaleCooldown: 0, lastScaleAt: 0,
-  bakePref: 'cpu', debugView: false,
+  bakePref: 'gpu', debugView: false,
   cache: {}, cacheOrder: []
 };
 
@@ -190,7 +190,12 @@ async function boot() {
   UI.setSeed(app.seed);
   UI.setCount(app.count);
   UI.setRealm(app.realm);
-  app.bakePref = Q.bake || 'cpu';
+  /* v4 M2.4 default flip: no ?bake boots on gpu (cpu/gpu hash-equal to 4dp,
+     M2). Explicit ?bake=cpu|gpu|both always wins; loadCloud forces cpu on
+     the WebGL2 fallback (no compute), whatever the pref. Bench/cover/
+     selftest share this pref: explicit follows the flag, absent follows the
+     new gpu default (their build is the same loadCloud path). */
+  app.bakePref = Q.bake || 'gpu';
   UI.setBake(app.bakePref);
 
   try {
@@ -435,10 +440,13 @@ async function boot() {
 function cacheKey(realm, seed, count) {
   // Baked light is cloud content: the key must include everything the bake
   // depends on (mode + effective sun), or a sun drag would serve the stale
-  // cloud while the sky uniforms move on (silent half-working sun).
+  // cloud while the sky uniforms move on (silent half-working sun). The mode
+  // segment is also what makes the cpu->gpu default flip safe: a gpu-keyed
+  // lookup can never serve a cpu-baked cloud (and vice versa), so no cache
+  // clearing is needed beyond the mode-switch clear below.
   var sun = currentSunDir();
   var sunKey = sun ? sun.map(function (v) { return Math.round(v * 1000) / 1000; }).join(',') : '';
-  return [realm, seed, count, app.bakePref || 'cpu', sunKey].join('|');
+  return [realm, seed, count, app.bakePref || 'gpu', sunKey].join('|');
 }
 
 function cacheCloud(req, cloud) {
@@ -456,8 +464,10 @@ function loadCloud(req, token) {
   var scene = sdf.scenes[req.realm];
   var t0 = C.now();
   var sunDir = currentSunDir();
-  var bakeMode = app.bakePref || 'cpu';
-  /* No compute on the WebGL fallback (Review Focus): silently stay on cpu. */
+  var bakeMode = app.bakePref || 'gpu';
+  /* No compute on the WebGL fallback (Review Focus): silently stay on cpu.
+     This guard covers the new gpu default as well as explicit ?bake=gpu|both
+     — WebGL must never take the gpu path. */
   if (R && R.diagnose && R.diagnose().backend === 'webgl2') bakeMode = 'cpu';
   var onProgress = function (p, i) {
     // A superseded build must never move the loading bar for the newest intent.
@@ -941,7 +951,7 @@ function wireInput() {
     }
     else if (k === 'b' || k === 'B') {
       var order = ['cpu', 'gpu', 'both'];
-      bus.emit('param', { key: 'bake', value: order[(order.indexOf(app.bakePref || 'cpu') + 1) % 3] });
+      bus.emit('param', { key: 'bake', value: order[(order.indexOf(app.bakePref || 'gpu') + 1) % 3] });
     }
     else if (k === ' ') {
       e.preventDefault();

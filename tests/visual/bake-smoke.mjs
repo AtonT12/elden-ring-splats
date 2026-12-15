@@ -3,6 +3,8 @@
    - two rapid sun changes: only the latest sun is applied (R.skyP.sunDir matches)
    - coverStats sane on the gpu-baked cloud (0<hole<=1, thin>=hole)
    - ?backend=webgl&bake=gpu falls back to cpu (no compute on WebGL)
+   - no ?bake at all boots on the gpu path (v4 M2.4 default flip) with a
+     hash equal to both explicit ?bake=gpu and the historical cpu hash
    Usage: node tests/visual/bake-smoke.mjs */
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
 
@@ -14,6 +16,7 @@ const check = (name, cond, detail) => {
   if (!cond) failed = 1;
 };
 try {
+  let gpuHash = null, cpuHash = null;
   const { page, logs, ctx } = await openPage(browser,
     `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=gpu&sunAzimuth=150&sunElevation=40`,
     { width: 1280, height: 720 });
@@ -25,14 +28,14 @@ try {
     // cpu/gpu hash equality on identical inputs (sun pinned 150/40 on both
     // pages): GPU products must not enter the hash.
     // Pre-one-pass: gpu E706B030 vs cpu 7561CFB8 (RED).
-    const gpuHash = await page.evaluate(() => window.__app.renderer.cloud.hash);
+    gpuHash = await page.evaluate(() => window.__app.renderer.cloud.hash);
     {
       const { page: cpuPage, ctx: cpuCtx } = await openPage(browser,
         `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=cpu&sunAzimuth=150&sunElevation=40`,
         { width: 1280, height: 720 });
       try {
         await waitReady(cpuPage, 240000);
-        const cpuHash = await cpuPage.evaluate(() => window.__app.renderer.cloud.hash);
+        cpuHash = await cpuPage.evaluate(() => window.__app.renderer.cloud.hash);
         check('cpu-gpu-hash-equal', cpuHash === gpuHash, `cpu=${cpuHash} gpu=${gpuHash}`);
       } finally {
         await cpuCtx.close();
@@ -84,6 +87,31 @@ try {
       }));
       check('webgl-bake-fallback', b.backend === 'webgl2' && b.diff === null && b.ready === true,
         JSON.stringify({ backend: b.backend, diff: b.diff, ready: b.ready }));
+    } finally {
+      await ctx.close();
+    }
+  }
+  // Default flip (v4 M2.4): no ?bake param at all must boot on the gpu path
+  // (pref gpu AND a gpu-mode bakediff — the pref label alone proves nothing)
+  // and land on the same hash as explicit gpu and the historical cpu build
+  // (same sun pin 150/40 as both pages above; hash equality across modes is
+  // the M2 guarantee this flip rests on).
+  {
+    const { page, ctx } = await openPage(browser,
+      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&sunAzimuth=150&sunElevation=40`,
+      { width: 1280, height: 720 });
+    try {
+      await waitReady(page, 240000);
+      const d = await page.evaluate(() => ({
+        pref: window.__app.app.bakePref,
+        backend: window.__app.renderer.diagnose().backend,
+        diff: window.__bakediff || null,
+        hash: window.__app.renderer.cloud.hash
+      }));
+      check('default-bake-gpu',
+        d.pref === 'gpu' && d.backend === 'webgpu' && !!d.diff && d.diff.mode === 'gpu' &&
+        d.hash === gpuHash && d.hash === cpuHash,
+        `pref=${d.pref} backend=${d.backend} diffMode=${d.diff && d.diff.mode} hash=${d.hash} gpu=${gpuHash} cpu=${cpuHash}`);
     } finally {
       await ctx.close();
     }
