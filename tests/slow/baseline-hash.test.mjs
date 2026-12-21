@@ -5,7 +5,7 @@ import fs from 'node:fs';
 test('committed baseline hashes match the deterministic cloud output', () => {
   const raw = fs.readFileSync('baselines/hash.json', 'utf8');
   const data = JSON.parse(raw);
-  for (const id of ['erdtree', 'limgrave', 'caelid']) {
+  for (const id of ['erdtree', 'limgrave', 'caelid', 'lands']) {
     assert.ok(data[id], `${id} missing from baselines/hash.json`);
     assert.match(data[id].hash, /^[0-9A-F]{8}$/, `${id} hash`);
     assert.match(data[id].rad, /^[0-9A-F]{8}$/, `${id} rad hash`);
@@ -25,7 +25,7 @@ test('the baseline file matches a fresh 150k build', async () => {
   const { loadEngine } = await import('../_engine.mjs');
   const ER = await loadEngine();
   const data = JSON.parse(fs.readFileSync('baselines/hash.json', 'utf8'));
-  for (const id of ['erdtree', 'limgrave', 'caelid']) {
+  for (const id of ['erdtree', 'limgrave', 'caelid', 'lands']) {
     const c = await ER.sample.build(ER.sdf.scenes[id], 'aster', 150000);
     assert.equal(c.hash, data[id].hash, `${id} content hash`);
     assert.equal(c.radHash, data[id].rad, `${id} radius digest`);

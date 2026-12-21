@@ -5,7 +5,7 @@
    fieldMatch step) where WebGPU exists; node --test stays deterministic. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scatterDensity, sampleField, SUN_MARCH, FIXED_SCALE } from '../src/gen/field.js';
+import { scatterDensity, sampleField, SUN_MARCH, FIXED_SCALE, boundsFromCloud, fieldRes } from '../src/gen/field.js';
 import { SUN_T } from '../src/gen/bakeTerms.js';
 
 const BOUNDS = { min: [-1, -1, -1], max: [1, 1, 1] };
@@ -82,4 +82,38 @@ test('boundsFromCloud pads the cloud AABB', async () => {
   assert.deepEqual([b.min[0], b.max[0]], [-2, 5]);
   assert.deepEqual([b.min[1], b.max[1]], [-2, 8]);
   assert.deepEqual([b.min[2], b.max[2]], [-5, 2]);
+});
+
+test('boundsFromCloud excludes FAR* material points (real build cloud shape)', async () => {
+  const { build } = await import('../src/gen/sample.js');
+  const scene = {
+    id: 'bfar', label: 'b', sub: 'b', macro: () => 1,
+    mats: {
+      ROCK: { color: '#808080', r: 0.1, a: 0.9 },
+      FAR: { color: '#5c4756', r: 0.92, a: 0.48, noAO: true }
+    },
+    light: [0, 1, 0], lightCol: '#ffffff', ambient: '#333333',
+    emit: [{
+      name: 'e', weight: 1, min: 2,
+      fn: (B, q) => {
+        for (let i = 0; i < q; i++) {
+          if (i === 0) B.push(1, 2, 3, 0, 1, 0, 'ROCK');
+          else B.push(100, 50, 100, 0, 1, 0, 'FAR');
+        }
+      }
+    }]
+  };
+  const cloud = await build(scene, 'seed', 2);
+  const b = boundsFromCloud(cloud, 2.0);
+  /* only the ROCK point (1,2,3) + pad */
+  assert.deepEqual([b.min[0], b.max[0]], [-1, 3]);
+  assert.deepEqual([b.min[1], b.max[1]], [0, 4]);
+  assert.deepEqual([b.min[2], b.max[2]], [1, 5]);
+});
+
+test('fieldRes is 1.0 for >70 horizontal span, base otherwise', () => {
+  assert.equal(fieldRes({ min: [-55, -4, -55], max: [55, 24, 55] }), 1.0);
+  assert.equal(fieldRes(BOUNDS), 0.5);
+  assert.equal(fieldRes({ min: [-35, -1, -1], max: [35, 1, 1] }), 0.5); /* exactly 70: not >70 */
+  assert.equal(fieldRes(BOUNDS, 0.25), 0.25);
 });

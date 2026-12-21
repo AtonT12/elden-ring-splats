@@ -29,6 +29,7 @@
   --serif:"Cormorant Garamond",Constantia,"Palatino Linotype",Palatino,Georgia,serif;
   --drawer-ease:cubic-bezier(.16,1,.3,1);
 }
+body[data-realm="lands"]{--accent:#e7c684;--accent-deep:#b0894a;--accent-soft:#f3deb3}
 body[data-realm="limgrave"]{--accent:#9bc0d1;--accent-deep:#5d7f92;--accent-soft:#c6dde8}
 body[data-realm="caelid"]{--accent:#c2603f;--accent-deep:#8a3f27;--accent-soft:#d89478}
 *{box-sizing:border-box}
@@ -44,6 +45,7 @@ body.ready #dock{display:flex}
 body.ready #hint{display:block}
 #stage{position:fixed;inset:0;overflow:hidden;
   background:radial-gradient(ellipse at 44% 46%,#1f1829,#08060c 76%)}
+body[data-realm="lands"] #stage{background:radial-gradient(ellipse at 44% 46%,#241b29,#08060c 78%)}
 body[data-realm="erdtree"] #stage{background:radial-gradient(ellipse at 44% 46%,#241b29,#08060c 78%)}
 body[data-realm="limgrave"] #stage{background:radial-gradient(ellipse at 44% 46%,#162326,#070a0d 78%)}
 body[data-realm="caelid"] #stage{background:radial-gradient(ellipse at 44% 46%,#291416,#0a0507 78%)}
@@ -146,6 +148,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:17px;background:var(--acce
 .wtab.on{color:#1c1406;background:var(--accent);border-color:var(--accent-deep);font-weight:600}
 .wtab i{font-family:var(--mono);font-style:normal;opacity:.68;font-size:10px;min-width:18px}
 .wtab.on i{opacity:.85}
+.wtab[hidden]{display:none}
 
 .toggles{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .toggle{padding:9px 8px;font-family:var(--sans);font-size:10.5px;font-weight:600;letter-spacing:.06em;color:var(--cream-dim);
@@ -225,12 +228,13 @@ body.drawer-collapsed #drawer-open{display:flex}
 .dock-btn[hidden]{display:none}
 .dock-btn .short{display:none}
 .dock-sep{width:1px;height:24px;background:var(--line-dim)}
-/* gold slide indicator under the active shot */
-#dock-shots::after{content:"";position:absolute;left:0;bottom:-7px;height:2px;width:0;background:var(--accent);
+/* gold slide indicator under the active region (4 equal slices) */
+#dock-realms::after{content:"";position:absolute;left:0;bottom:-7px;height:2px;width:0;background:var(--accent);
   transition:left .18s var(--drawer-ease),width .18s var(--drawer-ease)}
-#dock-shots[data-active="hero"]::after{left:4px;width:calc(33.3% - 5px)}
-#dock-shots[data-active="wide"]::after{left:calc(33.3% + 1px);width:calc(33.3% - 5px)}
-#dock-shots[data-active="detail"]::after{left:calc(66.6% - 2px);width:calc(33.3% - 5px)}
+#dock-realms[data-active="overview"]::after{left:4px;width:calc(25% - 5px)}
+#dock-realms[data-active="erdtree"]::after{left:calc(25% + 1px);width:calc(25% - 5px)}
+#dock-realms[data-active="limgrave"]::after{left:calc(50% - 2px);width:calc(25% - 5px)}
+#dock-realms[data-active="caelid"]::after{left:calc(75% - 5px);width:calc(25% - 5px)}
 @media (max-width:760px){
   #dock{left:10px;right:10px;bottom:10px;transform:none;justify-content:space-between;gap:4px;padding:6px}
   .dock-btn{min-width:40px;min-height:44px;padding:0 8px;font-size:9px;letter-spacing:.08em}
@@ -275,6 +279,6 @@ body.drawer-collapsed #drawer-open{display:flex}
   .foot{padding-top:8px}
 }
 @media (prefers-reduced-motion:reduce){
-  #stage,#drawer,#loading,.wtab,.toggle,.seg button,#dock,.dock-btn,#dock-shots::after{transition:none!important}
+  #stage,#drawer,#loading,.wtab,.toggle,.seg button,#dock,.dock-btn,#dock-realms::after{transition:none!important}
   .load-sig svg{animation:none!important}
 }

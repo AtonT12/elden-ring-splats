@@ -18,7 +18,7 @@ const check = (name, cond, detail) => {
 try {
   let gpuHash = null, cpuHash = null;
   const { page, logs, ctx } = await openPage(browser,
-    `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=gpu&sunAzimuth=150&sunElevation=40`,
+    `${base}/dev/app.html?realm=lands&shot=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=gpu&sunAzimuth=150&sunElevation=40`,
     { width: 1280, height: 720 });
   try {
     await waitReady(page, 240000);
@@ -31,7 +31,7 @@ try {
     gpuHash = await page.evaluate(() => window.__app.renderer.cloud.hash);
     {
       const { page: cpuPage, ctx: cpuCtx } = await openPage(browser,
-        `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=cpu&sunAzimuth=150&sunElevation=40`,
+        `${base}/dev/app.html?realm=lands&shot=erdtree&seed=aster&count=50000&freeze=1&quality=0&bake=cpu&sunAzimuth=150&sunElevation=40`,
         { width: 1280, height: 720 });
       try {
         await waitReady(cpuPage, 240000);
@@ -64,7 +64,7 @@ try {
       `hash ${sun.hashBefore} -> ${sun.hashAfter}`);
     const c = await page.evaluate(async () => {
       const app = window.__app;
-      return app.coverStats(app.COVER_ROI.erdtree);
+      return app.coverStats(app.COVER_ROI.lands);
     });
     check('gpu-cover-sane', c.hole > 0 && c.hole <= 1 && c.thin >= c.hole && c.thin <= 1,
       `hole=${c.hole.toFixed(4)} thin=${c.thin.toFixed(4)} mean=${c.mean.toFixed(4)}`);
@@ -76,7 +76,7 @@ try {
   // WebGL fallback: bake=gpu must silently stay on cpu
   {
     const { page, ctx } = await openPage(browser,
-      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&backend=webgl&bake=gpu`,
+      `${base}/dev/app.html?realm=lands&shot=erdtree&seed=aster&count=50000&freeze=1&quality=0&backend=webgl&bake=gpu`,
       { width: 1280, height: 720 });
     try {
       await waitReady(page, 240000);
@@ -98,7 +98,7 @@ try {
   // the M2 guarantee this flip rests on).
   {
     const { page, ctx } = await openPage(browser,
-      `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&quality=0&sunAzimuth=150&sunElevation=40`,
+      `${base}/dev/app.html?realm=lands&shot=erdtree&seed=aster&count=50000&freeze=1&quality=0&sunAzimuth=150&sunElevation=40`,
       { width: 1280, height: 720 });
     try {
       await waitReady(page, 240000);

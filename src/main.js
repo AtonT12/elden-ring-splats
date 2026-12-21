@@ -13,7 +13,7 @@ import * as THREE from 'three/webgpu';
 import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
 import { packCloud } from './gen/pack.js';
-import { boundsFromCloud } from './gen/field.js';
+import { boundsFromCloud, fieldRes } from './gen/field.js';
 import { volumeBounds, volumeDensity, sunTransmittance } from './gen/volume.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
 import { bakeCloudGPU } from './gen/bakeGPU.js';
@@ -39,7 +39,7 @@ function qFloat(name) {
 var Q = {
   realm: qp.get('realm'),
   seed: qp.get('seed'),
-  count: qInt('count', null, 50000, 300000),
+  count: qInt('count', null, 50000, 900000),
   px: qInt('px', null, 2, 8),
   freeze: qp.get('freeze') === '1',
   autostart: qp.get('autostart') === '1',
@@ -48,7 +48,7 @@ var Q = {
   benchFrames: qInt('benchFrames', 240, 1, 2000),
   cover: qp.get('cover') === '1',
   view: qp.get('view') || 'normal',
-  shot: qp.get('shot') || 'hero',
+  shot: qp.get('shot'),
   sort: qp.get('sort') !== 'off',
   sortHz: qInt('sortHz', 15, 4, 60),
   debug: qp.get('debug') === '1',
@@ -100,17 +100,58 @@ var Q = {
   })()
 };
 
+/* Lands single-map navigation: the app always boots the combined `lands`
+   scene; the old per-realm scenes survive only as legacy URL aliases. The
+   four lands shots ARE the old realm switcher (keys 1-4, dock, drawer). */
+var REGION_SHOTS = ['overview', 'erdtree', 'limgrave', 'caelid'];
+var LEGACY_REALMS = ['erdtree', 'limgrave', 'caelid'];
+
+function legacyRegion(realmParam) {
+  return LEGACY_REALMS.indexOf(realmParam) >= 0 ? realmParam : null;
+}
+
+/* Map any shot name (new or legacy) to a lands shot. `detail` was the old
+   per-realm close shot, so it resolves to the region named by ?realm=
+   (erdtree when no region was given); hero/wide were establishing shots. */
+function mapShot(name, realmParam) {
+  var region = legacyRegion(realmParam);
+  if (!name) return region || 'overview';
+  if (REGION_SHOTS.indexOf(name) >= 0) return name;
+  if (name === 'hero' || name === 'wide') return 'overview';
+  if (name === 'detail') return region || 'erdtree';
+  return 'overview';
+}
+
+function initialShotFromQuery() {
+  /* Explicit ?shot= wins (mapped); otherwise a legacy ?realm=<region> boots
+     straight into that region's shot. Invalid shot names -> overview. */
+  if (qp.get('shot') !== null) return mapShot(Q.shot, Q.realm);
+  return legacyRegion(Q.realm) || 'overview';
+}
+
+/* Scene-aware validation: map legacy names, then fall back to the scene's
+   establishing shot (overview on lands, hero on the old small scenes). */
+function resolveShotName(scene, name, realmParam) {
+  var mapped = mapShot(name, realmParam);
+  if (!scene || !scene.shots) return mapped;
+  if (scene.shots[mapped]) return mapped;
+  if (scene.shots.overview) return 'overview';
+  if (scene.shots.hero) return 'hero';
+  return Object.keys(scene.shots)[0];
+}
+
 /* Ground-only ROI (normalized, origin bottom-left) used by the coverage
    metric. Keep this in sync with baselines/roi.json. */
 var COVER_ROI = {
   erdtree: [0.20, 0.28, 0.80, 0.48],
   limgrave: [0.20, 0.28, 0.80, 0.48],
-  caelid: [0.20, 0.28, 0.80, 0.48]
+  caelid: [0.20, 0.28, 0.80, 0.48],
+  lands: [0.22, 0.30, 0.78, 0.50]
 };
 
 var app = {
-  state: 'boot', realm: 'erdtree', seed: 'aster', shot: 'hero',
-  count: 150000, time: 0, paused: false, ready: false,
+  state: 'boot', realm: 'lands', seed: 'aster', shot: 'overview',
+  count: 600000, time: 0, paused: false, ready: false,
   buildToken: 0, pending: null,
   fps: 0, frameMs: 16.7, genMs: 0, sortMs: 0,
   dirtySort: true, lastStats: 0, lastAutoAt: 0, autoQuality: true, lowFor: 0, highFor: 0,
@@ -156,9 +197,18 @@ function focusFor(scene, preset) {
   return Math.hypot(anchor[0] - ex, anchor[1] - ey, anchor[2] - ez);
 }
 
+/* Large-world LOD: lands (radius > 30) forces the chunked far prefix on
+   (q2-q4); lodDist scales with the shot distance so overview (dist ~90 ->
+   ~144) stays full-footprint while region shots (~70-90) downscale the
+   distant realms. Small old realms keep undefined -> tier default. */
+function applyShotLod(scene, preset) {
+  R.opts.lodDist = Math.max(45, Math.round((preset.dist || 0) * 1.6));
+  R.opts.lod = (scene.bounds && scene.bounds.radius > 30) ? 1 : undefined;
+}
+
 function applyShot(scene, name, ms) {
   if (!cam) return;
-  if (!scene.shots[name]) name = 'hero';
+  name = resolveShotName(scene, name, Q.realm);
   app.shot = name;
   var preset = camera.resolveShot(scene, name, R && R.h ? R.w / R.h : 1.6);
   cam.maxDist = preset.maxDist;
@@ -166,6 +216,7 @@ function applyShot(scene, name, ms) {
   else cam.snap(preset);
   R.opts.focusDistance = focusFor(scene, preset);
   R.opts.shotDof = preset.dof === undefined ? 1 : preset.dof;
+  applyShotLod(scene, preset);
   app.dirtySort = true;
   app.needsDraw = true;
   if (UI && UI.setShot) UI.setShot(name);
@@ -183,13 +234,17 @@ function cycleShot() {
 async function boot() {
   canvas = document.getElementById('view');
   S = UI.init();
-  if (Q.realm && sdf.scenes[Q.realm]) app.realm = Q.realm;
+  /* Single-map app: always the combined lands scene. Legacy ?realm=<region>
+     URLs land on lands at that region's shot (see initialShotFromQuery). */
+  app.realm = 'lands';
+  app.shot = initialShotFromQuery();
   if (Q.seed) app.seed = Q.seed;
   if (Q.count) app.count = Q.count;
   if (Q.px) S.px = Q.px;
   UI.setSeed(app.seed);
   UI.setCount(app.count);
   UI.setRealm(app.realm);
+  UI.setShot(app.shot);
   /* v4 M2.4 default flip: no ?bake boots on gpu (cpu/gpu hash-equal to 4dp,
      M2). Explicit ?bake=cpu|gpu|both always wins; loadCloud forces cpu on
      the WebGL2 fallback (no compute), whatever the pref. Bench/cover/
@@ -267,8 +322,7 @@ async function boot() {
 
   var scene = sdf.scenes[app.realm];
   var initialAspect = window.innerWidth / Math.max(1, window.innerHeight);
-  if (!scene.shots[Q.shot]) Q.shot = 'hero';
-  app.shot = Q.shot;
+  app.shot = resolveShotName(scene, app.shot, Q.realm);
   var initialShot = camera.resolveShot(scene, app.shot, initialAspect);
   cam = camera.create(initialShot);
   cam.maxDist = initialShot.maxDist;
@@ -301,7 +355,10 @@ async function boot() {
   wireInput();
   relayout();
   if (!hasCameraOverride) applyShot(scene, app.shot, 0);
-  else R.opts.focusDistance = focusFor(scene, initialShot);
+  else {
+    R.opts.focusDistance = focusFor(scene, initialShot);
+    applyShotLod(scene, initialShot);
+  }
 
   UI.showLoading('KINDLING THE ERDTREE', 'reading the golden order');
   UI.progress(0.02, 'reading the golden order', scene.sub);
@@ -314,14 +371,20 @@ async function boot() {
 
   /* bus wiring */
   bus.on('realm', function (id) {
-    if (!sdf.scenes[id]) return;
-    if (buildQueue && id === buildQueue.state.intent.realm) return;
-    requestBuild({ realm: id });
+    /* Region jump: the old realm ids are lands shots now, so this is a pure
+       camera move (no rebuild). The UI no longer emits 'realm'; legacy
+       keyboard/programmatic emitters keep working through here. */
+    if (LEGACY_REALMS.indexOf(id) < 0) return;
+    var sc = sdf.scenes[app.realm];
+    if (!sc || !sc.shots || !sc.shots[id]) return;
+    applyShot(sc, id, Q.freeze ? 0 : 600);
   });
   bus.on('shot', function (name) {
     var sc = sdf.scenes[app.realm];
-    if (!sc.shots[name]) name = 'hero';
-    applyShot(sc, name, Q.freeze ? 0 : 600);
+    /* `detail` from the bus resolves against the region we're standing in. */
+    var region = legacyRegion(Q.realm);
+    if (!region && REGION_SHOTS.indexOf(app.shot) >= 0 && app.shot !== 'overview') region = app.shot;
+    applyShot(sc, resolveShotName(sc, name, region), Q.freeze ? 0 : 600);
   });
   bus.on('seed', function (v) { requestBuild({ seed: v }); });
   bus.on('param', function (p) {
@@ -522,9 +585,10 @@ function runBuild(scene, seed, count, onProgress, opts) {
 async function gpuBakeFlow(scene, cloudA, req, sunDir, onProgress, forCompare) {
   var packed = packCloud(cloudA);
   var bounds = boundsFromCloud(cloudA, 2.0);
+  var fres = fieldRes(bounds);
   var grid = await scatterDensityGPU(R.three,
-    { center: packed.center, rad: cloudA.rad, alp: cloudA.alp }, bounds, 0.5);
-  var gpu = await bakeCloudGPU(R.three, packed, grid, bounds, 0.5, {
+    { center: packed.center, rad: cloudA.rad, alp: cloudA.alp }, bounds, fres);
+  var gpu = await bakeCloudGPU(R.three, packed, grid, bounds, fres, {
     sunDir: sunDir, gainG: 1, aoAmt: scene.aoAmt === undefined ? 1 : scene.aoAmt,
     lc: C.hexLin(scene.lightCol || '#ffffff'),
     ac: C.hexLin(scene.ambient || '#333333'),
@@ -673,7 +737,7 @@ async function applyCloud(result, req, first) {
   UI.setCount(req.count);
   UI.setHash(result.cloud.hash);
   UI.stats({ splats: result.cloud.count, res: R.w + '\u00d7' + R.h, gen: result.genMs });
-  if (!scene.shots[app.shot]) app.shot = 'hero';
+  if (!scene.shots[app.shot]) app.shot = 'overview';
   var animateFade = !(Q.freeze || Q.autostart || R.isSoftware);
   applyShot(scene, app.shot, first || !animateFade ? 0 : 520);
   if (animateFade) {
@@ -754,7 +818,7 @@ function requestBuild(change) {
     app.realm = change.realm;
     var next = sdf.scenes[app.realm];
     UI.setRealm(app.realm);
-    if (!next.shots[app.shot]) app.shot = 'hero';
+    if (!next.shots[app.shot]) app.shot = 'overview';
     UI.setShot(app.shot);
     if (!Q.freeze) R.opts.fade = 0.32;
   }
@@ -936,9 +1000,10 @@ function wireInput() {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     var k = e.key;
     if (k === ' ' && tag === 'BUTTON') return;
-    if (k === '1') bus.emit('realm', 'erdtree');
-    else if (k === '2') bus.emit('realm', 'limgrave');
-    else if (k === '3') bus.emit('realm', 'caelid');
+    if (k === '1') bus.emit('shot', REGION_SHOTS[0]);
+    else if (k === '2') bus.emit('shot', REGION_SHOTS[1]);
+    else if (k === '3') bus.emit('shot', REGION_SHOTS[2]);
+    else if (k === '4') bus.emit('shot', REGION_SHOTS[3]);
     else if (k === 'h' || k === 'H') UI.setCollapsed(!UI.isCollapsed());
     else if (k === 'r' || k === 'R') bus.emit('action', 'reset');
     else if (k === 'v' || k === 'V') cycleShot();
@@ -1185,9 +1250,10 @@ async function selftest() {
   })());
   ok('drawer starts inert', !!(document.getElementById('drawer') &&
     document.getElementById('drawer').hasAttribute('inert')));
-  ok('dock exposes realms and shots',
-    document.querySelectorAll('#dock-realms .dock-btn').length === 3 &&
-    document.querySelectorAll('#dock-shots .dock-btn').length >= 2);
+  ok('dock exposes regions',
+    document.querySelectorAll('#dock-realms .dock-btn').length === 4 &&
+    document.querySelectorAll('#dock-realms [data-shot]').length === 4 &&
+    document.querySelectorAll('.wtab[data-shot]').length === 4);
   ok('title tracks realm', (function () {
     var t = document.getElementById('realm-title');
     return !!t && t.textContent.indexOf(sdf.scenes[app.realm].label) === 0;
@@ -1202,7 +1268,7 @@ async function selftest() {
     var diag = R.diagnose();
     ok('backend reported', diag.backend === 'webgpu' || diag.backend === 'webgl2');
     ok('renderer memory snapshot', !!(diag.memory && diag.memory.geometries >= 1 && diag.memory.textures >= 1));
-    ok('material table count', !!R.materials && R.materials.list.length >= 1 && R.materials.list.length <= 32);
+    ok('material table count', !!R.materials && R.materials.list.length >= 1 && R.materials.list.length <= 64);
     var paramsFinite = !!R.materials;
     if (R.materials) {
       for (var pi = 0; pi < R.materials.params.length; pi++) {
@@ -1282,7 +1348,7 @@ async function selftest() {
   document.title = 'SELFTEST ' + pass + '/' + (pass + fail);
 }
 
-window.__app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI };
+window.__app = { boot: boot, app: app, selftest: selftest, coverStats: coverStats, frameDelayInputs: frameDelayInputs, COVER_ROI: COVER_ROI, REGION_SHOTS: REGION_SHOTS, mapShot: mapShot, resolveShotName: resolveShotName, initialShotFromQuery: initialShotFromQuery };
 /* Dev/testing handles: the synced THREE camera the facade draws with. */
 window.__app.syncCam = syncCam;
 window.__app.bus = bus;

@@ -68,7 +68,8 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
       .mul(vec2(cameraProjectionMatrix[0].x, cameraProjectionMatrix[1].y)).toVar('focal');
 
     /* ---- material flags ---- */
-    const mid = int(clamp(Dp.w, 0, 31).add(0.5)).toVar('matId');
+    // mirrors MAX_MATERIALS-1 (64 materials)
+    const mid = int(clamp(Dp.w, 0, 63).add(0.5)).toVar('matId');
     const solid = u.uSolid.element(mid).greaterThan(0.5).toVar('solid');
     const dbl = u.uDbl.element(mid).greaterThan(0.5).toVar('doubleSided');
     const backOn = u.uBack.greaterThan(0.5).toVar('backOn');

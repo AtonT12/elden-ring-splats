@@ -10,7 +10,7 @@ import {
   exp, If, PI
 } from 'three/tsl';
 import { StorageBufferAttribute } from 'three/webgpu';
-import { gridDims, SIGMA, CUTOFF, FIXED_SCALE } from './field.js';
+import { gridDims, fieldRes, SIGMA, CUTOFF, FIXED_SCALE } from './field.js';
 
 function bucketize(points, bounds, res) {
   const n = Math.floor(points.center.length / 3);
@@ -60,7 +60,10 @@ function makeScatterKernel(r, posRead, auxRead, gridAtomic, c) {
   })().compute(c.n, [1]);
 }
 
-export async function scatterDensityGPU(renderer, points, bounds, res = 0.5) {
+export async function scatterDensityGPU(renderer, points, bounds, res) {
+  /* undefined/null res auto-selects via fieldRes (1.0 for >70 span);
+     an explicit res stays honoured (callers currently pass 0.5). */
+  if (res === undefined || res === null) res = fieldRes(bounds);
   const n = Math.floor(points.center.length / 3);
   const { nx, ny, nz } = gridDims(bounds, res);
   const gridAttr = new StorageBufferAttribute(new Uint32Array(nx * ny * nz), 1, Uint32Array);

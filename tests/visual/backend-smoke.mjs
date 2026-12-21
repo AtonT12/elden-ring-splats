@@ -14,7 +14,7 @@ const check = (name, cond, detail) => {
 };
 try {
   const { page, logs } = await openPage(browser,
-    `${base}/dev/app.html?realm=erdtree&seed=aster&count=50000&freeze=1&backend=webgl&quality=3`,
+    `${base}/dev/app.html?realm=lands&shot=overview&seed=aster&count=50000&freeze=1&backend=webgl&quality=3`,
     { width: 1280, height: 720 });
   try {
     await waitReady(page, 240000);
@@ -25,7 +25,7 @@ try {
         quality: R.quality,
         spec: [R.maxPx, R.w, R.h]
       };
-      const cov = await app.coverStats(app.COVER_ROI.erdtree);
+      const cov = await app.coverStats(app.COVER_ROI.lands);
       out.cover = [cov.hole, cov.thin, cov.mean];
       const order = await R.orderRead();
       out.orderLen = order ? order.length : -1;

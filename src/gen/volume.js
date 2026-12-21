@@ -10,11 +10,23 @@
 
    tau uses the SAME taps and the SAME trilinear sample as the GPU bake
    (gen/bakeGPU.js: SUN_MARCH steps along the sun dir, cell-centred trilinear,
-   clamped at the border), so fog shafts line up with the baked shadows. */
+   clamped at the border), so fog shafts line up with the baked shadows.
+
+   Big volumes: when res is omitted, volumeResFor drops spans >70 to
+   res 1.0 (continent cell budget); small boxes keep VOLUME_RES 0.5 and
+   an explicit res is always honoured. main.js calls volumeDensity
+   without res, so the auto path is what it gets. */
 import { scatterDensity, sampleField, gridDims, SUN_MARCH, SIGMA, CUTOFF } from './field.js';
 
 export const VOLUME_RES = 0.5;
 export const VOLUME_PAD = 2.0;
+
+/* Auto cell resolution: horizontal span > 70 -> 1.0 (continent-scale cell
+   budget), else VOLUME_RES. Mirrors field.fieldRes. */
+export function volumeResFor(bounds) {
+  const span = Math.max(bounds.max[0] - bounds.min[0], bounds.max[2] - bounds.min[2]);
+  return span > 70 ? 1.0 : VOLUME_RES;
+}
 
 /* scene.bounds (cx/cz/radius/yMin/yMax) -> padded AABB. */
 export function volumeBounds(scene, pad = VOLUME_PAD) {
@@ -31,7 +43,8 @@ export function volumeBounds(scene, pad = VOLUME_PAD) {
    the normalisation pass for every point, so dropping the FAR tail (and
    anything else outside) is pure savings. `points` is { center, rad, alp }
    with center as a flat xyz array. */
-export function pointsInVolume(points, bounds, res = VOLUME_RES) {
+export function pointsInVolume(points, bounds, res) {
+  if (res === undefined || res === null) res = volumeResFor(bounds);
   const n = Math.floor(points.center.length / 3);
   const keep = [];
   for (let i = 0; i < n; i++) {
@@ -59,7 +72,8 @@ export function pointsInVolume(points, bounds, res = VOLUME_RES) {
 
 /* Density field over the volume box. Returns the same shape as
    field.scatterDensity plus the filtered point count. */
-export function volumeDensity(points, bounds, res = VOLUME_RES) {
+export function volumeDensity(points, bounds, res) {
+  if (res === undefined || res === null) res = volumeResFor(bounds);
   const filtered = pointsInVolume(points, bounds, res);
   const grid = scatterDensity(filtered, bounds, res);
   return { field: grid.field, nx: grid.nx, ny: grid.ny, nz: grid.nz, kept: filtered.count, dropped: filtered.dropped };
@@ -95,7 +109,8 @@ export function sunTransmittance(field, dims, bounds, sunDir) {
 }
 
 /* Everything the renderer needs for one (cloud, sun) pair. */
-export function buildSunVolume(points, bounds, sunDir, res = VOLUME_RES) {
+export function buildSunVolume(points, bounds, sunDir, res) {
+  if (res === undefined || res === null) res = volumeResFor(bounds);
   const grid = volumeDensity(points, bounds, res);
   const dims = { nx: grid.nx, ny: grid.ny, nz: grid.nz };
   const T = sunTransmittance(grid.field, dims, bounds, sunDir);

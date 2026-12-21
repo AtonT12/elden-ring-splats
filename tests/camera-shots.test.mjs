@@ -18,7 +18,7 @@ function assertFits(p, bounds, aspect) {
   const eye = eyeFor(p);
   const view = C.mat4.create(), proj = C.mat4.create(), mvp = C.mat4.create();
   C.mat4.lookAt(view, eye, p.target, [0, 1, 0]);
-  C.mat4.perspective(proj, ER.camera.FOV, aspect, ER.camera.NEAR, 220);
+  C.mat4.perspective(proj, ER.camera.FOV, aspect, ER.camera.NEAR, ER.camera.FAR);
   C.mat4.multiply(mvp, proj, view);
   const limit = 1 - p.padding + 1e-6;
   for (let level = 0; level < 2; level++) {
@@ -77,6 +77,25 @@ test('resolveShot falls back to hero and preserves source presets', () => {
   assert.ok(hero.maxDist >= 62);
   assert.ok(missing.maxDist >= 62);
   assert.equal(JSON.stringify(scene.shots.hero), before);
+});
+
+test('continent overview (radius 55) fits at portrait and landscape aspects', () => {
+  const scene = {
+    bounds: { cx: 0, cz: -3, radius: 55, yMin: -4.2, yMax: 24.5 },
+    shots: { overview: { yaw: 0, pitch: 0.36, dist: 110, target: [0, 2, -4], padding: 0.06, focus: 'hero', fit: true } },
+    anchors: { hero: [0, 2, -4] }
+  };
+  const portrait = ER.camera.resolveShot(scene, 'overview', 0.46);
+  const landscape = ER.camera.resolveShot(scene, 'overview', 1.78);
+  for (const p of [portrait, landscape]) {
+    assert.ok(Number.isFinite(p.dist), 'dist must be finite');
+    assert.ok(p.maxDist >= p.dist * 1.25, 'maxDist must cover dist*1.25');
+  }
+  assertFits(portrait, scene.bounds, 0.46);
+  assertFits(landscape, scene.bounds, 1.78);
+  assert.ok(Number.isFinite(portrait.dist) && portrait.dist > landscape.dist,
+    `portrait dist ${portrait.dist} must exceed landscape ${landscape.dist}`);
+  assert.ok(portrait.dist < 600, `portrait dist ${portrait.dist} must be below search hi 600`);
 });
 
 test('camera manual state, maxDist and auto ease-in behave as specified', () => {

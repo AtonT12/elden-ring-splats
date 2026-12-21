@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#0b0910" />
 <title>SPLATLANDS [dev-app] — procedural gaussian dioramas</title>
-<meta name="description" content="Three procedural gaussian-splat dioramas of the Lands Between. No textures, no images — every splat is generated from a signed distance field." />
+<meta name="description" content="One procedural gaussian-splat continent of the Lands Between — Erdtree, Limgrave and Caelid joined on a shared plain. No textures, no images — every splat is generated from a signed distance field." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230b0910'/%3E%3Cpath d='M8 2 L9.6 6.4 L14 8 L9.6 9.6 L8 14 L6.4 9.6 L2 8 L6.4 6.4 Z' fill='%23e7c684'/%3E%3Ccircle cx='8' cy='8' r='1.4' fill='%230b0910'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/src/ui/styles.css" />
 <style>
@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#09070d}
 #drawer,#titlebar,#dock,#hint,#debug{display:none}
 </style>
 </head>
-<body data-realm="erdtree" data-state="loading">
+<body data-realm="lands" data-state="loading">
 
 <script>
 window.__appBoot = "app.html";
@@ -42,24 +42,19 @@ window.addEventListener('error', function (e) {
 
 <header id="titlebar">
   <h1>SPLAT<b>LANDS</b></h1>
-  <p id="realm-title">ERDTREE &middot; THE GILDED BOUGH</p>
-  <p id="realm-epigraph" class="epigraph">the bough remembers every age it outlived.</p>
+  <p id="realm-title">LANDS BETWEEN &middot; THE THREE REALMS</p>
+  <p id="realm-epigraph" class="epigraph">three ages share one ground.</p>
   <div class="rule"></div>
 </header>
 
-<div id="hint">Drag orbit &middot; Scroll zoom &middot; Right&#8209;drag pan &middot; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> realms &middot; <kbd>V</kbd> shot &middot; <kbd>H</kbd> drawer &middot; <kbd>Q</kbd> quality &middot; <kbd>Space</kbd> pause</div>
+<div id="hint">Drag orbit &middot; Scroll zoom &middot; Right&#8209;drag pan &middot; <kbd>1</kbd>&ndash;<kbd>4</kbd> regions &middot; <kbd>V</kbd> next region &middot; <kbd>H</kbd> drawer &middot; <kbd>Q</kbd> quality &middot; <kbd>Space</kbd> pause</div>
 
-<nav id="dock" aria-label="Scene and shot controls">
-  <div class="dock-group" id="dock-realms">
-    <button class="dock-btn on" data-realm="erdtree" aria-label="Erdtree realm" aria-pressed="true"><i>I</i><span class="long">ERDTREE</span><span class="short">ERD</span></button>
-    <button class="dock-btn" data-realm="limgrave" aria-label="Limgrave realm" aria-pressed="false"><i>II</i><span class="long">LIMGRAVE</span><span class="short">LIM</span></button>
-    <button class="dock-btn" data-realm="caelid" aria-label="Caelid realm" aria-pressed="false"><i>III</i><span class="long">CAELID</span><span class="short">CAE</span></button>
-  </div>
-  <span class="dock-sep" aria-hidden="true"></span>
-  <div class="dock-group" id="dock-shots" data-active="hero">
-    <button class="dock-btn on" data-shot="hero" aria-label="Hero shot" aria-pressed="true"><span class="shot-ic" data-icon="hero"></span><span class="long">HERO</span><span class="short">H</span></button>
-    <button class="dock-btn" data-shot="wide" aria-label="Wide shot" aria-pressed="false"><span class="shot-ic" data-icon="wide"></span><span class="long">WIDE</span><span class="short">W</span></button>
-    <button class="dock-btn" data-shot="detail" aria-label="Detail shot" aria-pressed="false"><span class="shot-ic" data-icon="detail"></span><span class="long">DETAIL</span><span class="short">D</span></button>
+<nav id="dock" aria-label="Regions">
+  <div class="dock-group" id="dock-realms" role="group" aria-label="Regions" data-active="overview">
+    <button class="dock-btn on" data-shot="overview" aria-label="Overview region" aria-pressed="true"><i>I</i><span class="long">OVERVIEW</span><span class="short">OVR</span></button>
+    <button class="dock-btn" data-shot="erdtree" aria-label="Erdtree region" aria-pressed="false"><i>II</i><span class="long">ERDTREE</span><span class="short">ERD</span></button>
+    <button class="dock-btn" data-shot="limgrave" aria-label="Limgrave region" aria-pressed="false"><i>III</i><span class="long">LIMGRAVE</span><span class="short">LIM</span></button>
+    <button class="dock-btn" data-shot="caelid" aria-label="Caelid region" aria-pressed="false"><i>IV</i><span class="long">CAELID</span><span class="short">CAE</span></button>
   </div>
 </nav>
 
@@ -74,11 +69,12 @@ window.addEventListener('error', function (e) {
   <div class="drawer-body">
 
     <section>
-      <div class="lbl">Realm</div>
+      <div class="lbl">Region</div>
       <div class="worldtabs">
-        <button class="wtab on" data-realm="erdtree"><i>I</i>ERDTREE</button>
-        <button class="wtab" data-realm="limgrave"><i>II</i>LIMGRAVE</button>
-        <button class="wtab" data-realm="caelid"><i>III</i>CAELID</button>
+        <button class="wtab on" data-shot="overview"><i>I</i>OVERVIEW</button>
+        <button class="wtab" data-shot="erdtree"><i>II</i>ERDTREE</button>
+        <button class="wtab" data-shot="limgrave"><i>III</i>LIMGRAVE</button>
+        <button class="wtab" data-shot="caelid"><i>IV</i>CAELID</button>
       </div>
     </section>
 
@@ -94,9 +90,9 @@ window.addEventListener('error', function (e) {
     <section>
       <div class="rowbetween">
         <label class="lbl" for="count">Runes</label>
-        <output id="count-out">150,000</output>
+        <output id="count-out">600,000</output>
       </div>
-      <input id="count" type="range" min="50000" max="300000" step="10000" value="150000" />
+      <input id="count" type="range" min="150000" max="900000" step="50000" value="600000" />
       <div class="rowbetween">
         <label class="lbl" for="size">Rune Size</label>
         <output id="size-out">1.00&times;</output>

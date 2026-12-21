@@ -677,6 +677,15 @@ export async function init(canvas, opts = {}) {
     const forcedFog = R.opts.fog === 1;
     const wantFog = forcedFog || ((R.opts.fog === undefined || R.opts.fog === null) ? !!spec.fog : false);
     const useFog = wantFog && !!volumeSlot.texture && !!volumeBounds;
+    /* Fog raymarch distance derived from the volume AABB (set by
+       setSunVolume/upload): span*0.5*2.2, floored at the legacy 60.
+       Erdtree (spanX = 2*(16+2) = 36) computes exactly 60, so existing
+       realms are unchanged; a radius-55+2 continent yields ~125. Null
+       volumeBounds also lands on the 60 floor. */
+    const fogSpan = volumeBounds
+      ? Math.max(volumeBounds.max[0] - volumeBounds.min[0], volumeBounds.max[2] - volumeBounds.min[2])
+      : 0;
+    const fogMaxDist = Math.max(60, (fogSpan * 0.5) * 2.2);
     const forcedBloom = R.opts.bloomMip === 1;
     const wantBloom = forcedBloom || ((R.opts.bloomMip === undefined || R.opts.bloomMip === null) ? !!spec.bloomMip : false);
     const bloomAmt = (R.features.bloom ? R.qBloom : 0) || 0;
@@ -731,7 +740,7 @@ export async function init(canvas, opts = {}) {
         depth: useGb ? gbuffer.targets.depth.texture : null,
         steps: spec.fogSteps || 20,
         bounds: volumeBounds,
-        maxDist: 60
+        maxDist: fogMaxDist
       } : null,
       /* BloomNode's blurred high-pass is roughly one thresholded mean; the
          legacy 8-tap summed 6.6 weighted taps, hence the 1.1 gain. */

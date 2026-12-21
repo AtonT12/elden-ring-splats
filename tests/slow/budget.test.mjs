@@ -5,7 +5,7 @@ import { loadEngine } from '../_engine.mjs';
 const ER = await loadEngine();
 
 test('all production emitters satisfy the 3 percent budget contract at 75k', async () => {
-  for (const id of ['erdtree', 'limgrave', 'caelid']) {
+  for (const id of ['erdtree', 'limgrave', 'caelid', 'lands']) {
     const s = ER.sdf.scenes[id];
     for (const count of [75000]) {
       for (const seed of ['aster', 'vesper']) {

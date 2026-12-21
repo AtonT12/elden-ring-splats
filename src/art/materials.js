@@ -1,6 +1,6 @@
 /* materials.js — stable material identities and render parameters. */
 
-  var MAX_MATERIALS = 32;
+  var MAX_MATERIALS = 64;
   var DEFAULT_ROUGHNESS = 0.82;
 
   function clamp(v, lo, hi, fallback) {

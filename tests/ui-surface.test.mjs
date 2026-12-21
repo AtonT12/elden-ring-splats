@@ -32,8 +32,12 @@ test('index.html keeps DOM, links styles, keeps module script', () => {
   assert.ok(html.includes('id="drawer"'), '#drawer must stay');
   assert.ok(html.includes('id="quality-out"'), '#quality-out readout must stay');
   assert.ok(html.includes('id="dock-realms"'), '#dock-realms must stay');
-  const realmBtns = (html.match(/data-realm="(erdtree|limgrave|caelid)"/g) || []).length;
-  assert.ok(realmBtns >= 6, 'realm buttons (dock 3 + tabs 3) must stay, saw ' + realmBtns);
+  assert.ok(html.includes('data-realm="lands"'), 'initial data-realm must be lands');
+  const dockBtns = (html.match(/class="dock-btn/g) || []).length;
+  assert.equal(dockBtns, 4, 'dock must expose exactly 4 region buttons, saw ' + dockBtns);
+  const shotBtns = (html.match(/data-shot="(overview|erdtree|limgrave|caelid)"/g) || []).length;
+  assert.equal(shotBtns, 8, 'dock 4 + worldtabs 4 data-shot buttons, saw ' + shotBtns);
+  assert.ok(!html.includes('id="dock-shots"'), 'old #dock-shots group must be gone');
   assert.ok(html.includes('/src/ui/styles.css'), 'styles must be linked, not inline-only');
   assert.ok(html.includes('<script type="module" src="/src/main.js">'), 'module script must stay');
   assert.ok(!html.includes('fonts.googleapis.com'), 'no CDN font links (self-hosted)');

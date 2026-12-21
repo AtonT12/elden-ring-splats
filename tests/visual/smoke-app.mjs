@@ -2,8 +2,8 @@
    coverage and runs the async bench. Usage: node tests/visual/smoke-app.mjs */
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
 
-const BASE_Q = 'realm=erdtree&seed=aster&count=50000&freeze=1&quality=0';
-const EXPECT_COUNT = 50000; // qInt clamps count to [50000, 300000] (legacy js/main.js)
+const BASE_Q = 'realm=lands&seed=aster&count=50000&freeze=1&quality=0&shot=overview';
+const EXPECT_COUNT = 50000; // qInt clamps count to [50000, 900000]
 const { server, base } = await startServer();
 const browser = await launch();
 let failed = 0;
@@ -17,13 +17,15 @@ try {
         state: document.body.getAttribute('data-state'),
         drawer: !!document.getElementById('drawer'),
         realmBtns: document.querySelectorAll('#dock-realms .dock-btn').length,
-        shotBtns: document.querySelectorAll('#dock-shots .dock-btn').length,
         hasApp: !!window.__app,
         ready: !!(window.__app && window.__app.app.ready),
+        realm: window.__app && window.__app.app.realm,
+        shot: window.__app && window.__app.app.shot,
         count: window.__app && window.__app.app.count
       }));
       console.log('boot:', JSON.stringify(dom));
-      if (dom.state !== 'ready' || !dom.drawer || dom.realmBtns !== 3 || !dom.ready) {
+      if (dom.state !== 'ready' || !dom.drawer || dom.realmBtns !== 4 || !dom.ready ||
+          dom.realm !== 'lands' || dom.shot !== 'overview' || dom.count !== EXPECT_COUNT) {
         throw new Error('boot DOM/ready check failed');
       }
       console.log('BOOT-OK');
@@ -40,8 +42,8 @@ try {
     const { page, logs } = await openPage(browser, `${base}/dev/app.html?${BASE_Q}&cover=1`, { width: 1280, height: 720 });
     try {
       await waitReady(page, 240000);
-      await page.waitForFunction(() => window.__cover && window.__cover.erdtree, null, { timeout: 240000 });
-      const cov = await page.evaluate(() => window.__cover.erdtree);
+      await page.waitForFunction(() => window.__cover && window.__cover.lands, null, { timeout: 240000 });
+      const cov = await page.evaluate(() => window.__cover.lands);
       console.log('cover:', JSON.stringify(cov));
       if (!(cov.mean > 0 && cov.mean <= 1 && cov.hole >= 0 && cov.hole <= 1 && cov.thin >= cov.hole)) {
         throw new Error('cover sane check failed');

@@ -678,6 +678,7 @@ var TAU = C.TAU;
       camera: { yaw: -0.60, pitch: 0.08, dist: 48, target: [0, 6.5, 0] },
       bounds: { cx: 0, cz: 0, radius: 16.0, yMin: -3.7, yMax: 23.5 },
       coastRadius: function (th) { return 16.0 * edge(th); },
+      ground: ground, terrainMat: terrainMat,
       anchors: { hero: [0, 6.4, 0], ground: [0, 0, 0], gate: [8.1, 1.2, 0], rootGate: [3.2, 0.8, 1.1], path: [5.8, 0.4, 1.7] },
       zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
       detail: { defaultWeight: 1.2, minDensity: 0.25 },
@@ -1236,6 +1237,7 @@ var TAU = C.TAU;
       camera: { yaw: 1.02, pitch: 0.17, dist: 32, target: [1.1, 4.8, 0] },
       bounds: { cx: 0, cz: 0, radius: 15.0, yMin: -4.3, yMax: 21.5 },
       coastRadius: function (th) { return 15.0 * edge(th); },
+      ground: ground, terrainMat: terrainMat,
       anchors: { hero: [1.1, 4.8, 0], ground: [0, 0, 0],
                  castle: [5.6, castleGy + 4.6, -4.2],
                  gate: [8.2, castleGy + 0.9, -2.6] },
@@ -1837,6 +1839,7 @@ var TAU = C.TAU;
       camera: { yaw: 0.92, pitch: 0.20, dist: 30, target: [0.4, 4.2, 0] },
       bounds: { cx: 0, cz: 0, radius: 14.5, yMin: -3.9, yMax: 19.5 },
       coastRadius: function (th) { return 14.5 * edge(th); },
+      ground: ground, terrainMat: terrainMat,
       anchors: { hero: [0.4, 4.2, 0], ground: [0, 0, 0],
                  ruin: [4.8, 2.4, -3.6],
                  tree: [-3.4, heroTreeGy + 4.2, 2.2] },
@@ -2187,8 +2190,313 @@ var TAU = C.TAU;
     });
   });
 
+  /* =====================================================================
+     REALM IV — LANDS BETWEEN (combined continent)
+     The three realms placed on one continuous heightfield: each realm
+     keeps its exact local surfaces (only x/z are offset) and its emitters
+     are wrapped with a translating push proxy; a new plain heightfield,
+     outer skirt, far ridges and cloud sea replace the per-realm ones.
+     Realm mats are namespaced `KEY@tag` (58 keys total: 18+17+17 realm
+     copies except FAR*, plus FAR/FAR_DEEP/FAR_CLOUD/PLAIN/PLAIN_DK/ROAD) so the
+     FAR-prefix render checks still only match the shared background mats.
+     Realm weights sum to 234 (91 erd + 76 lim + 67 cae) + 155 world
+     (140 ground, 6 skirt, 6 far, 3 cloudsea) = 389.
+     ===================================================================== */
+  var lands = (function () {
+    var REGIONS = [
+      { tag: 'erd', scene: erdTree, cx: 0, cz: -30 },
+      { tag: 'lim', scene: limgrave, cx: -31, cz: 17 },
+      { tag: 'cae', scene: caelid, cx: 31, cz: 18 }
+    ];
+    var WR = 56;
+    var preparedMacros = {};
+    var landsScene = null;
+
+    function plainH(x, z) {
+      return 0.42 + 0.30 * C.fbm2(x * 0.035 + 1.7, z * 0.035 - 4.2, 601, 3)
+           + 0.10 * C.fbm2(x * 0.11 - 3.1, z * 0.11 + 2.3, 617, 2);
+    }
+
+    /* Blend weight of one region at a world point. Exact coast q is only
+       needed in the ring 0.90R..1.10R: coastRadius is R*edge with edge in
+       [0.94, 1.0], so inside 0.90R q<0.975 (w=1) and beyond 1.10R q>1.07
+       (w=0) without evaluating the coast. */
+    function regionW(reg, lx, lz, dist) {
+      var R = reg.scene.bounds.radius;
+      if (dist < R * 0.90) return 1;
+      if (dist > R * 1.10) return 0;
+      var q = dist / reg.scene.coastRadius(Math.atan2(lz, lx));
+      var t = C.clamp((q - 0.975) / 0.095, 0, 1);
+      return 1 - t * t * (3 - 2 * t);
+    }
+
+    function worldGround(x, z) {
+      var h = null, i, reg, lx, lz, dist, w;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        lx = x - reg.cx; lz = z - reg.cz;
+        dist = Math.hypot(lx, lz);
+        if (dist > reg.scene.bounds.radius * 1.10) continue;
+        w = regionW(reg, lx, lz, dist);
+        if (w <= 0) continue;
+        var g = reg.scene.ground(lx, lz);
+        if (h === null) h = (w >= 1 ? g : C.lerp(plainH(x, z), g, w));
+        else h = C.lerp(h, g, w);
+      }
+      return h === null ? plainH(x, z) : h;
+    }
+
+    function worldEdge(th) {
+      var c = Math.cos(th), s = Math.sin(th), sup = -1e9, i, reg, v;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        v = reg.cx * c + reg.cz * s + reg.scene.bounds.radius * 1.06;
+        if (v > sup) sup = v;
+      }
+      return (sup + 1.3 + 0.02 * C.noise2(c * 2.3, s * 2.3, 641)) / WR;
+    }
+    function worldCoastRadius(th) { return WR * worldEdge(th); }
+
+    function segDist(x, z, ax, az, bx, bz) {
+      var dx = bx - ax, dz = bz - az;
+      var ll = dx * dx + dz * dz;
+      var t = ll > 0 ? C.clamp(((x - ax) * dx + (z - az) * dz) / ll, 0, 1) : 0;
+      return Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+    }
+    function roadDist(x, z) {
+      var d = segDist(x, z, 0, -15.5, 0, -2.0);
+      var d2 = segDist(x, z, 0, -2.0, -18.2, 9.2);
+      if (d2 < d) d = d2;
+      d2 = segDist(x, z, 0, -2.0, 18.4, 9.9);
+      if (d2 < d) d = d2;
+      return d;
+    }
+
+    function worldTerrainMat(x, y, z, nx, ny, nz) {
+      var bestW = -1, bestTag = '', bestReg = null, bestLx = 0, bestLz = 0;
+      var i, reg, lx, lz, dist, w;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        lx = x - reg.cx; lz = z - reg.cz;
+        dist = Math.hypot(lx, lz);
+        if (dist > reg.scene.bounds.radius * 1.10) continue;
+        w = regionW(reg, lx, lz, dist);
+        if (w > bestW) { bestW = w; bestTag = reg.tag; bestReg = reg; bestLx = lx; bestLz = lz; }
+      }
+      if (bestW > 0.93) {
+        var m = bestReg.scene.terrainMat(bestLx, y, bestLz, nx, ny, nz);
+        if (typeof m === 'string') return m + '@' + bestTag;
+        return { k: m.k + '@' + bestTag, m: m.m ? m.m + '@' + bestTag : null, t: m.t };
+      }
+      if (bestW > 0.12) {
+        // Escarpment ring where the plain meets a realm. Caelid's ground
+        // material is CRUST (it defines no GROUND).
+        var flat = bestTag === 'cae' ? 'CRUST@cae' : 'GROUND@' + bestTag;
+        return (1 - ny) > 0.16 ? 'CLIFF@' + bestTag : flat;
+      }
+      var rd = roadDist(x, z) + 0.22 * (0.5 + 0.5 * C.snoise2(x * 0.8, z * 0.8, 673));
+      if (rd < 0.95) return 'ROAD';
+      var pn = C.noise2(x * 0.075 + 2.7, z * 0.075 - 1.9, 679);
+      return (pn > 0.62 || pn < 0.30) ? 'PLAIN_DK' : 'PLAIN';
+    }
+
+    function worldCliffMat(y, th, t) {
+      var c = Math.cos(th), s = Math.sin(th), best = -1e9, tag = 'erd', i, reg, v;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        v = reg.cx * c + reg.cz * s;
+        if (v > best) { best = v; tag = reg.tag; }
+      }
+      var band = 0.5 + 0.5 * Math.sin(y * 3.2 + th * 2.4);
+      // Caelid defines neither STONE_DK nor GROUND: CHAR/CRUST stand in.
+      if (tag === 'cae') return band > 0.68 ? 'CHAR@cae' : (band < 0.30 ? 'CRUST@cae' : 'CLIFF@cae');
+      return band > 0.68 ? 'STONE_DK@' + tag : (band < 0.30 ? 'GROUND@' + tag : 'CLIFF@' + tag);
+    }
+
+    function macroFn(x, y, z) {
+      var d = y - worldGround(x, z);
+      var i, reg, lx, lz, dist, mf, dm;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        lx = x - reg.cx; lz = z - reg.cz;
+        dist = Math.hypot(lx, lz);
+        if (dist < reg.scene.bounds.radius * 1.12) {
+          mf = preparedMacros[reg.tag] || reg.scene.macro;
+          if (mf) {
+            dm = mf(lx, y, lz);
+            if (dm < d) d = dm;
+          }
+        }
+      }
+      return d;
+    }
+
+    function wetnessFn(x, y, z) {
+      var bestQ = Infinity, bestReg = null, bestLx = 0, bestLz = 0;
+      var i, reg, lx, lz, dist, q;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        lx = x - reg.cx; lz = z - reg.cz;
+        dist = Math.hypot(lx, lz);
+        if (dist > reg.scene.bounds.radius * 1.13) continue;
+        q = dist / reg.scene.coastRadius(Math.atan2(lz, lx));
+        if (q < bestQ) { bestQ = q; bestReg = reg; bestLx = lx; bestLz = lz; }
+      }
+      if (bestQ < 1.06 && bestReg) {
+        if (typeof bestReg.scene.wetness === 'function') {
+          return C.clamp(bestReg.scene.wetness(bestLx, y, bestLz), 0, 1);
+        }
+        return 0.15;
+      }
+      return 0.12;
+    }
+
+    function prepare(B) {
+      var t0 = C.now();
+      var shared = {};
+      preparedMacros = {};
+      var i, reg, r;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        r = reg.scene.prepare.call(reg.scene, B);
+        if (r && r.shared) Object.assign(shared, r.shared);
+        if (r && r.macro) preparedMacros[reg.tag] = r.macro;
+      }
+      var target = (this && this.id === 'lands') ? this : landsScene;
+      if (target) target.macroStats = { primitives: 18, prepMs: C.now() - t0 };
+      return { macro: macroFn, shared: shared };
+    }
+
+    var mats = {};
+    var mi, mreg, mkeys, mk;
+    for (mi = 0; mi < REGIONS.length; mi++) {
+      mreg = REGIONS[mi];
+      mkeys = Object.keys(mreg.scene.mats);
+      for (mk = 0; mk < mkeys.length; mk++) {
+        if (mkeys[mk] === 'FAR' || mkeys[mk] === 'FAR_DEEP' || mkeys[mk] === 'FAR_CLOUD') continue;
+        mats[mkeys[mk] + '@' + mreg.tag] = mreg.scene.mats[mkeys[mk]];
+      }
+    }
+    mats.FAR = { color: '#574a58', r: 0.92, a: 0.48, noAO: true };
+    mats.FAR_DEEP = { color: '#3b3040', r: 1.28, a: 0.36, noAO: true };
+    mats.FAR_CLOUD = { color: '#776470', r: 3.4, a: 0.05, noAO: true };
+    mats.PLAIN = { color: '#585438', r: 0.175, a: 0.96, vary: 1, strata: 0.30, nJit: 0.35, moss: 0.12, wear: 0.10, roughness: 0.95, wetness: 0.12, solid: true, detail: 0.55 };
+    mats.PLAIN_DK = { color: '#4a4630', r: 0.170, a: 0.96, vary: 1, strata: 0.40, nJit: 0.30, moss: 0.16, wear: 0.08, roughness: 0.96, wetness: 0.14, solid: true, detail: 0.55 };
+    mats.ROAD = { color: '#a08a63', r: 0.150, a: 0.97, strata: 0.30, nJit: 0.22, wear: 0.20, roughness: 0.90, wetness: 0.14, solid: true, detail: 0.55 };
+
+    var EXCLUDE = { ground: 1, skirt: 1, far: 1, cloudsea: 1 };
+    function wrapEmitter(reg, e) {
+      var cx = reg.cx, cz = reg.cz, tag = reg.tag;
+      function proxy(b) {
+        var w = Object.create(b);
+        w.push = function (x, y, z, nx, ny, nz, key, rScale, aScale, anim, phase, mixKey, mixT) {
+          return b.push(x + cx, y, z + cz, nx, ny, nz,
+            key === undefined ? key : key + '@' + tag, rScale, aScale, anim, phase,
+            mixKey === undefined ? undefined : mixKey + '@' + tag, mixT);
+        };
+        return w;
+      }
+      return {
+        name: tag + ':' + e.name,
+        weight: e.weight, min: e.min || 0, zone: e.zone,
+        importance: e.importance, shadow: e.shadow,
+        fn: function (b, n, rng) { return e.fn(proxy(b), n, rng); },
+        /* Shortfall top-up only: some realm emitters round sub-quotas
+           (cae ribs capsules) and can land a few points short at Lands
+           quotas. Re-calling with overshoot (the sampler trims the tail)
+           keeps cloned=0 without touching realm logic; never fires when
+           the original fn is exact. */
+        refill: function (b, need, rng) { return e.fn(proxy(b), need * 2 + 16, rng); }
+      };
+    }
+
+    var emit = [
+      { name: 'ground', weight: 140, shadow: true, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
+          gen.heightfield(rng, n, WR, worldGround, b.push,
+            { mat: 'PLAIN', edge: worldEdge, matFn: worldTerrainMat });
+        } },
+      { name: 'skirt', weight: 6, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
+          gen.skirt(rng, n, WR, worldGround, -4.0, b.push,
+            { mat: 'CLIFF@erd', edge: worldEdge, matFn: worldCliffMat });
+        } }
+    ];
+    var wi, wreg, we;
+    for (wi = 0; wi < REGIONS.length; wi++) {
+      wreg = REGIONS[wi];
+      for (we = 0; we < wreg.scene.emit.length; we++) {
+        if (EXCLUDE[wreg.scene.emit[we].name]) continue;
+        emit.push(wrapEmitter(wreg, wreg.scene.emit[we]));
+      }
+    }
+    emit.push(
+      { name: 'far', weight: 6, zone: 'background', min: 0, importance: 1, fn: function (b, n, rng) {
+          if (flags.far === false) return;
+          var q = alloc([0.34, 0.26, 0.22, 0.18], n);
+          gen.farRidge(rng, q[0], 78, -14, 28, 16, 219, b.push, { mat: 'FAR' });
+          gen.farRidge(rng, q[1], 98, -16, 36, 22, 331, b.push, { mat: 'FAR' });
+          gen.farRidge(rng, q[2], 124, -20, 46, 28, 409, b.push, { mat: 'FAR_DEEP' });
+          gen.farRidge(rng, q[3], 152, -24, 58, 34, 517, b.push, { mat: 'FAR_DEEP' });
+        } },
+      { name: 'cloudsea', weight: 3, zone: 'background', min: 0, importance: 1, fn: function (b, n, rng) {
+          if (flags.far === false) return;
+          for (var i = 0; i < n; i++) {
+            var a = rng() * TAU, r = 42 + Math.pow(rng(), 0.7) * 100;
+            var y = -9.5 + (rng() - 0.5) * 3.2 + 2.0 * C.noise2(Math.cos(a) * 2.1, Math.sin(a) * 2.1, 613);
+            b.push(Math.cos(a) * r, y, Math.sin(a) * r, 0, 1, 0, 'FAR_CLOUD', 1, 1);
+          }
+        } }
+    );
+
+    landsScene = {
+      id: 'lands', label: 'LANDS BETWEEN', sub: 'THE THREE REALMS',
+      epigraph: 'three ages share one ground.',
+      sky: { top: '#070912', horizon: '#5a4038', bottom: '#0b0808' },
+      fog: { color: '#54413a', scatterColor: '#e8b36a', density: 0.0028, start: 20,
+             height: { base: -2.0, density: 0.0022, falloff: 0.24, strength: 0.34 } },
+      exposure: 1.12,
+      grade: {
+        whiteBalance: [1.03, 1.00, 0.96],
+        shadowTint: [0.86, 0.91, 1.08],
+        highlightTint: [1.09, 1.00, 0.88]
+      },
+      light: (function () { var v = [-0.42, 0.78, 0.46], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
+      lightCol: '#ffe2ae',
+      sunUv: [0.46, 0.60],
+      sunDisc: 0.15,
+      ambient: '#57505c',
+      weather: { mossColor: '#4f563d', dustColor: '#b59a72', dust: 0.08 },
+      wetness: wetnessFn,
+      camera: { yaw: 0.0, pitch: 0.26, dist: 110, target: [0, 1.5, -4] },
+      bounds: { cx: 0, cz: -3, radius: 55, yMin: -4.2, yMax: 24.5 },
+      coastRadius: worldCoastRadius,
+      ground: worldGround, terrainMat: worldTerrainMat,
+      anchors: {
+        hero: [0, 4, -4], ground: [0, 0, 0], erdtree: [0, 8, -30],
+        limgrave: [limgrave.anchors.castle[0] - 31, limgrave.anchors.castle[1], limgrave.anchors.castle[2] + 17],
+        caelid: [caelid.anchors.tree[0] + 31, caelid.anchors.tree[1], caelid.anchors.tree[2] + 18]
+      },
+      zones: ['hero', 'terrain', 'architecture', 'dressing', 'atmosphere', 'background'],
+      detail: { defaultWeight: 1.2, minDensity: 0.25 },
+      macroStats: { primitives: 18, prepMs: 0 },
+      prepare: prepare,
+      macro: macroFn,
+      shots: {
+        overview: { yaw: 0.0, pitch: 0.26, dist: 110, target: [0, 1.5, -4], padding: 0.04, focus: 'hero', fit: true },
+        erdtree: { yaw: -0.60, pitch: 0.08, dist: 50, target: [0, 7.2, -30], padding: 0.10, focus: 'erdtree', fit: false },
+        limgrave: { yaw: 1.02, pitch: 0.17, dist: 40, target: [-29.5, 4.8, 16.5], padding: 0.10, focus: 'limgrave', fit: false },
+        caelid: { yaw: 0.92, pitch: 0.20, dist: 39, target: [30.8, 4.0, 18.2], padding: 0.10, focus: 'caelid', fit: false }
+      },
+      palette: ['#07060d', '#11101a', '#1b1824', '#2a2330', '#41303b', '#5a3a38',
+                '#6b4a3c', '#82694a', '#9e875e', '#c1a66e', '#dcc283', '#f2dda3',
+                '#fff1c7', '#7a8490', '#4d5868', '#a9664c'],
+      mats: mats,
+      emit: emit
+    };
+    return landsScene;
+  })();
+
   export var sdf = {
     gen: gen,
-    scenes: { erdtree: erdTree, limgrave: limgrave, caelid: caelid },
-    order: ['erdtree', 'limgrave', 'caelid']
+    scenes: { erdtree: erdTree, limgrave: limgrave, caelid: caelid, lands: lands },
+    order: ['erdtree', 'limgrave', 'caelid', 'lands']
   };

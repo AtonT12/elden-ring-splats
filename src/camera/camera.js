@@ -1,11 +1,18 @@
-/* camera.js — orbit rig with inertia, dolly, pan and tweened resets. */
+/* camera.js — orbit rig with inertia, dolly, pan and tweened resets.
+   Scale note: FAR is 520 so portrait overview of a ~55-radius continent
+   (dist ~333 at aspect 0.46) plus far ridges behind the target (to
+   horizontal radius ~169, up to ~500 from the eye) stays in frustum.
+   Pan limits are bounds-derived via resolveShot (panRadius/panYMax on the
+   preset); presets without them (existing small realms / direct create())
+   keep the legacy 9 / [-1,14] clamps. MAX_D/MIN_D/pitch/FOV are unchanged —
+   zoom-out headroom for large shots comes from preset.maxDist. */
   import { C } from '../core/index.js';
 var mat4 = C.mat4;
 
   var MIN_D = 10, MAX_D = 62;
   var MIN_P = -0.38, MAX_P = 1.34;
   var FOV = 42 * Math.PI / 180;
-  var NEAR = 0.4, FAR = 220;
+  var NEAR = 0.4, FAR = 520;
 
   function easeInOut(t) {
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -33,7 +40,7 @@ var mat4 = C.mat4;
         preset.target[2] + dist * cp * Math.cos(preset.yaw)
       ];
       mat4.lookAt(view, eye, preset.target, [0, 1, 0]);
-      mat4.perspective(proj, FOV, aspect, 0.4, 220);
+      mat4.perspective(proj, FOV, aspect, 0.4, FAR);
       mat4.multiply(mvp, proj, view);
       for (var k = 0; k < samples.length; k += 3) {
         var x = samples[k], yy = samples[k + 1], z = samples[k + 2];
@@ -45,7 +52,7 @@ var mat4 = C.mat4;
       }
       return true;
     }
-    var lo = MIN_D, hi = 200;
+    var lo = MIN_D, hi = 600;
     if (!fits(hi)) return Object.assign({}, preset, { dist: hi });
     if (fits(lo)) return Object.assign({}, preset, { dist: lo });
     for (var step = 0; step < 28; step++) {
@@ -72,6 +79,12 @@ var mat4 = C.mat4;
       fitted = fitPreset(base, scene.bounds, a, base.padding);
     }
     fitted.maxDist = Math.max(MAX_D, fitted.dist * 1.25);
+    /* Bounds-derived pan limits (guard missing bounds: create() then
+       falls back to the legacy 9 / 14). */
+    if (scene.bounds) {
+      if (Number.isFinite(scene.bounds.radius)) fitted.panRadius = scene.bounds.radius * 0.72;
+      if (Number.isFinite(scene.bounds.yMax)) fitted.panYMax = Math.max(14, scene.bounds.yMax * 0.70);
+    }
     return fitted;
   }
 
@@ -82,6 +95,7 @@ var mat4 = C.mat4;
       vYaw: 0, vPitch: 0,
       auto: true, autoHold: 0, autoBlend: 0, paused: false,
       manual: false, maxDist: preset.maxDist || MAX_D,
+      panRadius: preset.panRadius || 9, panYMax: preset.panYMax || 14,
       tween: null,
       _eye: [0, 0, 0], _view: mat4.create(), _proj: mat4.create(),
       aspect: 16 / 9
@@ -134,12 +148,12 @@ var mat4 = C.mat4;
       cam.target[2] += -dx * k * rz;
       cam.target[1] += dy * k;
       var rad = Math.hypot(cam.target[0], cam.target[2]);
-      if (rad > 9) {
-        cam.target[0] *= 9 / rad;
-        cam.target[2] *= 9 / rad;
+      if (rad > cam.panRadius) {
+        cam.target[0] *= cam.panRadius / rad;
+        cam.target[2] *= cam.panRadius / rad;
       }
       if (cam.target[1] < -1) cam.target[1] = -1;
-      if (cam.target[1] > 14) cam.target[1] = 14;
+      if (cam.target[1] > cam.panYMax) cam.target[1] = cam.panYMax;
       cam.autoHold = 1.4;
     };
 
@@ -155,12 +169,16 @@ var mat4 = C.mat4;
       cam.dist = presetObj.dist;
       cam.tDist = presetObj.dist;
       cam.target = presetObj.target.slice();
+      if (presetObj.panRadius !== undefined) cam.panRadius = presetObj.panRadius;
+      if (presetObj.panYMax !== undefined) cam.panYMax = presetObj.panYMax;
       cam.vYaw = cam.vPitch = 0;
     };
 
     cam.reset = function (presetObj, ms) {
       cam.manual = false;
       cam.autoBlend = 0;
+      if (presetObj.panRadius !== undefined) cam.panRadius = presetObj.panRadius;
+      if (presetObj.panYMax !== undefined) cam.panYMax = presetObj.panYMax;
       var from = {
         yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist,
         target: cam.target.slice()

@@ -18,7 +18,8 @@
     "app-cover": "node tests/visual/app-cover.mjs",
     "backend-check": "node tests/visual/backend-smoke.mjs",
     "bake-compare": "node tests/visual/bake-compare.mjs",
-    "ui-check": "node tests/visual/ui.mjs"
+    "ui-check": "node tests/visual/ui.mjs",
+    "lands-capture": "node tests/visual/lands-capture.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

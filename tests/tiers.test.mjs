@@ -30,7 +30,7 @@ test('M4.4 tier 4 Ascended row + q0-q3 pass knobs', () => {
   assert.equal(q4.aoRadius, 1.2);
   assert.equal(q4.aoScale, 1.25);
   assert.equal(q4.fog, 1);
-  assert.equal(q4.fogSteps, 32);
+  assert.equal(q4.fogSteps, 48);
   assert.equal(q4.bloomMip, 1);
   assert.equal(q4.taa, 'traa');
   assert.equal(q4.dof2, 1);
@@ -41,7 +41,7 @@ test('M4.4 tier 4 Ascended row + q0-q3 pass knobs', () => {
   assert.equal(TIERS[2].aoSamples, 4);
   assert.equal(TIERS[2].fogSteps, 0);
   assert.equal(TIERS[3].aoSamples, 6);
-  assert.equal(TIERS[3].fogSteps, 12);
+  assert.equal(TIERS[3].fogSteps, 24);
   assert.equal(TIERS[3].particles, 12000);
   assert.equal(TIERS[3].gbufScale, 0.5);
   const wantParticles = [0, 2000, 6000, 12000];

@@ -10,6 +10,7 @@
   "renderer": "webgpu google swiftshader",
   "backend": "webgpu",
   "note": "warmup+drain semantics (1 warmup draw + 12-frame startup probe + per-frame 1px drain); SwiftShader drain-dominated, single-machine only. M6.3 rebrush 2026-12-15 (q3 static bench path: animate=0, so TAA/velocity and motion-only M4 passes do not run; per-frame G-buffer/GTAO/fog/bloom + M5 shader detail at q3 DO run). Bench goes through benchFrame, which suppresses chunked LOD (M6.2, bef2edc: far-prefix at half footprint, q0/q1 only) for the whole frame, so these numbers are on the pre-LOD path by construction; M6.1 (7858920: sort bins 4096->16384, depth error /4) only widens the sorter bin table and sort dispatch stays ~0.05-0.07ms CPU-side. Compare vs M5.7 (latency 1186-1191ms / throughput 666-687ms) as same-machine relative numbers only: this run reads ~19% faster on latency and ~30% on throughput (host-load variance; no M6 change touches the q3 bench path).",
+  "landsNote": "lands row recorded separately at default 600000/q3/benchFrames=16 on SwiftShader (2026-12-21); relative numbers only, do not claim device performance. Top-level count/quality/benchFrames above describe the historical realm rows; the lands entry carries its own count/quality/benchFrames.",
   "realms": {
     "erdtree": {
       "latencyMs": 953.0,
@@ -28,6 +29,19 @@
       "throughputMs": 461.98,
       "sortMs": 0.07,
       "genMs": 717
+    },
+    "lands": {
+      "latencyMs": 16922.393749999814,
+      "throughputMs": 193.2411764706759,
+      "sortMs": 0.049999999813735485,
+      "genMs": 16484.80000000447,
+      "count": 600000,
+      "quality": 3,
+      "benchFrames": 16,
+      "capturedAt": "2026-12-21T02:12:15Z",
+      "renderer": "webgpu google swiftshader",
+      "backend": "webgpu",
+      "note": "lands row recorded separately at default 600000/q3/benchFrames=16 on SwiftShader; relative numbers only, do not claim device performance"
     }
   }
 }

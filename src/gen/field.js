@@ -30,6 +30,14 @@ export function gridDims(bounds, res) {
   return { nx, ny, nz };
 }
 
+/* Cell resolution for continent-scale fields: at res 0.5 a >70-wide box
+   would explode the cell budget (110-wide continent ~220^2 x height), so
+   large spans auto-drop to res 1.0. Small realms keep `base`. */
+export function fieldRes(bounds, base = 0.5) {
+  const span = Math.max(bounds.max[0] - bounds.min[0], bounds.max[2] - bounds.min[2]);
+  return span > 70 ? 1.0 : base;
+}
+
 /* Deposit: each splat spreads its area weight over its footprint
    (R = CUTOFF*SIGMA*rad) with a discrete Gaussian, normalized over the
    visited stencil so interior splats conserve mass exactly. The stencil is
@@ -115,16 +123,46 @@ export function sampleField(field, dims, bounds, x, y, z) {
 }
 
 /* Cloud AABB plus pad (covers splat footprints and the first sun-march
-   taps; the far march clamps by design — see bakeGPU transmittance). */
+   taps; the far march clamps by design — see bakeGPU transmittance).
+   Background/FAR splats are excluded when cloud.matTable is present (real
+   clouds carry normalize() output: matTable.list[cloud.mat[i]] is the
+   record, and cloud.mat may also be a key string in synthetic clouds):
+   with far ridges pushed to ~190 the unfiltered AABB would explode the
+   voxel grid to 100M+ cells. Suffixed keys (FAR@erd, FAR_DEEP, ...) are
+   caught by the /^FAR/ test. If every point would be skipped, fall back
+   to the unfiltered AABB. Pad-per-side behaviour is unchanged. */
 export function boundsFromCloud(cloud, pad) {
   pad = pad === undefined ? 2.0 : pad;
+  const table = cloud.matTable;
+  const list = table ? (table.list || (Array.isArray(table) ? table : null)) : null;
+  const byKey = table ? table.byKey : null;
+  const isFar = (i) => {
+    if (!table || !cloud.mat) return false;
+    const id = cloud.mat[i];
+    let rec = null;
+    if (list) rec = list[id];
+    if (!rec && byKey) rec = byKey[id];
+    if (!rec && id && typeof id === 'object') rec = id;
+    return rec ? /^FAR/.test(rec.key || '') : false;
+  };
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let kept = 0;
   for (let i = 0; i < cloud.count; i++) {
+    if (isFar(i)) continue;
+    kept++;
     const x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
     if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  if (kept === 0 && cloud.count > 0) {
+    for (let i = 0; i < cloud.count; i++) {
+      const x = cloud.pos[i * 3], y = cloud.pos[i * 3 + 1], z = cloud.pos[i * 3 + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
   }
   return {
     min: [minX - pad, minY - pad, minZ - pad],

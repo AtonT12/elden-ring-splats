@@ -5,7 +5,7 @@ import { Vector2, Vector3, Matrix4 } from 'three/webgpu';
 import { uniform, uniformArray } from 'three/tsl';
 import { SIGMA, CUTOFF_DEFAULT, KERNEL_2D_DEFAULT } from './kernel.js';
 
-export const MAX_MATERIALS = 32;
+export const MAX_MATERIALS = 64;
 
 export function createSplatUniforms() {
   return {

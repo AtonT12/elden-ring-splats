@@ -21,9 +21,9 @@ var WORDS = ['aster', 'gilded', 'hollow', 'ashen', 'verdant', 'pale', 'thorn',
 
 var el = {};
 var state = {
-  realm: 'erdtree',
+  realm: 'lands',
   seed: 'aster',
-  count: 150000,
+  count: 600000,
   size: 1,
   px: 3,
   ditherAmount: 0.6,
@@ -32,7 +32,7 @@ var state = {
   splatView: false,
   animate: true,
   autoOrbit: true,
-  shot: 'hero',
+  shot: 'overview',
   collapsed: false,
   quality: 2,
   bake: 'cpu',
@@ -63,7 +63,7 @@ function init() {
   el.body = document.querySelector('.drawer-body');
   el.tabs = Array.prototype.slice.call(document.querySelectorAll('.wtab'));
   el.dockRealm = Array.prototype.slice.call(document.querySelectorAll('#dock-realms .dock-btn'));
-  el.dockShots = Array.prototype.slice.call(document.querySelectorAll('#dock-shots .dock-btn'));
+  el.dockGroup = $('dock-realms');
   el.titleRealm = $('realm-title');
   el.titleEpigraph = $('realm-epigraph');
   el.seed = $('seed');
@@ -111,30 +111,25 @@ function init() {
   el.graph = $('graph');
   el.gctx = el.graph.getContext('2d');
 
-  /* line icons for dock shots + drawer sigil */
+  /* line icon for the drawer sigil (dock regions use roman numerals) */
   Array.prototype.forEach.call(document.querySelectorAll('[data-icon]'), function (n) {
     var k = n.getAttribute('data-icon');
     if (ICONS[k]) n.innerHTML = ICONS[k];
   });
 
-  /* ---- realm tabs ---- */
+  /* ---- region tabs + dock: both are lands camera shots now (no rebuild,
+     no 'realm' events) ---- */
   el.tabs.forEach(function (t) {
     t.addEventListener('click', function () {
-      var id = t.getAttribute('data-realm');
-      if (id !== state.realm) bus.emit('realm', id);
+      if (t.disabled) return;
+      bus.emit('shot', t.getAttribute('data-shot'));
     });
   });
 
   el.dockRealm.forEach(function (t) {
     t.addEventListener('click', function () {
-      var id = t.getAttribute('data-realm');
-      if (id !== state.realm) bus.emit('realm', id);
-    });
-  });
-  el.dockShots.forEach(function (b) {
-    b.addEventListener('click', function () {
-      if (b.disabled) return;
-      bus.emit('shot', b.getAttribute('data-shot'));
+      if (t.disabled) return;
+      bus.emit('shot', t.getAttribute('data-shot'));
     });
   });
 
@@ -397,44 +392,42 @@ function showLoading(title, msg) {
 /* ---------- drawer state ---------- */
 function setShot(name) {
   var scene = sdf && sdf.scenes ? sdf.scenes[state.realm] : null;
-  var avail = scene ? scene.shots : {};
-  state.shot = avail && avail[name] ? name : 'hero';
-  el.dockShots.forEach(function (b) {
+  var avail = scene ? scene.shots : null;
+  if (!avail || !avail[name]) {
+    if (avail && avail.overview) name = 'overview';
+    else if (avail && Object.keys(avail).length) name = Object.keys(avail)[0];
+    else name = 'overview';
+  }
+  state.shot = name;
+  var sync = function (b) {
     var on = b.getAttribute('data-shot') === state.shot;
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  var group = document.getElementById('dock-shots');
+  };
+  el.dockRealm.forEach(sync);
+  el.tabs.forEach(sync);
+  var group = el.dockGroup || document.getElementById('dock-realms');
   if (group) group.setAttribute('data-active', state.shot);
 }
 
 function setRealm(id) {
   state.realm = id;
   applyTheme(id);
-  el.tabs.forEach(function (t) {
-    var active = t.getAttribute('data-realm') === id;
-    t.classList.toggle('on', active);
-    t.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
-  el.dockRealm.forEach(function (t) {
-    var active = t.getAttribute('data-realm') === id;
-    t.classList.toggle('on', active);
-    t.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
-
   var scene = sdf && sdf.scenes ? sdf.scenes[id] : null;
-  if (!scene) return;
-  if (el.titleRealm) el.titleRealm.textContent = scene.label + ' \u00b7 ' + scene.sub;
-  if (el.titleEpigraph) el.titleEpigraph.textContent = scene.epigraph;
-  var avail = scene.shots || {};
-  el.dockShots.forEach(function (b) {
-    var name = b.getAttribute('data-shot');
-    var on = !!avail[name];
-    b.hidden = !on;
-    b.disabled = !on;
-    b.setAttribute('aria-hidden', on ? 'false' : 'true');
-  });
-  if (!avail[state.shot]) state.shot = 'hero';
+  if (scene) {
+    if (el.titleRealm) el.titleRealm.textContent = scene.label + ' \u00b7 ' + scene.sub;
+    if (el.titleEpigraph) el.titleEpigraph.textContent = scene.epigraph;
+    /* Hide/disable region buttons the scene doesn't offer (lands has all 4). */
+    var avail = scene.shots || {};
+    var syncAvail = function (b) {
+      var on = !!avail[b.getAttribute('data-shot')];
+      b.hidden = !on;
+      b.disabled = !on;
+      b.setAttribute('aria-hidden', on ? 'false' : 'true');
+    };
+    el.dockRealm.forEach(syncAvail);
+    el.tabs.forEach(syncAvail);
+  }
   setShot(state.shot);
 }
 

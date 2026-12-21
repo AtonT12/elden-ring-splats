@@ -1,7 +1,8 @@
-/* bake-compare: M2.4 both-mode comparison gate. Boots ?bake=both
-   (erdtree, 150k, hero, freeze=1); the app computes window.__bakediff during
-   its one-pass build (CPU reference + GPU bake); the harness writes
-   baselines/bake-compare.json {measured, threshold} and gates future runs.
+/* bake-compare: both-mode comparison gate for the active lands scene.
+   Boots ?bake=both (lands, 150k, overview, freeze=1, quality 3); the app
+   computes window.__bakediff during its one-pass build (CPU reference + GPU
+   bake); the harness writes baselines/bake-compare.json
+   {measured, threshold} with --record and gates future runs otherwise.
    Mask semantics: color over ALL points, ao over non-noAO points, sh over
    shadow points; masked points must read exactly 1 (noAOAoMax/nonShadowShMax).
    Usage: node tests/visual/bake-compare.mjs [--record]
@@ -19,7 +20,7 @@ const check = (name, cond, detail) => {
 };
 try {
   const { page, logs, ctx } = await openPage(browser,
-    `${base}/dev/app.html?realm=erdtree&seed=aster&count=150000&shot=hero&freeze=1&quality=3&bake=both`,
+    `${base}/dev/app.html?realm=lands&shot=overview&seed=aster&count=150000&freeze=1&quality=3&bake=both`,
     { width: 1600, height: 900 });
   try {
     await waitReady(page, 240000);
@@ -46,7 +47,7 @@ try {
       };
       fs.writeFileSync(path, JSON.stringify({
         capturedAt: new Date().toISOString(),
-        realm: 'erdtree', count: 150000,
+        realm: 'lands', count: 150000,
         measured: {
           meanAbs: d.meanAbs, p95: d.p95, aoMean: d.aoMean, shMean: d.shMean,
           excludedFAR: d.excludedFAR, noAOCount: d.noAOCount, shadowCount: d.shadowCount,

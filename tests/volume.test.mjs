@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   volumeBounds, pointsInVolume, volumeDensity, sunTransmittance,
-  buildSunVolume, sampleVolume, VOLUME_RES
+  buildSunVolume, sampleVolume, VOLUME_RES, volumeResFor
 } from '../src/gen/volume.js';
 import { gridDims, SUN_MARCH, SIGMA, CUTOFF } from '../src/gen/field.js';
 
@@ -125,5 +125,21 @@ test('buildSunVolume wires density + transmittance and drops the FAR tail', () =
   assert.equal(vol.T.length, vol.field.length);
   assert.ok(sampleVolume(vol, 0, -1.5, 0) < 0.999);
   assert.equal(vol.res, RES);
+  assert.equal(VOLUME_RES, 0.5);
+});
+
+test('auto res: >70 span defaults to 1.0, explicit RES on small box unchanged', () => {
+  const BIG = { min: [-55, -4, -55], max: [55, 25, 55] };
+  const p = pts([[0, 0, 0, 0.5, 1.0]]);
+  assert.equal(volumeResFor(BIG), 1.0);
+  assert.equal(volumeResFor(BOX), 0.5);
+  const g = volumeDensity(p, BIG);
+  const dims1 = gridDims(BIG, 1.0);
+  assert.deepEqual([g.nx, g.ny, g.nz], [dims1.nx, dims1.ny, dims1.nz]);
+  const gExplicit = volumeDensity(p, BOX, RES);
+  assert.deepEqual([gExplicit.nx, gExplicit.ny, gExplicit.nz], [DIMS.nx, DIMS.ny, DIMS.nz]);
+  const vol = buildSunVolume(p, BIG, [0, 1, 0]);
+  assert.equal(vol.res, 1.0);
+  assert.deepEqual([vol.nx, vol.ny, vol.nz], [dims1.nx, dims1.ny, dims1.nz]);
   assert.equal(VOLUME_RES, 0.5);
 });
