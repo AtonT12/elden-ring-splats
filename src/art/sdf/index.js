@@ -424,19 +424,22 @@ var TAU = C.TAU;
     }
 
     // trunk centreline drift
-    var trunkX = function (y) { return 0.34 * Math.sin(y * 0.33 + 0.6) * (y / 13); };
-    var trunkZ = function (y) { return 0.22 * Math.cos(y * 0.27) * (y / 13); };
+    var trunkX = function (y) { return 0.34 * Math.sin(y * 0.33 + 0.6) * (y / 16.5); };
+    var trunkZ = function (y) { return 0.22 * Math.cos(y * 0.27) * (y / 16.5); };
 
 
     function buildSharedTree(B) {
       var tr = B.structRng('tree-trunk-v3');
       var twistPhase = tr() * TAU;
       var trunk = { points: [], radii: [], segs: [] };
-      var steps = 10, y0 = 0.4, y1 = 13.0, i;
+      /* The Erdtree has to out-scale the continent it crowns: at 13 units it
+         read as a bonsai on a plate. 16.5 with a heavier crown shoulder gives
+         the boughs room to spread into a real canopy silhouette. */
+      var steps = 10, y0 = 0.4, y1 = 16.5, i;
       for (i = 0; i <= steps; i++) {
         var t = i / steps;
         var y = C.lerp(y0, y1, t);
-        var rad = C.lerp(4.35, 1.18, Math.pow(t, 0.60));
+        var rad = C.lerp(4.55, 1.42, Math.pow(t, 0.60));
         var x = trunkX(y) + 0.34 * Math.sin(y * 0.23 + twistPhase) * t;
         var z = trunkZ(y) + 0.24 * Math.cos(y * 0.19 + twistPhase * 0.7) * t;
         trunk.points.push(x, y, z);
@@ -490,10 +493,14 @@ var TAU = C.TAU;
       }
 
       var boughSegs = [], tips = [], boughMacro = [];
+      /* Four tiers instead of three, each reaching further out, so the crown
+         reads as a broad layered silhouette rather than a ball. The lowest
+         tier is nearly horizontal and overhangs the city ring. */
       var levels = [
-        { y: 12.55, n: 4, len: 4.0, rad: 0.52, up: 1.55 },
-        { y: 10.45, n: 6, len: 4.7, rad: 0.60, up: 0.82 },
-        { y: 8.55, n: 5, len: 4.2, rad: 0.68, up: 0.34 }
+        { y: 15.9, n: 5, len: 5.4, rad: 0.56, up: 1.45 },
+        { y: 13.6, n: 7, len: 6.4, rad: 0.64, up: 0.86 },
+        { y: 11.3, n: 6, len: 5.6, rad: 0.72, up: 0.42 },
+        { y: 9.0, n: 5, len: 4.6, rad: 0.74, up: 0.18 }
       ];
       for (var li = 0; li < levels.length; li++) {
         var lv = levels[li];
@@ -513,7 +520,7 @@ var TAU = C.TAU;
             tilt: 0.68 + li * 0.04,
             lenDecay: 0.70,
             radDecay: 0.61,
-            upBias: 0.12 + (2 - li) * 0.04,
+            upBias: 0.12 + (levels.length - 1 - li) * 0.04,
             droop: 0.015,
             maxSegments: 280
           });
@@ -532,14 +539,17 @@ var TAU = C.TAU;
         var tipAngle = Math.atan2(tz, tx);
         var gap = (tipAngle > 0.34 && tipAngle < 0.88) || (tipAngle < -2.10 && tipAngle > -2.78);
         if (gap || cr() < 0.10) continue;
-        var gr = 0.54 + cr() * 0.76;
+        var gr = 0.62 + cr() * 0.92;
         groups.push({
           x: tx + (cr() - 0.5) * 0.86,
           y: ty + 0.20 + (cr() - 0.5) * 0.72,
           z: tz + (cr() - 0.5) * 0.86,
           rx: gr,
-          ry: gr * (0.46 + cr() * 0.20),
-          rz: gr * (0.78 + cr() * 0.28),
+          /* Flatter than before (0.46..0.66 -> 0.40..0.58): foliage pads stack
+             into visible tiers, which is what makes a crown read as a crown
+             instead of a cluster of spheres. */
+          ry: gr * (0.40 + cr() * 0.18),
+          rz: gr * (0.80 + cr() * 0.30),
           phase: cr() * TAU
         });
       }
@@ -692,18 +702,18 @@ var TAU = C.TAU;
                 '#6b4a3c', '#82694a', '#9e875e', '#c1a66e', '#dcc283', '#f2dda3',
                 '#fff1c7', '#7a8490', '#4d5868', '#a9664c'],
       mats: {
-        GROUND: { color: '#705c40', r: 0.165, a: 0.98, vary: 1, strata: 0.45, nJit: 0.30, moss: 0.18, wear: 0.25, solid: true, detail: 0.65 },
-        PATH: { color: '#9a8566', r: 0.135, a: 0.97, vary: 1, strata: 0.22, nJit: 0.22, solid: true, detail: 0.5 },
+        GROUND: { color: '#9c8558', r: 0.220, a: 0.98, vary: 1, strata: 0.45, nJit: 0.18, moss: 0.18, wear: 0.25, solid: true, detail: 0.65 },
+        PATH: { color: '#9a8566', r: 0.165, a: 0.97, vary: 1, strata: 0.22, nJit: 0.22, solid: true, detail: 0.5 },
         MOSS: { color: '#586044', r: 0.135, a: 0.72, vary: 1, nJit: 0.20 },
-        CLIFF: { color: '#53403a', r: 0.165, a: 0.98, vary: 1, strata: 0.85, nJit: 0.24, erosion: 0.30, solid: true, detail: 0.85 },
-        BARK: { color: '#c8b084', r: 0.140, a: 0.97, bark: 0.9, nJit: 0.48, erosion: 0.35, moss: 0.06, roughness: 0.90, solid: true },
-        BARK_DK: { color: '#725d40', r: 0.115, a: 0.94, bark: 0.7, nJit: 0.45, roughness: 0.93, solid: true },
-        STONE: { color: '#cfc2a6', r: 0.148, a: 0.98, vary: 1, strata: 0.5, nJit: 0.16, wear: 0.45, erosion: 0.25, moss: 0.08, solid: true, detail: 1.0 },
-        STONE_DK: { color: '#948369', r: 0.150, a: 0.98, strata: 0.65, nJit: 0.17, wear: 0.30, erosion: 0.40, solid: true, detail: 0.9 },
+        CLIFF: { color: '#53403a', r: 0.210, a: 0.98, vary: 1, strata: 0.85, nJit: 0.24, erosion: 0.30, solid: true, detail: 0.85 },
+        BARK: { color: '#c8b084', r: 0.175, a: 0.97, bark: 0.9, nJit: 0.48, erosion: 0.35, moss: 0.06, roughness: 0.90, solid: true },
+        BARK_DK: { color: '#725d40', r: 0.150, a: 0.94, bark: 0.7, nJit: 0.45, roughness: 0.93, solid: true },
+        STONE: { color: '#cfc2a6', r: 0.190, a: 0.98, vary: 1, strata: 0.5, nJit: 0.16, wear: 0.45, erosion: 0.25, moss: 0.08, solid: true, detail: 1.0 },
+        STONE_DK: { color: '#948369', r: 0.190, a: 0.98, strata: 0.65, nJit: 0.17, wear: 0.30, erosion: 0.40, solid: true, detail: 0.9 },
         GOLD: { color: '#ffd67d', r: 0.075, a: 0.74, glow: 1.35, roughness: 0.38, metalness: 0.35, solid: true },
-        CANOPY: { color: '#ffc860', r: 0.138, a: 0.25, glow: 1.16, roughness: 0.65 },
-        LEAF: { color: '#ffeba8', r: 0.048, a: 0.48, glow: 1.12, roughness: 0.55 },
-        LEAF_CLUSTER: { color: '#ffe08a', r: 0.062, a: 0.52, glow: 1.10, roughness: 0.55 },
+        CANOPY: { color: '#ffc860', r: 0.185, a: 0.30, glow: 1.30, roughness: 0.65 },
+        LEAF: { color: '#ffeba8', r: 0.058, a: 0.50, glow: 1.25, roughness: 0.55 },
+        LEAF_CLUSTER: { color: '#ffe08a', r: 0.066, a: 0.54, glow: 1.20, roughness: 0.55 },
         GRASS: { color: '#6f7a45', r: 0.055, a: 0.90, roughness: 0.80 },
         MOTE: { color: '#fff2c8', r: 0.040, a: 0.36, glow: 1.50 },
         MIST: { color: '#cba67c', r: 2.3, a: 0.028, noAO: true },
@@ -727,7 +737,7 @@ var TAU = C.TAU;
             var tree = b.shared.tree;
             G.spendSegs(rng, n, tree.roots.segs, b.push, { mat: 'BARK' });
           } },
-        { name: 'trunk', weight: 13, fn: function (b, n, rng) {
+        { name: 'trunk', weight: 12, fn: function (b, n, rng) {
             var tree = b.shared.tree;
             var q = alloc([3.2, 0.55, 0.25], n);
             G.sweep(rng, q[0], tree.trunk.points, tree.trunk.radii, b.push, { mat: 'BARK' });
@@ -736,7 +746,7 @@ var TAU = C.TAU;
             for (var s = 0; s < scars; s++) {
               var ang = (s / scars) * TAU + rng() * 0.35;
               for (var j = 0; j < sq[s]; j++) {
-                var yy = 1.1 + rng() * 10.8;
+                var yy = 1.1 + rng() * 13.5;
                 var tp = tree.trunk.at(yy);
                 b.push(tp.x + Math.cos(ang) * tp.r * 1.005, yy, tp.z + Math.sin(ang) * tp.r * 1.005,
                   Math.cos(ang), 0.1, Math.sin(ang), 'BARK_DK');
@@ -746,18 +756,18 @@ var TAU = C.TAU;
             for (var v = 0; v < veins; v++) {
               var vang = (v / veins) * TAU + 0.42;
               for (var vj = 0; vj < vq[v]; vj++) {
-                var vy = 1.4 + rng() * 10.2;
+                var vy = 1.4 + rng() * 13.0;
                 var vp = tree.trunk.at(vy);
                 b.push(vp.x + Math.cos(vang) * vp.r * 1.012, vy, vp.z + Math.sin(vang) * vp.r * 1.012,
                   Math.cos(vang), 0.1, Math.sin(vang), 'GOLD', 0.85, 0.85);
               }
             }
           } },
-        { name: 'boughs', weight: 11, fn: function (b, n, rng) {
+        { name: 'boughs', weight: 12, fn: function (b, n, rng) {
             var tree = b.shared.tree;
             G.spendSegs(rng, n, tree.boughs.segs, b.push, { mat: 'BARK' });
           } },
-        { name: 'canopy', weight: 17, fn: function (b, n, rng) {
+        { name: 'canopy', weight: 26, fn: function (b, n, rng) {
             var groups = b.shared.tree.canopyGroups;
             var sizes = [], cq, i;
             for (i = 0; i < groups.length; i++) sizes.push(groups[i].rx * groups[i].rz);
@@ -778,7 +788,7 @@ var TAU = C.TAU;
                 b.push, { mat: 'LEAF' });
             }
           } },
-        { name: 'leafClusters', weight: 5, fn: function (b, n, rng) {
+        { name: 'leafClusters', weight: 9, fn: function (b, n, rng) {
             var groups = b.shared.tree.canopyGroups, sizes = [], i;
             for (i = 0; i < groups.length; i++) sizes.push(groups[i].rx * groups[i].rz);
             /* Exact production: alloc distributes whole clusters (per=5), the
@@ -814,7 +824,7 @@ var TAU = C.TAU;
               }
             }
           } },
-        { name: 'grass', weight: 6, fn: function (b, n, rng) {
+        { name: 'grass', weight: 5, fn: function (b, n, rng) {
             var tufts = [], i;
             G.scatter(rng, Math.max(8, Math.round(n / 14)), { cx: 0, cz: 0, radius: 13.0 }, {
               hfn: ground, slopeMin: 0.0, slopeMax: 0.42, density: 0.85
@@ -862,7 +872,7 @@ var TAU = C.TAU;
                 b.push, { mat: 'CANOPY', inflate: 1, jit: 0.22 });
             }
           } },
-        { name: 'city', weight: 17, fn: function (b, n, rng) {
+        { name: 'city', weight: 15, fn: function (b, n, rng) {
             var R = 8.1, towerCount = 8, parts = [], windows = [], i;
             for (i = 0; i < towerCount; i++) {
               var a = (i / towerCount) * TAU + 0.14 + (rng() - 0.5) * 0.10;
@@ -1047,8 +1057,8 @@ var TAU = C.TAU;
         { name: 'motes', weight: 2, fn: function (b, n, rng) {
             var q = alloc([0.54, 0.34, 0.12], n), i, a, r, y;
             for (i = 0; i < q[0]; i++) {
-              a = rng() * TAU; r = Math.sqrt(rng()) * 8.8;
-              y = 5.5 + rng() * 9.0 - r * 0.12;
+              a = rng() * TAU; r = Math.sqrt(rng()) * 10.2;
+              y = 6.5 + rng() * 17.0 - r * 0.15;
               b.push(Math.cos(a) * r, y, Math.sin(a) * r,
                 Math.cos(a), 0.2, Math.sin(a), 'MOTE', 1, 1, 1, rng() * TAU);
             }
@@ -1255,22 +1265,22 @@ var TAU = C.TAU;
                 '#385150', '#4a615a', '#5f7468', '#7b8a78', '#97a08a', '#b3b8a0',
                 '#d2d4bd', '#eef0dc', '#2f3f4e', '#c98a4a'],
       mats: {
-        GROUND: { color: '#5f6f4b', r: 0.160, a: 0.98, vary: 1, nJit: 0.30, moss: 0.22, wear: 0.15, roughness: 0.94, wetness: 0.42, solid: true, detail: 0.65 },
-        CLIFF: { color: '#3f4d48', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.21, erosion: 0.30, roughness: 0.88, wetness: 0.35, solid: true, detail: 0.85 },
-        STONE: { color: '#b4b3a2', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, wear: 0.35, moss: 0.18, roughness: 0.86, wetness: 0.25, solid: true, detail: 1.0 },
-        STONE_DK: { color: '#565d56', r: 0.142, a: 0.98, strata: 0.65, nJit: 0.14, wear: 0.25, erosion: 0.25, roughness: 0.90, wetness: 0.30, solid: true, detail: 0.9 },
-        WET_STONE: { color: '#7e8b86', r: 0.136, a: 0.98, strata: 0.35, nJit: 0.10, wear: 0.28, moss: 0.24, roughness: 0.42, wetness: 0.85, solid: true, detail: 0.9 },
-        ROOF: { color: '#2f3b3e', r: 0.125, a: 0.97, roughness: 0.38, wetness: 0.80, solid: true },
-        TRUNK: { color: '#4b4238', r: 0.098, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45, solid: true },
+        GROUND: { color: '#829468', r: 0.220, a: 0.98, vary: 1, nJit: 0.18, moss: 0.22, wear: 0.15, roughness: 0.94, wetness: 0.42, solid: true, detail: 0.65 },
+        CLIFF: { color: '#3f4d48', r: 0.210, a: 0.98, strata: 0.9, nJit: 0.21, erosion: 0.30, roughness: 0.88, wetness: 0.35, solid: true, detail: 0.85 },
+        STONE: { color: '#b4b3a2', r: 0.200, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, wear: 0.35, moss: 0.18, roughness: 0.86, wetness: 0.25, solid: true, detail: 1.0 },
+        STONE_DK: { color: '#565d56', r: 0.190, a: 0.98, strata: 0.65, nJit: 0.14, wear: 0.25, erosion: 0.25, roughness: 0.90, wetness: 0.30, solid: true, detail: 0.9 },
+        WET_STONE: { color: '#7e8b86', r: 0.180, a: 0.98, strata: 0.35, nJit: 0.10, wear: 0.28, moss: 0.24, roughness: 0.42, wetness: 0.85, solid: true, detail: 0.9 },
+        ROOF: { color: '#2f3b3e', r: 0.170, a: 0.97, roughness: 0.38, wetness: 0.80, solid: true },
+        TRUNK: { color: '#4b4238', r: 0.125, a: 0.95, bark: 0.8, roughness: 0.92, wetness: 0.45, solid: true },
         PINE: { color: '#293b2d', r: 0.115, a: 0.93, nJit: 0.13, roughness: 0.90, wetness: 0.45 },
         PINE_HI: { color: '#3c5643', r: 0.108, a: 0.90, nJit: 0.10, roughness: 0.82, wetness: 0.55 },
-        WATER: { color: '#6b8c91', r: 0.115, a: 0.74, wetness: 1.0, roughness: 0.12, metalness: 0.5, solid: true, fx: 1 },
+        WATER: { color: '#93b6be', r: 0.115, a: 0.74, wetness: 1.0, roughness: 0.12, metalness: 0.5, solid: true, fx: 1 },
         RAIN: { color: '#bdd3da', r: 0.025, a: 0.32, roughness: 0.10, wetness: 1.0 },
         CLOTH: { color: '#822f37', r: 0.072, a: 0.93, roughness: 0.90, wetness: 0.55, doubleSided: true },
         WINDOW: { color: '#ffd693', r: 0.052, a: 0.62, glow: 2.1, roughness: 0.35 },
         MOON: { color: '#e8efe4', r: 1.9, a: 0.055, glow: 1.35, roughness: 0.40 },
         MIST: { color: '#8ea29f', r: 2.5, a: 0.032, noAO: true },
-        MUD: { color: '#4a4438', r: 0.142, a: 0.98, vary: 1, nJit: 0.15, wetness: 0.72, roughness: 0.58, solid: true },
+        MUD: { color: '#6a6152', r: 0.190, a: 0.98, vary: 1, nJit: 0.15, wetness: 0.72, roughness: 0.58, solid: true },
         WET_GRASS: { color: '#3f5a44', r: 0.055, a: 0.90, nJit: 0.08, wetness: 0.60, roughness: 0.80 },
         FAR: { color: '#3f5558', r: 0.96, a: 0.48, noAO: true },
         FAR_DEEP: { color: '#2a3c40', r: 1.28, a: 0.36, noAO: true },
@@ -1285,7 +1295,7 @@ var TAU = C.TAU;
             gen.skirt(rng, n, 15.0, ground, -3.9, b.push,
               { mat: 'CLIFF', edge: edge, matFn: cliffMat });
           } },
-        { name: 'castle', weight: 21, fn: function (b, n, rng) {
+        { name: 'castle', weight: 28, fn: function (b, n, rng) {
             var bx = 5.6, bz = -4.2, gy = ground(bx, bz) - 0.4, yaw = -0.55;
             var keepBase = gy + 0.18;
             var ky = yaw + Math.PI * 0.5;
@@ -1857,19 +1867,19 @@ var TAU = C.TAU;
                 '#6d2817', '#86361d', '#a44724', '#bf5a2c', '#d97a3a', '#e8a15a',
                 '#cbb493', '#efe0c4', '#5a1a14', '#8e2a1c'],
       mats: {
-        CRUST: { color: '#3a2a24', r: 0.160, a: 0.98, vary: 1, strata: 0.45, nJit: 0.30, erosion: 0.35, wear: 0.20, roughness: 0.94, wetness: 0.12, solid: true, detail: 0.7 },
-        CLIFF: { color: '#3a241f', r: 0.165, a: 0.98, strata: 0.9, nJit: 0.20, erosion: 0.30, roughness: 0.90, wetness: 0.14, solid: true, detail: 0.85 },
-        ROT_BARK: { color: '#2d231f', r: 0.105, a: 0.96, bark: 0.85, nJit: 0.39, erosion: 0.50, moss: 0.05, roughness: 0.90, wetness: 0.25, solid: true },
+        CRUST: { color: '#6b3f32', r: 0.220, a: 0.98, vary: 1, strata: 0.45, nJit: 0.18, erosion: 0.35, wear: 0.20, roughness: 0.94, wetness: 0.12, solid: true, detail: 0.7 },
+        CLIFF: { color: '#3a241f', r: 0.210, a: 0.98, strata: 0.9, nJit: 0.20, erosion: 0.30, roughness: 0.90, wetness: 0.14, solid: true, detail: 0.85 },
+        ROT_BARK: { color: '#2d231f', r: 0.135, a: 0.96, bark: 0.85, nJit: 0.39, erosion: 0.50, moss: 0.05, roughness: 0.90, wetness: 0.25, solid: true },
         ASH: { color: '#6d6258', r: 0.078, a: 0.45, roughness: 0.90, wetness: 0.0 },
-        BONE: { color: '#8f8069', r: 0.098, a: 0.95, nJit: 0.10, wear: 0.35, roughness: 0.82, wetness: 0.15, solid: true },
+        BONE: { color: '#8f8069', r: 0.130, a: 0.95, nJit: 0.10, wear: 0.35, roughness: 0.82, wetness: 0.15, solid: true },
         SCARLET: { color: '#c84229', r: 0.125, a: 0.76, glow: 0.90, roughness: 0.68, wetness: 0.35 },
         SCARLET_HI: { color: '#e06a3d', r: 0.090, a: 0.82, glow: 1.15, roughness: 0.58, wetness: 0.30 },
         EMBER: { color: '#e67d3d', r: 0.048, a: 0.66, glow: 1.50, roughness: 0.30, wetness: 0.0 },
-        RUST: { color: '#684434', r: 0.128, a: 0.96, strata: 0.6, nJit: 0.13, erosion: 0.45, wear: 0.20, roughness: 0.88, wetness: 0.18, solid: true, detail: 0.8 },
-        STONE: { color: '#7b6f5e', r: 0.142, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, erosion: 0.30, wear: 0.30, roughness: 0.86, wetness: 0.12, solid: true, detail: 1.0 },
+        RUST: { color: '#684434', r: 0.170, a: 0.96, strata: 0.6, nJit: 0.13, erosion: 0.45, wear: 0.20, roughness: 0.88, wetness: 0.18, solid: true, detail: 0.8 },
+        STONE: { color: '#7b6f5e', r: 0.190, a: 0.98, vary: 1, strata: 0.45, nJit: 0.13, erosion: 0.30, wear: 0.30, roughness: 0.86, wetness: 0.12, solid: true, detail: 1.0 },
         GLOW: { color: '#ffb070', r: 0.05, a: 0.65, glow: 1.60, roughness: 0.35 },
-        SOIL: { color: '#4a372f', r: 0.148, a: 0.97, vary: 1, nJit: 0.24, roughness: 0.96, wetness: 0.10, solid: true },
-        PALE: { color: '#6e604e', r: 0.148, a: 0.97, vary: 1, nJit: 0.14, roughness: 0.92, wetness: 0.08, solid: true },
+        SOIL: { color: '#7a4c3c', r: 0.200, a: 0.97, vary: 1, nJit: 0.24, roughness: 0.96, wetness: 0.10, solid: true },
+        PALE: { color: '#a38a6e', r: 0.200, a: 0.97, vary: 1, nJit: 0.14, roughness: 0.92, wetness: 0.08, solid: true },
         ROT: { color: '#7a251d', r: 0.135, a: 0.70, roughness: 0.42, wetness: 0.92 },
         CHAR: { color: '#1b1210', r: 0.146, a: 0.97, vary: 1, nJit: 0.22, roughness: 0.97, wetness: 0.04, solid: true },
         GRASS: { color: '#5b4a36', r: 0.055, a: 0.90, roughness: 0.80 },
@@ -2217,6 +2227,14 @@ var TAU = C.TAU;
            + 0.10 * C.fbm2(x * 0.11 - 3.1, z * 0.11 + 2.3, 617, 2);
     }
 
+    /* The lowland lake: a basin pressed into the southern plain, which is the
+       emptiest part of the continent and the foreground of the overview shot.
+       q is the normalised ellipse radius (1 = shore). */
+    var LAKE = { x: 1.5, z: 30.5, rx: 8.4, rz: 5.6, y: plainH(1.5, 30.5) };
+    function lakeQ(x, z) {
+      return Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz);
+    }
+
     /* Blend weight of one region at a world point. Exact coast q is only
        needed in the ring 0.90R..1.10R: coastRadius is R*edge with edge in
        [0.94, 1.0], so inside 0.90R q<0.975 (w=1) and beyond 1.10R q>1.07
@@ -2243,7 +2261,15 @@ var TAU = C.TAU;
         if (h === null) h = (w >= 1 ? g : C.lerp(plainH(x, z), g, w));
         else h = C.lerp(h, g, w);
       }
-      return h === null ? plainH(x, z) : h;
+      if (h === null) h = plainH(x, z);
+      /* lake basin: flatten to the water level inside the ellipse, with a
+         soft bank outside it so the shore reads as ground, not a cut. */
+      var lq = lakeQ(x, z);
+      if (lq < 1.30) {
+        var k = C.smooth(C.clamp((1.30 - lq) / 0.42, 0, 1));
+        h = C.lerp(h, LAKE.y - 0.34, k);
+      }
+      return h;
     }
 
     function worldEdge(th) {
@@ -2296,6 +2322,11 @@ var TAU = C.TAU;
       }
       var rd = roadDist(x, z) + 0.22 * (0.5 + 0.5 * C.snoise2(x * 0.8, z * 0.8, 673));
       if (rd < 0.95) return 'ROAD';
+      if (lakeQ(x, z) < 1.16) return 'MUD@lim';
+      /* exposed bedrock breaks the turf up so the plain is not one flat
+         olive sheet; the patches are small and stay off the roads. */
+      var rk = C.noise2(x * 0.19 - 5.1, z * 0.19 + 3.3, 691);
+      if (rk > 0.80 && rd > 1.6) return 'STONE_DK@lim';
       var pn = C.noise2(x * 0.075 + 2.7, z * 0.075 - 1.9, 679);
       return (pn > 0.62 || pn < 0.30) ? 'PLAIN_DK' : 'PLAIN';
     }
@@ -2377,12 +2408,16 @@ var TAU = C.TAU;
         mats[mkeys[mk] + '@' + mreg.tag] = mreg.scene.mats[mkeys[mk]];
       }
     }
-    mats.FAR = { color: '#574a58', r: 0.92, a: 0.48, noAO: true };
-    mats.FAR_DEEP = { color: '#3b3040', r: 1.28, a: 0.36, noAO: true };
-    mats.FAR_CLOUD = { color: '#776470', r: 3.4, a: 0.05, noAO: true };
-    mats.PLAIN = { color: '#585438', r: 0.175, a: 0.96, vary: 1, strata: 0.30, nJit: 0.35, moss: 0.12, wear: 0.10, roughness: 0.95, wetness: 0.12, solid: true, detail: 0.55 };
-    mats.PLAIN_DK = { color: '#4a4630', r: 0.170, a: 0.96, vary: 1, strata: 0.40, nJit: 0.30, moss: 0.16, wear: 0.08, roughness: 0.96, wetness: 0.14, solid: true, detail: 0.55 };
-    mats.ROAD = { color: '#a08a63', r: 0.150, a: 0.97, strata: 0.30, nJit: 0.22, wear: 0.20, roughness: 0.90, wetness: 0.14, solid: true, detail: 0.55 };
+    /* Aerial perspective: the far layers are cool and low-contrast so they
+       recede behind the continent instead of walling it in. Their old warm
+       greys (#574a58 / #3b3040) plus the brown fog read as a single muddy
+       backdrop. */
+    mats.FAR = { color: '#4c5674', r: 1.70, a: 0.20, noAO: true };
+    mats.FAR_DEEP = { color: '#3a4260', r: 2.40, a: 0.15, noAO: true };
+    mats.FAR_CLOUD = { color: '#9aa2c0', r: 3.2, a: 0.05, noAO: true };
+    mats.PLAIN = { color: '#9a9263', r: 0.250, a: 0.96, vary: 1, strata: 0.30, nJit: 0.16, moss: 0.12, wear: 0.10, roughness: 0.95, wetness: 0.12, solid: true, detail: 0.55 };
+    mats.PLAIN_DK = { color: '#7a744c', r: 0.240, a: 0.96, vary: 1, strata: 0.40, nJit: 0.14, moss: 0.16, wear: 0.08, roughness: 0.96, wetness: 0.14, solid: true, detail: 0.55 };
+    mats.ROAD = { color: '#c9b083', r: 0.200, a: 0.97, strata: 0.30, nJit: 0.22, wear: 0.20, roughness: 0.90, wetness: 0.14, solid: true, detail: 0.55 };
 
     var EXCLUDE = { ground: 1, skirt: 1, far: 1, cloudsea: 1 };
     function wrapEmitter(reg, e) {
@@ -2415,7 +2450,7 @@ var TAU = C.TAU;
           gen.heightfield(rng, n, WR, worldGround, b.push,
             { mat: 'PLAIN', edge: worldEdge, matFn: worldTerrainMat });
         } },
-      { name: 'skirt', weight: 6, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
+      { name: 'skirt', weight: 11, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
           gen.skirt(rng, n, WR, worldGround, -4.0, b.push,
             { mat: 'CLIFF@erd', edge: worldEdge, matFn: worldCliffMat });
         } }
@@ -2428,7 +2463,258 @@ var TAU = C.TAU;
         emit.push(wrapEmitter(wreg, wreg.scene.emit[we]));
       }
     }
+    /* ---------------- lowland content ----------------
+       The three realms only cover the outer thirds of the continent; the
+       plain between them used to be bare turf with a road drawn on it. Every
+       emitter below hangs off that road — the single circulation across the
+       lowland — so the additions read as places the road passes through
+       rather than props dropped on a lawn: a waystone where the three roads
+       fork, a lake and a chapel/graveyard pair in the southern foreground
+       (the emptiest part of the continent and the bottom of the overview
+       frame), a stone ring in the north-east, golden saplings and cairns on
+       the verges, and boulder fields out toward the coast. Nothing is placed
+       on a road or inside a realm, and every material is reused from a realm
+       so the table stays at 58 entries and the lowland inherits their
+       weathering and colour family. */
     emit.push(
+      { name: 'crossroads', weight: 7, shadow: true, zone: 'architecture', min: 0, importance: 1, fn: function (b, n, rng) {
+          var hx = 0, hz = -2.0, gy = worldGround(hx, hz) - 0.06, i;
+          var q = alloc([1.0, 0.62, 0.46, 0.26, 0.20], n);
+          gen.box(rng, q[0], hx, gy + 0.17, hz, 2.7, 0.34, 2.7, 0.32, b.push, { mat: 'STONE@lim' });
+          gen.box(rng, q[1], hx, gy + 0.50, hz, 1.8, 0.34, 1.8, 0.32, b.push, { mat: 'STONE_DK@lim' });
+          /* the obelisk, snapped off */
+          gen.cylinder(rng, q[2], hx, gy + 0.66, hz, 0.52, 0.38, 3.3, b.push, { mat: 'STONE@lim' });
+          gen.cone(rng, q[3], hx, gy + 3.96, hz, 0.40, 0.62, b.push, { mat: 'STONE_DK@lim', cap: false });
+          /* a gold vein: the Erdtree's light still runs through the old markers */
+          for (i = 0; i < q[4]; i++) {
+            var a = rng() * TAU, yy = gy + 0.8 + rng() * 2.9;
+            var rr = 0.52 - 0.14 * ((yy - gy - 0.66) / 3.3);
+            b.push(hx + Math.cos(a) * rr, yy, hz + Math.sin(a) * rr,
+              Math.cos(a), 0.12, Math.sin(a), 'GOLD@erd', 0.85, 0.85);
+          }
+        } },
+      { name: 'lake', weight: 10, zone: 'dressing', min: 0, importance: 1, fn: function (b, n, rng) {
+          var q = alloc([0.56, 0.16, 0.16, 0.12], n), i, a, r, px, pz;
+          for (i = 0; i < q[0]; i++) {
+            a = rng() * TAU;
+            /* the shoreline wanders instead of being a drawn ellipse */
+            var wob = 1 + 0.09 * C.snoise2(Math.cos(a) * 2.3 + 3.1, Math.sin(a) * 2.3 - 1.7, 701);
+            r = Math.sqrt(rng()) * 0.90 * wob;
+            b.push(LAKE.x + Math.cos(a) * r * LAKE.rx, LAKE.y - 0.05, LAKE.z + Math.sin(a) * r * LAKE.rz,
+              0, 1, 0, 'WATER@lim');
+          }
+          /* mud shelf */
+          for (i = 0; i < q[1]; i++) {
+            a = rng() * TAU; r = 0.86 + rng() * 0.22;
+            px = LAKE.x + Math.cos(a) * r * LAKE.rx; pz = LAKE.z + Math.sin(a) * r * LAKE.rz;
+            b.push(px, worldGround(px, pz) + 0.02, pz, 0, 1, 0, 'MUD@lim');
+          }
+          /* reeds on the bank */
+          for (i = 0; i < q[2]; i++) {
+            a = rng() * TAU; r = 0.82 + rng() * 0.18;
+            px = LAKE.x + Math.cos(a) * r * LAKE.rx; pz = LAKE.z + Math.sin(a) * r * LAKE.rz;
+            b.push(px, worldGround(px, pz) + 0.18 + rng() * 0.30, pz,
+              Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3, 'WET_GRASS@lim', 1.0, 0.95, 7, 0.5);
+          }
+          /* drowned stones */
+          for (i = 0; i < q[3]; i++) {
+            a = rng() * TAU; r = 0.62 + rng() * 0.34;
+            px = LAKE.x + Math.cos(a) * r * LAKE.rx; pz = LAKE.z + Math.sin(a) * r * LAKE.rz;
+            var rr = 0.30 + rng() * 0.34;
+            gen.ellipsoid(rng, 1, px, worldGround(px, pz) + rr * 0.25, pz,
+              rr * 1.2, rr * 0.7, rr, b.push, { mat: 'WET_STONE@lim', inflate: 0.95, jit: 0.25 });
+          }
+        } },
+      { name: 'chapel', weight: 9, shadow: true, zone: 'architecture', min: 0, importance: 1, fn: function (b, n, rng) {
+          /* nave runs along z so the standing gable arch can use gen.arc */
+          var cx = -18.0, cz = 24.5, gy = worldGround(cx, cz) - 0.08;
+          var W = 4.4, D = 7.2, H = 3.3, T = 0.44;
+          var q = alloc([0.95, 0.95, 0.72, 0.70, 0.42, 0.42, 0.38, 0.30], n);
+          G.ruinedWall(rng, q[0], [cx - W / 2, gy, cz], D, H, T, Math.PI / 2, b.push,
+            { mat: 'STONE@lim', damage: 0.52,
+              openings: [{ u: -1.5, v: 1.45, w: 0.72, h: 1.5, arch: true },
+                         { u: 1.5, v: 1.45, w: 0.72, h: 1.5, arch: true }] });
+          G.ruinedWall(rng, q[1], [cx + W / 2, gy, cz], D, H, T, Math.PI / 2, b.push,
+            { mat: 'STONE_DK@lim', damage: 0.68,
+              openings: [{ u: 0, v: 1.45, w: 0.72, h: 1.5, arch: true }] });
+          /* the north gable is the one wall still at full height */
+          G.ruinedWall(rng, q[2], [cx, gy, cz - D / 2], W + T, H + 0.9, T, 0, b.push,
+            { mat: 'STONE@lim', damage: 0.28,
+              openings: [{ u: 0, v: 1.5, w: 1.05, h: 2.2, arch: true }] });
+          G.ruinedWall(rng, q[3], [cx, gy, cz + D / 2], W + T, H, T, 0, b.push,
+            { mat: 'STONE_DK@lim', damage: 0.76 });
+          /* chancel arch: two pillars still carrying the ring */
+          gen.cylinder(rng, q[4], cx - 1.35, gy, cz - 1.2, 0.26, 0.22, 2.05, b.push, { mat: 'STONE_DK@lim' });
+          gen.cylinder(rng, q[5], cx + 1.35, gy, cz - 1.2, 0.26, 0.22, 2.05, b.push, { mat: 'STONE_DK@lim' });
+          gen.arc(rng, q[6], cx, gy + 2.05, cz - 1.2, 1.35, 0.20, 0.06, Math.PI - 0.06, b.push, { mat: 'STONE@lim' });
+          /* altar block */
+          gen.box(rng, q[7], cx, gy + 0.42, cz + 1.7, 1.5, 0.84, 0.8, 0.1, b.push, { mat: 'STONE@lim' });
+        } },
+      { name: 'graveyard', weight: 7, shadow: true, zone: 'dressing', min: 0, importance: 1, fn: function (b, n, rng) {
+          var gx = 16.5, gz = 28.5, i, j, stones = [];
+          for (i = 0; i < 4; i++) {
+            for (j = 0; j < 7; j++) {
+              if (rng() < 0.20) continue;
+              var sx = gx + (j - 3) * 1.18 + (rng() - 0.5) * 0.34;
+              var sz = gz + (i - 1.5) * 1.62 + (rng() - 0.5) * 0.34;
+              stones.push({ x: sx, z: sz, y: worldGround(sx, sz) - 0.04,
+                w: 0.34 + rng() * 0.16, h: 0.52 + rng() * 0.46, yaw: (rng() - 0.5) * 0.5 });
+            }
+          }
+          if (!stones.length) {
+            stones.push({ x: gx, z: gz, y: worldGround(gx, gz) - 0.04, w: 0.4, h: 0.7, yaw: 0 });
+          }
+          var q = alloc([0.60, 0.20, 0.20], n);
+          var sq = alloc(stones.map(function (s) { return s.w * s.h; }), q[0]);
+          for (i = 0; i < stones.length; i++) {
+            if (!sq[i]) continue;
+            var s = stones[i];
+            gen.box(rng, sq[i], s.x, s.y + s.h * 0.5, s.z, s.w, s.h, 0.14, s.yaw, b.push,
+              { mat: i % 3 ? 'STONE_DK@lim' : 'STONE@lim' });
+          }
+          /* the tall marker the plot is laid out around */
+          gen.box(rng, q[1], gx, worldGround(gx, gz) + 0.85, gz, 0.52, 1.9, 0.52, 0.3, b.push, { mat: 'STONE@lim' });
+          /* a broken kerb so the plot reads as enclosed ground */
+          var kerb = 12, kq = alloc(new Array(kerb).fill(1), q[2]);
+          for (i = 0; i < kerb; i++) {
+            if (!kq[i]) continue;
+            var ka = (i / kerb) * TAU;
+            var kx = gx + Math.cos(ka) * 5.3, kz = gz + Math.sin(ka) * 4.0;
+            gen.box(rng, kq[i], kx, worldGround(kx, kz) + 0.13, kz, 1.5, 0.30, 0.34, ka + Math.PI / 2, b.push,
+              { mat: 'STONE_DK@lim' });
+          }
+        } },
+      { name: 'saplings', weight: 9, shadow: true, zone: 'dressing', min: 0, importance: 1, fn: function (b, n, rng) {
+          /* minor Erdtrees: the one warm accent the plain was missing, and
+             the thing that ties the lowland back to the capital */
+          var spots = [
+            [-8.6, -6.4, 1.00], [8.2, -7.6, 0.92], [-11.5, 4.6, 0.86], [11.8, 5.4, 0.95],
+            [-3.4, 12.8, 0.80], [5.2, 15.6, 0.88], [-22.0, -6.0, 1.05], [23.5, -4.5, 0.98],
+            [0.8, -17.5, 0.90]
+          ];
+          var q = alloc(spots.map(function (s) { return s[2] * s[2]; }), n), i, k;
+          for (i = 0; i < spots.length; i++) {
+            var s = spots[i], gy = worldGround(s[0], s[1]), sc = s[2];
+            var tr = b.structRng('lowland-sapling-' + i);
+            var tree = G.branchTree(tr, {
+              root: [s[0], gy - 0.05, s[1]], dir: [(tr() - 0.5) * 0.16, 1, (tr() - 0.5) * 0.16],
+              len: 1.45 * sc, rad: 0.19 * sc, depth: 2, kids: 3, tilt: 0.62,
+              lenDecay: 0.70, radDecay: 0.60, upBias: 0.22, droop: 0.02, maxSegments: 60
+            });
+            var tipN = Math.max(1, Math.floor(tree.tips.length / 4));
+            var sub = alloc([0.30, 0.42, 0.28], q[i]);
+            G.spendSegs(rng, sub[0], tree.segs, b.push, { mat: 'BARK_DK@erd' });
+            for (k = 0; k < sub[1]; k++) {
+              var ti = Math.floor(tr() * tipN) * 4;
+              var g = 0.36 + tr() * 0.30;
+              gen.ellipsoid(rng, 1, tree.tips[ti], tree.tips[ti + 1] + 0.12, tree.tips[ti + 2],
+                g, g * 0.52, g, b.push, { mat: 'CANOPY@erd', inflate: 0.9, jit: 0.2 });
+            }
+            for (k = 0; k < sub[2]; k++) {
+              var tj = Math.floor(tr() * tipN) * 4;
+              gen.volume(rng, 1, tree.tips[tj], tree.tips[tj + 1] + 0.10, tree.tips[tj + 2],
+                0.30, 0.16, 0.30, b.push, { mat: 'LEAF@erd' });
+            }
+          }
+        } },
+      { name: 'copse', weight: 8, shadow: true, zone: 'dressing', min: 0, importance: 1, fn: function (b, n, rng) {
+          /* dark vertical accents: they give the plain a rhythm between the
+             realms without competing with the gold saplings */
+          var clumps = [
+            { x: -21.5, z: -9.5, n: 6, r: 4.2 },
+            { x: 24.0, z: -7.0, n: 5, r: 3.6 },
+            { x: -6.0, z: 41.5, n: 4, r: 3.0 }
+          ];
+          var trees = [], i, j, k;
+          for (i = 0; i < clumps.length; i++) {
+            var c = clumps[i];
+            for (j = 0; j < c.n; j++) {
+              var a = (j / c.n) * TAU + rng() * 0.9, rr = c.r * (0.35 + 0.65 * rng());
+              var tx = c.x + Math.cos(a) * rr, tz = c.z + Math.sin(a) * rr;
+              trees.push({ x: tx, z: tz, y: worldGround(tx, tz), h: 2.6 + rng() * 1.9, lean: rng() - 0.5 });
+            }
+          }
+          var q = alloc(trees.map(function (t) { return t.h * t.h; }), n);
+          for (i = 0; i < trees.length; i++) {
+            var t = trees[i], sub = alloc([0.14, 0.86], q[i]);
+            var segs = [t.x, t.y - 0.1, t.z,
+              t.x + t.lean * 0.5, t.y + t.h * 0.55, t.z + t.lean * 0.3,
+              0.16, 0.07, 1];
+            G.spendSegs(rng, sub[0], segs, b.push, { mat: 'TRUNK@lim' });
+            var tiers = alloc([0.42, 0.33, 0.25], sub[1]);
+            for (k = 0; k < 3; k++) {
+              var f = 0.30 + k * 0.24;
+              gen.cone(rng, tiers[k], t.x + t.lean * 0.5 * f, t.y + t.h * f, t.z + t.lean * 0.3 * f,
+                t.h * (0.30 - k * 0.055), t.h * (0.34 - k * 0.03), b.push,
+                { mat: k === 2 ? 'PINE_HI@lim' : 'PINE@lim', cap: false });
+            }
+          }
+        } },
+      { name: 'stoneRing', weight: 7, shadow: true, zone: 'architecture', min: 0, importance: 1, fn: function (b, n, rng) {
+          var rx = 21.0, rz = -13.5, R = 4.6, count = 9, i;
+          var gy = worldGround(rx, rz) - 0.06;
+          var q = alloc([0.62, 0.20, 0.18], n);
+          var sq = alloc(new Array(count).fill(1), q[0]);
+          for (i = 0; i < count; i++) {
+            if (!sq[i]) continue;
+            var a = (i / count) * TAU + 0.2;
+            var px = rx + Math.cos(a) * R, pz = rz + Math.sin(a) * R;
+            var hgt = 2.0 + ((i * 5) % 4) * 0.34;
+            gen.box(rng, sq[i], px, worldGround(px, pz) + hgt * 0.5 - 0.1, pz,
+              0.62, hgt, 0.34, -a + Math.PI / 2, b.push,
+              { mat: i % 2 ? 'STONE_DK@lim' : 'STONE@lim' });
+          }
+          /* sunken altar in the middle */
+          gen.box(rng, q[1], rx, gy + 0.30, rz, 1.9, 0.6, 1.2, 0.4, b.push, { mat: 'STONE@lim' });
+          gen.cylinder(rng, q[2], rx, gy + 0.6, rz, 0.42, 0.30, 0.9, b.push, { mat: 'STONE_DK@lim' });
+        } },
+      { name: 'boulders', weight: 8, shadow: true, zone: 'dressing', min: 0, importance: 1, fn: function (b, n, rng) {
+          var rocks = [], i, k;
+          G.scatter(rng, 46, { cx: 0, cz: 0, radius: 50 }, {
+            hfn: worldGround, slopeMin: 0.0, slopeMax: 0.55, density: 0.8,
+            exclude: function (x, z) {
+              if (roadDist(x, z) < 2.4) return true;
+              if (lakeQ(x, z) < 1.3) return true;
+              if (Math.hypot(x, z) > worldCoastRadius(Math.atan2(z, x)) - 2.0) return true;
+              for (var r = 0; r < REGIONS.length; r++) {
+                if (Math.hypot(x - REGIONS[r].cx, z - REGIONS[r].cz) <
+                    REGIONS[r].scene.bounds.radius * 1.04) return true;
+              }
+              return false;
+            }
+          }, function (x, z, y) {
+            rocks.push({ x: x, z: z, y: y, w: 0.35 + rng() * 0.85 });
+            return true;
+          });
+          if (!rocks.length) rocks.push({ x: 6, z: 20, y: worldGround(6, 20), w: 0.6 });
+          /* road-verge cairns: three stones stacked, one per waypoint */
+          var cairnSpots = [[2.4, -9.5], [-9.5, 1.2], [9.8, 1.8], [-14.5, 7.0], [14.8, 7.6]];
+          var stones = [];
+          for (i = 0; i < cairnSpots.length; i++) {
+            var gy = worldGround(cairnSpots[i][0], cairnSpots[i][1]);
+            for (k = 0; k < 3; k++) {
+              stones.push({ x: cairnSpots[i][0], z: cairnSpots[i][1], y: gy + 0.16 + k * 0.26,
+                w: 0.44 - k * 0.12, seed: i * 11 + k });
+            }
+          }
+          var q = alloc([0.62, 0.38], n);
+          var rq = alloc(rocks.map(function (r) { return r.w * r.w; }), q[0]);
+          for (i = 0; i < rocks.length; i++) {
+            if (!rq[i]) continue;
+            var r = rocks[i];
+            G.erodedEllipsoid(rng, rq[i], [r.x, r.y + r.w * 0.28, r.z],
+              [r.w * 1.15, r.w * 0.62, r.w * 0.9], b.push,
+              { mat: i % 3 === 0 ? 'CLIFF@lim' : 'STONE_DK@lim', warp: 0.5, seed: i * 7 + 3 });
+          }
+          var sq = alloc(stones.map(function (s) { return s.w * s.w; }), q[1]);
+          for (i = 0; i < stones.length; i++) {
+            if (!sq[i]) continue;
+            var s = stones[i];
+            G.erodedEllipsoid(rng, sq[i], [s.x, s.y, s.z],
+              [s.w * 1.2, s.w * 0.55, s.w], b.push,
+              { mat: 'STONE@lim', warp: 0.35, seed: s.seed });
+          }
+        } },
       { name: 'far', weight: 6, zone: 'background', min: 0, importance: 1, fn: function (b, n, rng) {
           if (flags.far === false) return;
           var q = alloc([0.34, 0.26, 0.22, 0.18], n);
@@ -2450,24 +2736,51 @@ var TAU = C.TAU;
     landsScene = {
       id: 'lands', label: 'LANDS BETWEEN', sub: 'THE THREE REALMS',
       epigraph: 'three ages share one ground.',
-      sky: { top: '#070912', horizon: '#5a4038', bottom: '#0b0808' },
-      fog: { color: '#54413a', scatterColor: '#e8b36a', density: 0.0028, start: 20,
-             height: { base: -2.0, density: 0.0022, falloff: 0.24, strength: 0.34 } },
-      exposure: 1.12,
+      /* Dusk, not midday. Top is a deep indigo the eye can rest in, the
+         horizon is a dusky mauve that the sky shader warms only on the sun
+         side, and the abyss below the continent is blue-black instead of
+         brown — so the golden Erdtree is the only warm mass in the frame. */
+      sky: { top: '#0a1024', horizon: '#5b4a5c', bottom: '#0c111f' },
+      /* Cool extinction, warm in-scatter: distance drains toward blue-grey
+         while the sun side still blooms amber. That split is what reads as
+         atmosphere instead of a brown wash over the whole continent. */
+      fog: { color: '#3b435e', scatterColor: '#f0b070', density: 0.0012, start: 22,
+             height: { base: -2.0, density: 0.0012, falloff: 0.24, strength: 0.18 } },
+      exposure: 1.22,
       grade: {
         whiteBalance: [1.03, 1.00, 0.96],
-        shadowTint: [0.86, 0.91, 1.08],
-        highlightTint: [1.09, 1.00, 0.88]
+        shadowTint: [0.84, 0.92, 1.14],
+        highlightTint: [1.10, 1.00, 0.86]
       },
-      light: (function () { var v = [-0.42, 0.78, 0.46], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
-      lightCol: '#ffe2ae',
+      /* Low sun from the left and behind the continent: the old key was
+         behind the camera (z +0.46) and 51 deg up, which lit every surface
+         flat-on and left the frame without a shadow direction. This rakes
+         across the plain, back-lights the tree and puts the horizon glow in
+         frame behind the subject. Kept close to a pure side light (z -0.10)
+         so camera-facing surfaces still catch key rather than going black. */
+      light: (function () { var v = [0.29, 0.56, -0.78], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })(),
+      lightCol: '#ffd9a0',
       sunUv: [0.46, 0.60],
       sunDisc: 0.15,
-      ambient: '#57505c',
+      /* Cooler, brighter sky fill: with a raking key the camera-facing sides
+         of every tower and wall are in shade, and they need something to sit
+         on or the continent reads as a silhouette against its own cloud sea. */
+      ambient: '#98a0bc',
+      /* The continent's span (>70) forces the bake field to res 1.0, and at
+         that coarseness the terrain's own density leaks into the voxel
+         above it, so every ground point reads its own surface as an
+         occluder. That is what crushed the plain to ~7% of its albedo on
+         the GPU bake (CPU: 207,171,106 vs GPU: 51,43,40). Easing the AO
+         restores the terrain without touching the field resolution. */
+      aoAmt: 0.40,
+      shaft: 0.05,
+      /* A pale moon low on the right balances the sun-side glow on the left
+         and gives the thin sky strip in the region shots something to hold. */
+      moon: { dir: [0.62, 0.191, -0.76], size: 0.046, color: '#dfe6ff', i: 0.50 },
       weather: { mossColor: '#4f563d', dustColor: '#b59a72', dust: 0.08 },
       wetness: wetnessFn,
-      camera: { yaw: 0.0, pitch: 0.26, dist: 110, target: [0, 1.5, -4] },
-      bounds: { cx: 0, cz: -3, radius: 55, yMin: -4.2, yMax: 24.5 },
+      camera: { yaw: 0.0, pitch: 0.24, dist: 110, target: [0, 6.0, -4] },
+      bounds: { cx: 0, cz: -3, radius: 55, yMin: -4.2, yMax: 30.0 },
       coastRadius: worldCoastRadius,
       ground: worldGround, terrainMat: worldTerrainMat,
       anchors: {
@@ -2481,8 +2794,15 @@ var TAU = C.TAU;
       prepare: prepare,
       macro: macroFn,
       shots: {
-        overview: { yaw: 0.0, pitch: 0.26, dist: 110, target: [0, 1.5, -4], padding: 0.04, focus: 'hero', fit: true },
-        erdtree: { yaw: -0.60, pitch: 0.08, dist: 50, target: [0, 7.2, -30], padding: 0.10, focus: 'erdtree', fit: false },
+        /* Target raised 1.5 -> 6.0: the continent was sitting above the
+           frame centre with a third of the picture spent on empty cloud sea
+           underneath it, and the taller Erdtree had no headroom. */
+        overview: { yaw: 0.0, pitch: 0.24, dist: 110, target: [0, 6.0, -4], padding: 0.03, focus: 'hero', fit: true },
+        /* dist 50 -> 64 and target 7.2 -> 12.5: the crown now tops out near
+           y 28 and was cut off at the frame edge. */
+        /* yaw -0.60 -> -0.30: at dist 64 the old yaw put the eye inside
+           Limgrave and the keep's roof filled the right foreground. */
+        erdtree: { yaw: -0.30, pitch: 0.05, dist: 62, target: [0, 12.5, -30], padding: 0.10, focus: 'erdtree', fit: false },
         limgrave: { yaw: 1.02, pitch: 0.17, dist: 40, target: [-29.5, 4.8, 16.5], padding: 0.10, focus: 'limgrave', fit: false },
         caelid: { yaw: 0.92, pitch: 0.20, dist: 39, target: [30.8, 4.0, 18.2], padding: 0.10, focus: 'caelid', fit: false }
       },

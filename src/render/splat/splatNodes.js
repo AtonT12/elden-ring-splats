@@ -317,16 +317,24 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
     const sunInscatter = pow(max(dot(viewDir, u.uSunDir), 0), 4).toVar('sunInscatter');
     const fogCol = mix(u.uFogColor, u.uFogScatterCol, sunInscatter.mul(u.uFogScatterMix)).toVar('fogCol');
     const sunMask = float(0.35).add(float(0.65).mul(max(dot(Nf, u.uSunDir), 0))).toVar('sunMask');
-    const rim = pow(float(1).sub(dot(Nf, viewDir).abs()), 2.8).mul(sunMask).toVar('rim');
+    /* uMatA is a float array (4 per material) because vec4 uniformArray reads
+       back as zero on the SwiftShader WebGPU backend (see dev/uatest). */
+    const matBase = mid.mul(4).toVar('matBase');
+    const matR = u.uMatA.element(matBase).toVar('matR');
+    /* Rim is a grazing-angle sheen, so it belongs to smooth surfaces only.
+       Unweighted it fired on every ground splat (the overview looks at the
+       plain from ~14 deg above horizontal, i.e. rim ~0.46 on the whole
+       landmass) and, being additive and albedo-independent, it swamped the
+       terrain's own colour: raising the plain's albedo or the ambient moved
+       the rendered ground by ~3%. Scaling by (1 - roughness) puts the sheen
+       back on roofs, water and gold and takes it off turf and rock. */
+    const rimRough = float(1).sub(clamp(matR, 0.08, 1.0).mul(0.88)).toVar('rimRough');
+    const rim = pow(float(1).sub(dot(Nf, viewDir).abs()), 2.8).mul(sunMask).mul(rimRough).toVar('rim');
     col.assign(Bc.rgb.add(u.uRimCol.mul(rim).mul(u.uRim)));
     col.assign(mix(col, fogCol, vFog));
 
     const V = viewDir.negate().toVar('V');
     const H = normalize(u.uSunDir.add(V)).toVar('H');
-    /* uMatA is a float array (4 per material) because vec4 uniformArray reads
-       back as zero on the SwiftShader WebGPU backend (see dev/uatest). */
-    const matBase = mid.mul(4).toVar('matBase');
-    const matR = u.uMatA.element(matBase).toVar('matR');
     const matG = u.uMatA.element(matBase.add(1)).toVar('matG');
     const matB = u.uMatA.element(matBase.add(2)).toVar('matB');
     const rough0 = clamp(matR, 0.08, 1.0).toVar('rough0');
@@ -429,7 +437,12 @@ export function createSplatNodes({ buffers, orderRead, u, legacy = false, varian
           abs(fract(dw.x.add(dw.z).mul(1.3).add(row.mul(0.5))).sub(0.5))).toVar('detBrick');
         const detK = float(1).sub(seam.max(brick).mul(0.42))
           .mul(float(0.86).add(dn.mul(0.28))).toVar('detK');
-        detCol.assign(detCol.mul(mix(float(1), detK, vDetail)));
+        /* Distance fade: the seams are ~2 px wide at the region-shot
+           distance and are evaluated per splat, so past ~30 units they
+           alias into a halftone dot grid on every wall. Fade them out with
+           depth and the stone reads as clean massing until you zoom in. */
+        const detFade = float(1).sub(smoothstep(14.0, 38.0, vDepthP)).toVar('detFade');
+        detCol.assign(detCol.mul(mix(float(1), detK, vDetail.mul(detFade))));
       });
       outCol = detCol;
     }

@@ -45,7 +45,9 @@ export function createSplatUniforms() {
     uSunDir: uniform(new Vector3(0, 1, 0)),
     uSunCol: uniform(new Vector3(1, 1, 1)),
     uRimCol: uniform(new Vector3(1, 1, 1)),
-    uRim: uniform(0.14),
+    /* 0.14 -> 0.09: at grazing view angles the rim term fires on every
+       ground splat, and with a warm sun colour it read as pink speckle. */
+    uRim: uniform(0.09),
 
     /* fog */
     uFogColor: uniform(new Vector3(0.2, 0.2, 0.25)),

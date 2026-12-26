@@ -76,6 +76,6 @@ export function skyParams(scene, over) {
     fogHeight: (flags && flags.fog2 === false)
       ? { base: fh.base, density: 0, falloff: fh.falloff, strength: 0 }
       : { base: fh.base, density: fh.density, falloff: fh.falloff, strength: fh.strength },
-    shaft: scene.id === 'limgrave' ? 0 : 0.10
+    shaft: scene.shaft !== undefined ? scene.shaft : (scene.id === 'limgrave' ? 0 : 0.10)
   };
 }
