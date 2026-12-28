@@ -2209,8 +2209,11 @@ var TAU = C.TAU;
      Realm mats are namespaced `KEY@tag` (58 keys total: 18+17+17 realm
      copies except FAR*, plus FAR/FAR_DEEP/FAR_CLOUD/PLAIN/PLAIN_DK/ROAD) so the
      FAR-prefix render checks still only match the shared background mats.
-     Realm weights sum to 234 (91 erd + 76 lim + 67 cae) + 155 world
-     (140 ground, 6 skirt, 6 far, 3 cloudsea) = 389.
+     Realm weights sum to 251 (101 erd + 83 lim + 67 cae) + 65 lowland
+     + 183 world (162 ground, 12 skirt, 6 far, 3 cloudsea) = 499. The
+     ground share was raised 140 -> 162 (and its heightfield slope bias
+     strengthened) so the plain relief resolves at 600k; realm emitters
+     each give up ~5% of their quota, their geometry is untouched.
      ===================================================================== */
   var lands = (function () {
     var REGIONS = [
@@ -2222,9 +2225,80 @@ var TAU = C.TAU;
     var preparedMacros = {};
     var landsScene = null;
 
+    /* Lowland relief, MASKED so it enriches only the shared plain and the
+       outer transition ring: the base plain terms below are unchanged, and
+       every added term fades to zero inside each realm (regT <= 1.0R, where
+       the blend is already picking the realm's own ground), inside the
+       lowland building footprints (a chapel/crossroads platform is seated
+       from a single ground sample, so relief must not slope across it),
+       and inside the lake basin. The medium ridges/gullies additionally
+       fade out around the three-way road so the track stays walkable;
+       only the long-wave term may lift it. Each detail system is stretched
+       along its own axis and gated by a low-frequency patch mask, so the
+       features read as intermittent erosion channels and rocky shoulders
+       instead of a uniform noise blanket. _relief is a scratch result:
+       [broadH, ridgeH, gully 0..1, detailMask, crest 0..1] (masked amounts). */
+    var RELIEF_SITES = [
+      [0, -2.0, 2.2, 5.0],        // crossroads platform
+      [-18.0, 24.5, 4.5, 8.5],    // chapel footprint
+      [16.5, 28.5, 5.0, 9.0],     // graveyard plot
+      [21.0, -13.5, 5.0, 8.5]     // stone ring
+    ];
+    var _relief = [0, 0, 0, 0, 0];
+    function reliefFields(x, z) {
+      var i, reg, d, regT = Infinity;
+      for (i = 0; i < REGIONS.length; i++) {
+        reg = REGIONS[i];
+        d = Math.hypot(x - reg.cx, z - reg.cz) / reg.scene.bounds.radius;
+        if (d < regT) regT = d;
+      }
+      _relief[0] = 0; _relief[1] = 0; _relief[2] = 0; _relief[3] = 0; _relief[4] = 0;
+      var mReg = C.smooth(C.clamp((regT - 1.0) / 0.20, 0, 1));
+      if (mReg <= 0) return _relief;
+      var mSite = 1, s, t;
+      for (i = 0; i < RELIEF_SITES.length; i++) {
+        s = RELIEF_SITES[i];
+        t = C.smooth(C.clamp((Math.hypot(x - s[0], z - s[1]) - s[2]) / (s[3] - s[2]), 0, 1));
+        if (t < mSite) mSite = t;
+      }
+      // LAKE is still undefined while plainH() below computes LAKE.y; the
+      // centre point must then get the untouched base plain, hence mLake 0.
+      var mLake = !LAKE ? 0 : C.smooth(C.clamp((lakeQ(x, z) - 1.25) / 0.60, 0, 1));
+      var mBroad = mReg * mSite * mLake;
+      if (mBroad <= 0) return _relief;
+      _relief[0] = mBroad * 0.38 * C.fbm2(x * 0.045 - 6.2, z * 0.045 + 3.9, 719, 3);
+      var mDet = mBroad * C.smooth(C.clamp((roadDist(x, z) - 1.4) / 2.6, 0, 1));
+      _relief[3] = mDet;
+      if (mDet <= 0) return _relief;
+      var ridgePatch = C.smooth(C.clamp(0.5 + 1.5 * C.fbm2(x * 0.032 + 4.4, z * 0.032 - 7.7, 761, 2), 0, 1));
+      var gullyPatch = C.smooth(C.clamp(0.5 + 1.5 * C.fbm2(x * 0.027 - 8.3, z * 0.027 + 5.6, 769, 2), 0, 1));
+      if (ridgePatch <= 0 && gullyPatch <= 0) { _relief[3] = 0; return _relief; }
+      var wx = x + 1.35 * C.fbm2(x * 0.05 + 9.1, z * 0.05 - 2.2, 733, 2);
+      var wz = z + 1.35 * C.fbm2(x * 0.05 - 3.8, z * 0.05 + 6.4, 739, 2);
+      if (ridgePatch > 0) {
+        var ca = Math.cos(0.6), sa = Math.sin(0.6);
+        var u = wx * ca + wz * sa, v = -wx * sa + wz * ca;
+        var rr = C.clamp(C.ridged2(u * 0.055, v * 0.16, 751, 3), 0, 1);
+        // 35% terracing: sedimentary ledges on the crest shoulders, not stairs everywhere
+        var shaped = 0.65 * rr * rr + 0.35 * Math.pow(C.terrace(rr, 5, 0.45), 2);
+        _relief[1] = mDet * ridgePatch * (0.95 * shaped - 0.22);
+        _relief[4] = mDet * ridgePatch * rr;
+      }
+      if (gullyPatch > 0) {
+        var ca2 = Math.cos(-0.9), sa2 = Math.sin(-0.9);
+        var u2 = wx * ca2 + wz * sa2, v2 = -wx * sa2 + wz * ca2;
+        var ch1 = Math.pow(C.clamp(1 - Math.abs(C.snoise2(u2 * 0.07, v2 * 0.30, 811)), 0, 1), 6);
+        var ch2 = Math.pow(C.clamp(1 - Math.abs(C.snoise2(u2 * 0.17 + 3.7, v2 * 0.58 - 1.9, 823)), 0, 1), 8);
+        _relief[2] = mDet * gullyPatch * C.clamp(ch1 + 0.55 * ch2, 0, 1);
+      }
+      return _relief;
+    }
+
     function plainH(x, z) {
-      return 0.42 + 0.30 * C.fbm2(x * 0.035 + 1.7, z * 0.035 - 4.2, 601, 3)
-           + 0.10 * C.fbm2(x * 0.11 - 3.1, z * 0.11 + 2.3, 617, 2);
+      var h = 0.42 + 0.30 * C.fbm2(x * 0.035 + 1.7, z * 0.035 - 4.2, 601, 3)
+            + 0.10 * C.fbm2(x * 0.11 - 3.1, z * 0.11 + 2.3, 617, 2);
+      var f = reliefFields(x, z);
+      return h + f[0] + f[1] - 0.45 * f[2];
     }
 
     /* The lowland lake: a basin pressed into the southern plain, which is the
@@ -2316,13 +2390,38 @@ var TAU = C.TAU;
       }
       if (bestW > 0.12) {
         // Escarpment ring where the plain meets a realm. Caelid's ground
-        // material is CRUST (it defines no GROUND).
+        // material is CRUST (it defines no GROUND). Steep faces carry
+        // horizontal strata bands (dark bed / cliff) instead of one tone.
         var flat = bestTag === 'cae' ? 'CRUST@cae' : 'GROUND@' + bestTag;
-        return (1 - ny) > 0.16 ? 'CLIFF@' + bestTag : flat;
+        if ((1 - ny) > 0.16) {
+          var band = 0.5 + 0.5 * Math.sin(y * 3.4 + 0.9 * C.snoise2(bestLx * 0.30, bestLz * 0.30, 857));
+          if (band > 0.66) return bestTag === 'cae' ? 'CHAR@cae' : 'STONE_DK@' + bestTag;
+          return 'CLIFF@' + bestTag;
+        }
+        return flat;
       }
       var rd = roadDist(x, z) + 0.22 * (0.5 + 0.5 * C.snoise2(x * 0.8, z * 0.8, 673));
       if (rd < 0.95) return 'ROAD';
       if (lakeQ(x, z) < 1.16) return 'MUD@lim';
+      /* road shoulder: a continuous darker verge so the track reads as a
+         worn cut through the turf rather than paint on a lawn */
+      if (rd < 1.55) return 'PLAIN_DK';
+      /* Eroded relief answers with material: gully floors (flat channel
+         cores) stay damp mud, channel walls and steep/crest rock shed to
+         strata bands, and the gentler gully slopes darken the soil. All
+         keys already exist in the 58-material table. */
+      var f = reliefFields(x, z);
+      if (f[3] > 0.03) {
+        var strata = 0.5 + 0.5 * Math.sin(y * 4.0 + 1.2 * C.snoise2(x * 0.21, z * 0.21, 853));
+        if (f[2] > 0.62) {
+          if ((1 - ny) < 0.07 && strata < 0.62) return 'MUD@lim';
+          return strata > 0.55 ? 'STONE_DK@lim' : 'CLIFF@lim';
+        }
+        if ((1 - ny) > 0.12 || (f[4] > 0.60 && strata > 0.55)) {
+          return strata > 0.55 ? 'STONE_DK@lim' : 'CLIFF@lim';
+        }
+        if (f[2] > 0.32 || f[4] > 0.72) return 'PLAIN_DK';
+      }
       /* exposed bedrock breaks the turf up so the plain is not one flat
          olive sheet; the patches are small and stay off the roads. */
       var rk = C.noise2(x * 0.19 - 5.1, z * 0.19 + 3.3, 691);
@@ -2446,11 +2545,11 @@ var TAU = C.TAU;
     }
 
     var emit = [
-      { name: 'ground', weight: 140, shadow: true, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
+      { name: 'ground', weight: 162, shadow: true, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
           gen.heightfield(rng, n, WR, worldGround, b.push,
-            { mat: 'PLAIN', edge: worldEdge, matFn: worldTerrainMat });
+            { mat: 'PLAIN', edge: worldEdge, matFn: worldTerrainMat, slopeDensity: 0.72 });
         } },
-      { name: 'skirt', weight: 11, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
+      { name: 'skirt', weight: 12, zone: 'terrain', min: 0, importance: 1, fn: function (b, n, rng) {
           gen.skirt(rng, n, WR, worldGround, -4.0, b.push,
             { mat: 'CLIFF@erd', edge: worldEdge, matFn: worldCliffMat });
         } }

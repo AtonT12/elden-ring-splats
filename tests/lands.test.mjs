@@ -154,6 +154,87 @@ test('plain points sit on the world ground and each region has low ground', () =
   }
 });
 
+test('lowland relief is non-flat but spares roads, foundations and region interiors', () => {
+  const RADII = [[0, -30, ER.sdf.scenes.erdtree.bounds.radius],
+                 [-31, 17, ER.sdf.scenes.limgrave.bounds.radius],
+                 [31, 18, ER.sdf.scenes.caelid.bounds.radius]];
+  const grad = function (x, z) {
+    const e = 0.3;
+    return Math.hypot((lands.ground(x + e, z) - lands.ground(x - e, z)) / (2 * e),
+                      (lands.ground(x, z + e) - lands.ground(x, z - e)) / (2 * e));
+  };
+  const inPlain = function (x, z, regScale, lakeQ) {
+    if (RADII.some((c) => Math.hypot(x - c[0], z - c[1]) < c[2] * regScale)) return false;
+    return Math.hypot((x - 1.5) / 8.4, (z - 30.5) / 5.6) >= lakeQ;
+  };
+  /* Plain relief: the p90-p10 height band and the median slope on the open
+     lowland (the old plainH measured ~0.19 / ~0.01 here). */
+  const hs = [], gs = [];
+  for (let x = -28; x <= 28; x += 1) {
+    for (let z = -22; z <= 48; z += 1) {
+      if (!inPlain(x, z, 1.25, 1.7)) continue;
+      hs.push(lands.ground(x, z));
+      gs.push(grad(x, z));
+    }
+  }
+  hs.sort((a, b) => a - b); gs.sort((a, b) => a - b);
+  const range90 = hs[Math.floor(0.9 * hs.length)] - hs[Math.floor(0.1 * hs.length)];
+  assert.ok(range90 > 0.28, `plain relief too flat (p90-p10=${range90.toFixed(3)})`);
+  /* Road centreline (plain portions, trimmed before the region gates):
+     detail relief is masked off the track, so it stays much smoother
+     than the plain around it. */
+  const segs = [[[0, -13], [0, -4]], [[-2.5, -3.4], [-15, 7.5]], [[2.5, -3.4], [15.5, 8.2]]];
+  const rg = [];
+  for (const [[ax, az], [bx, bz]] of segs) {
+    for (let i = 0; i <= 20; i++) rg.push(grad(ax + (bx - ax) * i / 20, az + (bz - az) * i / 20));
+  }
+  rg.sort((a, b) => a - b);
+  assert.ok(rg[Math.floor(rg.length / 2)] < gs[Math.floor(gs.length / 2)] * 0.75,
+    `road should be smoother than the plain (road median grad ${rg[Math.floor(rg.length / 2)].toFixed(3)})`);
+  /* Crossroads foundation: relief is masked out under the platform. */
+  let mn = Infinity, mx = -Infinity;
+  for (let x = -2; x <= 2; x += 0.5) {
+    for (let z = -4; z <= 0; z += 0.5) {
+      const h = lands.ground(x, z);
+      if (h < mn) mn = h;
+      if (h > mx) mx = h;
+    }
+  }
+  assert.ok(mx - mn < 0.12, `crossroads ground spread too large (${(mx - mn).toFixed(3)})`);
+  /* Region interiors still sit exactly on the legacy local ground. */
+  for (const [id, cx, cz] of [['erdtree', 0, -30], ['limgrave', -31, 17], ['caelid', 31, 18]]) {
+    const s = ER.sdf.scenes[id];
+    for (const [lx, lz] of [[0, 0], [3, -2], [-4, 3], [5, 4]]) {
+      assert.ok(Math.abs(lands.ground(cx + lx, cz + lz) - s.ground(lx, lz)) < 1e-9,
+        `${id} interior moved at (${lx},${lz})`);
+    }
+  }
+  /* Material response: road core, darker shoulder verge, and a bounded
+     share of exposed rock on the eroded plain (not a grey blanket). */
+  const matAt = function (x, z) {
+    const m = lands.terrainMat(x, lands.ground(x, z), z, 0, 1, 0);
+    return typeof m === 'string' ? m : m.k;
+  };
+  assert.equal(matAt(0, -9), 'ROAD');
+  assert.equal(matAt(1.2, -9), 'PLAIN_DK', 'road shoulder should read as a darker verge');
+  let rock = 0, tot = 0;
+  for (let x = -34; x <= 34; x += 2) {
+    for (let z = -26; z <= 46; z += 2) {
+      if (!inPlain(x, z, 1.25, 1.4)) continue;
+      const e = 0.06;
+      const gx = (lands.ground(x + e, z) - lands.ground(x - e, z)) / (2 * e);
+      const gz = (lands.ground(x, z + e) - lands.ground(x, z - e)) / (2 * e);
+      const l = 1 / Math.hypot(gx, 1, gz);
+      const m = lands.terrainMat(x, lands.ground(x, z), z, -gx * l, l, -gz * l);
+      const k = typeof m === 'string' ? m : m.k;
+      tot++;
+      if (k === 'STONE_DK@lim' || k === 'CLIFF@lim') rock++;
+    }
+  }
+  const rockShare = rock / tot;
+  assert.ok(rockShare > 0.05 && rockShare < 0.35, `plain rock share out of bounds (${rockShare.toFixed(3)})`);
+});
+
 test('lands macro is finite, solid at landmarks and empty far away', () => {
   for (let x = -60; x <= 60; x += 20) {
     for (let z = -60; z <= 60; z += 20) {
