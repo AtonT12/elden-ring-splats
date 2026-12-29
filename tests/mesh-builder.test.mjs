@@ -64,15 +64,18 @@ test('the lands slice mesh is deterministic and consistently wound', () => {
   const c = buildLandsMesh({ scene, seed: 'vesper' });
   assert.equal(a.hash, b.hash);
   assert.notEqual(a.hash, c.hash);
-  assert.equal(a.vertexCount, 9495);
-  assert.equal(a.indexCount, 46764);
+  assert.equal(a.vertexCount, 71495);
+  assert.equal(a.indexCount, 157764);
   assert.ok(a.layer instanceof Float32Array);
   assert.equal(a.layer.length, a.vertexCount);
   const seenLayers = new Set();
+  let grassVerts = 0;
   for (let i = 0; i < a.layer.length; i++) {
     assert.ok(Number.isInteger(a.layer[i]) && a.layer[i] >= 0 && a.layer[i] <= 4, `layer ${i}: ${a.layer[i]}`);
     seenLayers.add(a.layer[i]);
+    if (a.layer[i] === LAYER.GRASS) grassVerts++;
   }
+  assert.ok(grassVerts >= 15000, `slice mesh grass verts ${grassVerts}`);
   for (const id of [LAYER.ROCK, LAYER.SOIL, LAYER.GRASS, LAYER.MASONRY, LAYER.BARK]) {
     assert.ok(seenLayers.has(id), `slice mesh missing layer ${id}`);
   }

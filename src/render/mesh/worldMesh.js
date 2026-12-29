@@ -10,7 +10,7 @@ import {
   positionWorld, cameraPosition, normalGeometry, transformNormal
 } from 'three/tsl';
 import {
-  Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3
+  Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3, DoubleSide
 } from 'three/webgpu';
 import { C } from '../../core/index.js';
 import { LIGHT } from '../../gen/bakeTerms.js';
@@ -160,6 +160,7 @@ export function createWorldMesh(meshData, shadow = null) {
 
   const material = new NodeMaterial();
   material.colorNode = colorNode;
+  material.side = DoubleSide; // grass blades and leaf quads are seen from both sides
   material.transparent = false;
   material.depthTest = true;
   material.depthWrite = true;

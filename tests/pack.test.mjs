@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../src/gen/sample.js';
-import { packCloud } from '../src/gen/pack.js';
+import { packCloud, compactCloud } from '../src/gen/pack.js';
 
 function tinyScene(extra) {
   return Object.assign({
@@ -44,5 +44,40 @@ test('packCloud mirrors the splat buffer layout with exact lengths', async () =>
     assert.equal(p.extra[i * 4 + 1], cloud.ao[i], 'ao at ' + i);
     assert.equal(p.extra[i * 4 + 2], cloud.ori[i], 'ori at ' + i);
     assert.equal(p.extra[i * 4 + 3], cloud.mat[i], 'mat at ' + i);
+  }
+});
+
+test('compactCloud drops zero-alpha points in place, preserving order', () => {
+  const fields = [['pos', 3], ['nor', 3], ['col', 3], ['rad', 1], ['alp', 1], ['ani', 1],
+    ['pha', 1], ['ao', 1], ['ori', 1], ['alb', 4], ['wx', 4], ['wpar', 4], ['bakeAux', 4],
+    ['mat', 1], ['aoCPU', 1], ['shCPU', 1]];
+  const n = 5;
+  const cloud = { count: n, hash: 'DEADBEEF', meshMask: { terrain: 1, props: 1 } };
+  fields.forEach(([name, stride], fi) => {
+    cloud[name] = name === 'mat' ? new Uint16Array(n * stride) : new Float32Array(n * stride);
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < stride; k++) cloud[name][i * stride + k] = fi * 1000 + i * 10 + k;
+    }
+  });
+  cloud.alp.set([0.5, 0, 0.7, 0.9, 0]); // zero-alpha in the middle and at the end
+  const before = {};
+  for (const [name] of fields) before[name] = cloud[name].slice();
+  const survivors = [0, 2, 3];
+
+  assert.equal(compactCloud(cloud), cloud, 'returns the same cloud object');
+  assert.equal(cloud.count, survivors.length, 'count is the survivor count');
+  for (const [name, stride] of fields) {
+    const expected = survivors.flatMap((i) => Array.from(before[name].subarray(i * stride, (i + 1) * stride)));
+    assert.deepEqual(Array.from(cloud[name].subarray(0, cloud.count * stride)), expected, name + ' survivors in order');
+  }
+  assert.equal(cloud.hash, 'DEADBEEF', 'hash untouched');
+  assert.deepEqual(cloud.meshMask, { terrain: 1, props: 1 }, 'meshMask untouched');
+
+  const afterFirst = {};
+  for (const [name, stride] of fields) afterFirst[name] = Array.from(cloud[name].subarray(0, cloud.count * stride));
+  assert.equal(compactCloud(cloud), cloud, 'second call returns the same cloud object');
+  assert.equal(cloud.count, survivors.length, 'second call is a no-op for count');
+  for (const [name, stride] of fields) {
+    assert.deepEqual(Array.from(cloud[name].subarray(0, cloud.count * stride)), afterFirst[name], name + ' unchanged on second call');
   }
 });

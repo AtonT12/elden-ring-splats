@@ -12,7 +12,7 @@ import { sortHzFor, autoStep, benchTier, shouldBenchmark, scaleStep, scaleTarget
 import * as THREE from 'three/webgpu';
 import { sdf } from './art/sdf/index.js';
 import { build, sortPosition } from './gen/sample.js';
-import { packCloud } from './gen/pack.js';
+import { packCloud, compactCloud } from './gen/pack.js';
 import { boundsFromCloud, fieldRes } from './gen/field.js';
 import { volumeBounds, volumeDensity, sunTransmittance } from './gen/volume.js';
 import { scatterDensityGPU } from './gen/fieldNode.js';
@@ -826,6 +826,7 @@ async function applyCloud(result, req, first) {
   app.pending = buildQueue ? buildQueue.state.pending : null;
 
   R.applySky(scene, currentSunDir());
+  if (Q.repr === 'hybrid' && result.cloud && result.cloud.meshMask) compactCloud(result.cloud);
   await R.upload(result.cloud, syncCam());
   if (R.setSunVolume) {
     try {

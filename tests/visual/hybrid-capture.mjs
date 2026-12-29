@@ -122,7 +122,9 @@ try {
       if (!info.ready) reasons.push('state not ready');
       if (info.pageErrors.length) reasons.push(`pageerrors: ${info.pageErrors.slice(0, 2).join(' | ')}`);
       if (!/^[0-9A-F]{8}$/.test(info.hash || '')) reasons.push(`bad hash ${info.hash}`);
-      if (info.count !== COUNT) reasons.push(`count ${info.count} !== ${COUNT}`);
+      if (REPR === 'hybrid') {
+        if (!(info.count > 0 && info.count <= COUNT)) reasons.push(`count ${info.count} out of range (1..${COUNT})`);
+      } else if (info.count !== COUNT) reasons.push(`count ${info.count} !== ${COUNT}`);
       if (info.shot !== shot) reasons.push(`shot ${info.shot} !== ${shot}`);
       if (!(info.accumK >= 16)) reasons.push(`accumK ${info.accumK} < 16`);
       if (REPR === 'hybrid') {
@@ -140,7 +142,7 @@ try {
     } finally {
       await ctx.close();
     }
-    manifest.shots[shot] = { repr: REPR, cam: CAM, ...info };
+    manifest.shots[shot] = { repr: REPR, cam: CAM, builtCount: COUNT, ...info };
     const ok = reasons.length === 0;
     if (!ok) failed++;
     console.log(ok

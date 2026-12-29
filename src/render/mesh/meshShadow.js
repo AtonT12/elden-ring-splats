@@ -19,7 +19,7 @@ import {
 } from 'three/tsl';
 import {
   Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3,
-  Matrix4, OrthographicCamera, RenderTarget, HalfFloatType
+  Matrix4, OrthographicCamera, RenderTarget, HalfFloatType, DoubleSide
 } from 'three/webgpu';
 
 export function createMeshShadow(renderer, meshData, opts = {}) {
@@ -75,6 +75,7 @@ export function createMeshShadow(renderer, meshData, opts = {}) {
 
   const material = new NodeMaterial();
   material.colorNode = colorNode;
+  material.side = DoubleSide; // thin blades/leaves cast shadow whichever face points at the sun
   material.transparent = false;
   material.depthTest = true;
   material.depthWrite = true;

@@ -10,10 +10,18 @@ import { SLICE_MIN, SLICE_MAX, SLICE_MARGIN } from './slice.js';
 
 const N = 80; // 80x80 cells -> ~0.5 m cells, 81x81 verts
 
-export function buildTerrainMesh(B, { scene }) {
+/* Shared terrain-material lookup, used by the terrain mesh itself and by
+   the vegetation builders (grass placement/colour). One closure per scene
+   resolution, colour cache shared. lookup(x,y,z,nx,ny,nz) resolves
+   scene.terrainMat at the point and returns [unscaledLinearColour, layer,
+   effectiveBaseKey] (effective = the mix-dominant key for object results);
+   colours are NOT premultiplied by ALBEDO_MEAN — callers scale as needed.
+   matColor/layerForKey are attached for raw key lookups. */
+export function createTerrainLookup(scene) {
   const mats = scene.mats || {};
   const matCache = new Map();
   function matColor(key) {
+    if (typeof key !== 'string') key = 'PLAIN';
     let c = matCache.get(key);
     if (c) return c;
     let rec = mats[key];
@@ -25,27 +33,39 @@ export function buildTerrainMesh(B, { scene }) {
     matCache.set(key, c);
     return c;
   }
+  function baseOf(key) {
+    return typeof key === 'string' ? key.split('@')[0] : '';
+  }
   function layerForKey(key) {
-    const base = typeof key === 'string' ? key.split('@')[0] : '';
+    const base = baseOf(key);
     if (base === 'CLIFF' || base === 'STONE_DK') return LAYER.ROCK;
     if (base === 'GROUND' || base === 'PLAIN' || base === 'PLAIN_DK') return LAYER.GRASS;
     return LAYER.SOIL; // MUD, ROAD and anything else
   }
-  /* Colour and layer from the same terrainMat() resolution, so they agree. */
-  function terrainColor(x, y, z, nx, ny, nz) {
+  /* Colour, layer and effective base key from the same terrainMat()
+     resolution, so they agree. */
+  function lookup(x, y, z, nx, ny, nz) {
     const m = scene.terrainMat(x, y, z, nx, ny, nz);
-    if (typeof m === 'string') return [matColor(m), layerForKey(m)];
+    if (typeof m === 'string') return [matColor(m), layerForKey(m), baseOf(m)];
     if (m && typeof m === 'object') {
       const a = matColor(m.k);
       if (m.m && m.t > 0) {
         const b = matColor(m.m), t = Math.min(1, Math.max(0, m.t));
         const col = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-        return [col, layerForKey(t > 0.5 ? m.m : m.k)];
+        const eff = t > 0.5 ? m.m : m.k;
+        return [col, layerForKey(eff), baseOf(eff)];
       }
-      return [a, layerForKey(m.k)];
+      return [a, layerForKey(m.k), baseOf(m.k)];
     }
-    return [matColor('PLAIN'), layerForKey('PLAIN')];
+    return [matColor('PLAIN'), layerForKey('PLAIN'), 'PLAIN'];
   }
+  lookup.matColor = matColor;
+  lookup.layerForKey = layerForKey;
+  return lookup;
+}
+
+export function buildTerrainMesh(B, { scene }) {
+  const terrainColor = createTerrainLookup(scene);
 
   const X0 = SLICE_MIN[0] - SLICE_MARGIN, Z0 = SLICE_MIN[1] - SLICE_MARGIN;
   const W = N + 1;
