@@ -4,6 +4,7 @@
    no textures/UVs. All randomness comes from the caller-supplied rng stream. */
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
+import { LAYER } from '../../gen/meshBuilder.js';
 import { WALL, TOWER } from './slice.js';
 
 const clamp = C.clamp;
@@ -26,10 +27,10 @@ function face(B, a, b, c, d, col) {
   const len = Math.hypot(nx, ny, nz);
   if (!(len > 1e-9)) return;
   nx /= len; ny /= len; nz /= len;
-  const i0 = B.vert(a[0], a[1], a[2], nx, ny, nz, col[0], col[1], col[2]);
-  const i1 = B.vert(b[0], b[1], b[2], nx, ny, nz, col[0], col[1], col[2]);
-  const i2 = B.vert(c[0], c[1], c[2], nx, ny, nz, col[0], col[1], col[2]);
-  const i3 = B.vert(d[0], d[1], d[2], nx, ny, nz, col[0], col[1], col[2]);
+  const i0 = B.vert(a[0], a[1], a[2], nx, ny, nz, col[0], col[1], col[2], LAYER.MASONRY);
+  const i1 = B.vert(b[0], b[1], b[2], nx, ny, nz, col[0], col[1], col[2], LAYER.MASONRY);
+  const i2 = B.vert(c[0], c[1], c[2], nx, ny, nz, col[0], col[1], col[2], LAYER.MASONRY);
+  const i3 = B.vert(d[0], d[1], d[2], nx, ny, nz, col[0], col[1], col[2], LAYER.MASONRY);
   B.quad(i0, i1, i2, i3);
 }
 

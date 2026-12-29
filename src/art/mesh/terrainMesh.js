@@ -5,6 +5,7 @@
    through scene.mats to linear RGB. Deterministic: no RNG. */
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
+import { LAYER } from '../../gen/meshBuilder.js';
 import { SLICE_MIN, SLICE_MAX, SLICE_MARGIN } from './slice.js';
 
 const N = 80; // 80x80 cells -> ~0.5 m cells, 81x81 verts
@@ -24,18 +25,26 @@ export function buildTerrainMesh(B, { scene }) {
     matCache.set(key, c);
     return c;
   }
+  function layerForKey(key) {
+    const base = typeof key === 'string' ? key.split('@')[0] : '';
+    if (base === 'CLIFF' || base === 'STONE_DK') return LAYER.ROCK;
+    if (base === 'GROUND' || base === 'PLAIN' || base === 'PLAIN_DK') return LAYER.GRASS;
+    return LAYER.SOIL; // MUD, ROAD and anything else
+  }
+  /* Colour and layer from the same terrainMat() resolution, so they agree. */
   function terrainColor(x, y, z, nx, ny, nz) {
     const m = scene.terrainMat(x, y, z, nx, ny, nz);
-    if (typeof m === 'string') return matColor(m);
+    if (typeof m === 'string') return [matColor(m), layerForKey(m)];
     if (m && typeof m === 'object') {
       const a = matColor(m.k);
       if (m.m && m.t > 0) {
         const b = matColor(m.m), t = Math.min(1, Math.max(0, m.t));
-        return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        const col = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        return [col, layerForKey(t > 0.5 ? m.m : m.k)];
       }
-      return a;
+      return [a, layerForKey(m.k)];
     }
-    return matColor('PLAIN');
+    return [matColor('PLAIN'), layerForKey('PLAIN')];
   }
 
   const X0 = SLICE_MIN[0] - SLICE_MARGIN, Z0 = SLICE_MIN[1] - SLICE_MARGIN;
@@ -63,9 +72,9 @@ export function buildTerrainMesh(B, { scene }) {
       let nx = -gx, ny = 1, nz = -gz;
       const l = Math.hypot(nx, ny, nz) || 1;
       nx /= l; ny /= l; nz /= l;
-      const col = terrainColor(x, y, z, nx, ny, nz);
+      const [col, layer] = terrainColor(x, y, z, nx, ny, nz);
       ids[j * W + i] = B.vert(x, y, z, nx, ny, nz,
-        col[0] * ALBEDO_MEAN, col[1] * ALBEDO_MEAN, col[2] * ALBEDO_MEAN);
+        col[0] * ALBEDO_MEAN, col[1] * ALBEDO_MEAN, col[2] * ALBEDO_MEAN, layer);
     }
   }
   for (let j = 0; j < N; j++) {

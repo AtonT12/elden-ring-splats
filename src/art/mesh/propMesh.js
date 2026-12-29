@@ -20,6 +20,7 @@
 import { ROCK, TRUNK } from './slice.js';
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
+import { LAYER } from '../../gen/meshBuilder.js';
 
 const TAU = C.TAU;
 const clamp = C.clamp;
@@ -156,7 +157,7 @@ function buildBoulder(B, scene, rng) {
     else { const d = norm3(pos[i3] - centre[0], pos[i3 + 1] - centre[1], pos[i3 + 2] - centre[2]); nx = d[0]; ny = d[1]; nz = d[2]; }
     const g = grey[i];
     emit[i] = B.vert(pos[i3], pos[i3 + 1], pos[i3 + 2], nx, ny, nz,
-      clamp(g * 1.03, 0.30, 0.50) * ALBEDO_MEAN, g * ALBEDO_MEAN, clamp(g * 0.96, 0.30, 0.50) * ALBEDO_MEAN);
+      clamp(g * 1.03, 0.30, 0.50) * ALBEDO_MEAN, g * ALBEDO_MEAN, clamp(g * 0.96, 0.30, 0.50) * ALBEDO_MEAN, LAYER.ROCK);
   }
   /* The face lists index the icosphere, not the builder: translate them. */
   for (const f of faces) B.tri(emit[f[0]], emit[f[1]], emit[f[2]]);
@@ -199,7 +200,7 @@ function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
       const y = centres[i][1] + ny * radii[i];
       const z = centres[i][2] + nz * radii[i];
       const col = colourAt(x, y, z, nx, ny, nz);
-      row.push(B.vert(x, y, z, nx, ny, nz, col[0], col[1], col[2]));
+      row.push(B.vert(x, y, z, nx, ny, nz, col[0], col[1], col[2], LAYER.BARK));
     }
     ringIdx.push(row);
   }
@@ -213,7 +214,7 @@ function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
     const T = tangents[0];
     const c = [centres[0][0] - T[0] * 0.05, centres[0][1] - T[1] * 0.05, centres[0][2] - T[2] * 0.05];
     const col = colourAt(c[0], c[1], c[2], -T[0], -T[1], -T[2]);
-    const apex = B.vert(c[0], c[1], c[2], -T[0], -T[1], -T[2], col[0], col[1], col[2]);
+    const apex = B.vert(c[0], c[1], c[2], -T[0], -T[1], -T[2], col[0], col[1], col[2], LAYER.BARK);
     for (let j = 0; j < seg; j++) {
       const j1 = (j + 1) % seg;
       B.tri(ringIdx[0][j1], ringIdx[0][j], apex);
@@ -223,7 +224,7 @@ function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
     const T = tangents[rings - 1];
     const c = [centres[rings - 1][0] + T[0] * tipLen, centres[rings - 1][1] + T[1] * tipLen, centres[rings - 1][2] + T[2] * tipLen];
     const col = colourAt(c[0], c[1], c[2], T[0], T[1], T[2]);
-    const apex = B.vert(c[0], c[1], c[2], T[0], T[1], T[2], col[0], col[1], col[2]);
+    const apex = B.vert(c[0], c[1], c[2], T[0], T[1], T[2], col[0], col[1], col[2], LAYER.BARK);
     for (let j = 0; j < seg; j++) {
       const j1 = (j + 1) % seg;
       B.tri(ringIdx[rings - 1][j], ringIdx[rings - 1][j1], apex);

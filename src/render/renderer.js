@@ -17,6 +17,7 @@ import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.
 import { createSorter } from './splat/sort.js';
 import { createGBuffer } from './gbuffer/gbuffer.js';
 import { createWorldMesh } from './mesh/worldMesh.js';
+import { createMeshShadow } from './mesh/meshShadow.js';
 import { createPipeline } from './post/pipeline.js';
 import { createVelocity } from './post/velocity.js';
 import { createTAA } from './post/taa.js';
@@ -175,6 +176,8 @@ export async function init(canvas, opts = {}) {
      setMesh is the sole owner of this lifecycle (upload() must not touch it —
      the world mesh is scene-level, independent of the per-cloud splat state). */
   let worldMesh = null;
+  let meshShadow = null;
+  let lastShadowSun = null;
   /* M3.2 sun-transmittance volume (3D texture + its AABB). */
   const volumeSlot = createVolumeTexture();
   let volumeBounds = null;
@@ -350,6 +353,11 @@ export async function init(canvas, opts = {}) {
       try { worldMesh.dispose(); } catch (e) { /* optional */ }
       worldMesh = null;
     }
+    if (meshShadow) {
+      try { meshShadow.dispose(); } catch (e) { /* optional */ }
+      meshShadow = null;
+    }
+    lastShadowSun = null;
     R.mesh = null;
     R.meshScene = null;
     lastMeshData = null;
@@ -368,7 +376,8 @@ export async function init(canvas, opts = {}) {
     if (meshDataOrNull === lastMeshData) return R.mesh;
     dropWorldMesh();
     try {
-      worldMesh = createWorldMesh(meshDataOrNull);
+      meshShadow = createMeshShadow(renderer, meshDataOrNull);
+      worldMesh = createWorldMesh(meshDataOrNull, meshShadow);
       lastMeshData = meshDataOrNull;
       R.mesh = { hash: meshDataOrNull.hash };
       R.meshScene = worldMesh.scene;
@@ -768,6 +777,17 @@ export async function init(canvas, opts = {}) {
       uFarMaxPx.value = u.uMaxPx.value * LOD_FAR_SCALE;
       uFarDensity.value = (R.opts.dens ? R.density : 1.0) * LOD_FAR_SCALE;
       R._lod = { on: farCount > 0, far: farCount, near: R.count - farCount, dist: lodDist, scale: LOD_FAR_SCALE };
+    }
+    /* Directional shadow map (M3): re-render only when the mesh or the sun
+       direction changed, then the pipeline's opaque mesh pass samples it. */
+    if (meshShadow && worldMesh && R.skyP && R.skyP.sunDir) {
+      const sd = R.skyP.sunDir;
+      if (!lastShadowSun || lastShadowSun[0] !== sd[0] || lastShadowSun[1] !== sd[1] || lastShadowSun[2] !== sd[2]) {
+        try {
+          meshShadow.render(sd);
+          lastShadowSun = [sd[0], sd[1], sd[2]];
+        } catch (e) { /* shadow must never break a frame */ }
+      }
     }
     const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),

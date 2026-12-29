@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MESH_SCHEMA, meshRng, createMeshBuilder } from '../src/gen/meshBuilder.js';
+import { MESH_SCHEMA, LAYER, meshRng, createMeshBuilder } from '../src/gen/meshBuilder.js';
 import { buildLandsMesh } from '../src/art/mesh/landsMesh.js';
 import { build, sdf } from '../src/index.js';
 
@@ -39,16 +39,20 @@ test('the builder guards capacity and refuses writes after finish', () => {
 });
 
 test('the mesh hash is stable for equal input and moves when a vertex does', () => {
-  const make = (dy) => {
+  const make = (dy, layer) => {
     const B = createMeshBuilder(8, 12);
-    const a = B.vert(0, dy, 0, 0, 1, 0, 1, 1, 1);
-    const b = B.vert(1, 0, 0, 0, 1, 0, 1, 1, 1);
-    const c = B.vert(1, 0, 1, 0, 1, 0, 1, 1, 1);
+    const a = B.vert(0, dy, 0, 0, 1, 0, 1, 1, 1, layer);
+    const b = B.vert(1, 0, 0, 0, 1, 0, 1, 1, 1, layer);
+    const c = B.vert(1, 0, 1, 0, 1, 0, 1, 1, 1, layer);
     B.tri(a, b, c);
     return B.finish();
   };
   assert.equal(make(0).hash, make(0).hash);
   assert.notEqual(make(0).hash, make(0.01).hash);
+  assert.notEqual(make(0, LAYER.ROCK).hash, make(0, LAYER.BARK).hash);
+  assert.ok(make(0).layer instanceof Float32Array);
+  assert.equal(make(0).layer.length, make(0).vertexCount);
+  assert.deepEqual([...make(0, 2.4).layer], [2, 2, 2]);
   assert.match(make(0).hash, /^[0-9A-F]{8}$/);
   assert.equal(MESH_SCHEMA, 1);
 });
@@ -62,6 +66,16 @@ test('the lands slice mesh is deterministic and consistently wound', () => {
   assert.notEqual(a.hash, c.hash);
   assert.equal(a.vertexCount, 9495);
   assert.equal(a.indexCount, 46764);
+  assert.ok(a.layer instanceof Float32Array);
+  assert.equal(a.layer.length, a.vertexCount);
+  const seenLayers = new Set();
+  for (let i = 0; i < a.layer.length; i++) {
+    assert.ok(Number.isInteger(a.layer[i]) && a.layer[i] >= 0 && a.layer[i] <= 4, `layer ${i}: ${a.layer[i]}`);
+    seenLayers.add(a.layer[i]);
+  }
+  for (const id of [LAYER.ROCK, LAYER.SOIL, LAYER.GRASS, LAYER.MASONRY, LAYER.BARK]) {
+    assert.ok(seenLayers.has(id), `slice mesh missing layer ${id}`);
+  }
 
   for (let i = 0; i < a.position.length; i++) {
     assert.ok(Number.isFinite(a.position[i]), `pos ${i}`);
