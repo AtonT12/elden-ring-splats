@@ -14,29 +14,16 @@
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { LAYER } from '../../gen/meshBuilder.js';
-import { SLICE_MIN, SLICE_MAX, WALL, TOWER, ROCK, TRUNK } from './slice.js';
+import { SLICE_MIN, SLICE_MAX, sliceVolumes } from './slice.js';
 import { createTerrainLookup } from './terrainMesh.js';
 
 const TARGET = 12000;
 const MAX_ATTEMPTS = 140000;
-const M = 0.3; // prop-volume margin, same as the splat mask in main.js
-const GRASS_BASES = new Set(['GROUND', 'PLAIN', 'PLAIN_DK']);
 
-export function buildGrassMesh(B, { scene, rng }) {
-  const lookup = createTerrainLookup(scene);
-
-  /* Prop volumes, precomputed exactly as in main.js (ground taken at the
-     prop's own position). */
-  const wallY0 = Math.min(scene.ground(WALL.x0, WALL.z0), scene.ground(WALL.x1, WALL.z1)) - M;
-  const wallY1 = Math.max(scene.ground(WALL.x0, WALL.z0), scene.ground(WALL.x1, WALL.z1)) + WALL.height + M;
-  const wallZ0 = Math.min(WALL.z0, WALL.z1) - WALL.thick / 2 - M;
-  const wallZ1 = Math.max(WALL.z0, WALL.z1) + WALL.thick / 2 + M;
-  const towerG = scene.ground(TOWER.x, TOWER.z);
-  const towerR2 = (TOWER.radius + M) * (TOWER.radius + M);
-  const rockCy = scene.ground(ROCK.x, ROCK.z) + ROCK.radius * 0.5;
-  const rockR2 = (ROCK.radius + M) * (ROCK.radius + M);
-  const trunkG = scene.ground(TRUNK.x, TRUNK.z);
-  const trunkR2 = (TRUNK.radius + M) * (TRUNK.radius + M);
+export function buildGrassMesh(B, { scene, rng, lookup }) {
+  if (!lookup) lookup = createTerrainLookup(scene);
+  const vol = sliceVolumes(scene);
+  const wall = vol.wall, tower = vol.tower, rock = vol.rock, trunk = vol.trunk;
 
   const spanX = SLICE_MAX[0] - SLICE_MIN[0] - 1; // inset 0.5 m each side
   const spanZ = SLICE_MAX[1] - SLICE_MIN[1] - 1;
@@ -47,17 +34,16 @@ export function buildGrassMesh(B, { scene, rng }) {
     const z = SLICE_MIN[1] + 0.5 + rng() * spanZ;
     const y = scene.ground(x, z);
 
-    if (x >= WALL.x0 - M && x <= WALL.x1 + M && z >= wallZ0 && z <= wallZ1 &&
-        y >= wallY0 && y <= wallY1) continue;
-    const tdx = x - TOWER.x, tdz = z - TOWER.z;
-    if (tdx * tdx + tdz * tdz <= towerR2 && y >= towerG - M && y <= towerG + TOWER.height + M) continue;
-    const rdx = x - ROCK.x, rdy = y - rockCy, rdz = z - ROCK.z;
-    if (rdx * rdx + rdy * rdy + rdz * rdz <= rockR2) continue;
-    const kdx = x - TRUNK.x, kdz = z - TRUNK.z;
-    if (kdx * kdx + kdz * kdz <= trunkR2 && y >= trunkG - M && y <= trunkG + TRUNK.height + M) continue;
+    if (x >= wall.x0 && x <= wall.x1 && z >= wall.z0 && z <= wall.z1 && y >= wall.y0 && y <= wall.y1) continue;
+    const tdx = x - tower.x, tdz = z - tower.z;
+    if (tdx * tdx + tdz * tdz <= tower.r2 && y >= tower.y0 && y <= tower.y1) continue;
+    const rdx = x - rock.x, rdy = y - rock.cy, rdz = z - rock.z;
+    if (rdx * rdx + rdy * rdy + rdz * rdz <= rock.r2) continue;
+    const kdx = x - trunk.x, kdz = z - trunk.z;
+    if (kdx * kdx + kdz * kdz <= trunk.r2 && y >= trunk.y0 && y <= trunk.y1) continue;
 
-    const [col, , base] = lookup(x, y, z, 0, 1, 0);
-    if (!GRASS_BASES.has(base)) continue;
+    const [col, layer] = lookup(x, y, z, 0, 1, 0);
+    if (layer !== LAYER.GRASS) continue;
 
     const yaw = rng() * C.TAU;
     const ux = Math.cos(yaw), uz = Math.sin(yaw); // width direction U

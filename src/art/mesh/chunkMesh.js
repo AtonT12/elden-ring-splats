@@ -14,7 +14,9 @@ import { buildGrassMesh } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
 import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
 
-export const CHUNK = { size: 40, originX: -44, originZ: 6 }; // slice square = chunk (0,0)
+import { SLICE_MIN } from './slice.js';
+
+export const CHUNK = { size: 40, originX: SLICE_MIN[0], originZ: SLICE_MIN[1] }; // slice square = chunk (0,0)
 
 const HI_CELLS = 80; // 80x80 cells over 40 m (0.5 m cell; 81x81 = 6561 verts)
 const LO_CELLS = 40; // 40x40 cells over 40 m (1 m cell; 41x41 = 1681 verts)
@@ -87,7 +89,7 @@ export function buildLandsChunks({ scene, seed }) {
       buildArchMesh(B, { scene, rng });
       buildPropMesh(B, { scene, rng });
       const vegRng = meshRng(scene.id, seed, 'landsMesh/veg');
-      buildGrassMesh(B, { scene, rng: vegRng });
+      buildGrassMesh(B, { scene, rng: vegRng, lookup });
       buildFoliageMesh(B, { scene, rng: vegRng });
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }

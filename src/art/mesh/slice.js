@@ -23,3 +23,32 @@ export const TOWER = { x: -18, z: 32, radius: 1.6, height: 6.5 };
    volume stays a splat concern). */
 export const ROCK = { x: -28, z: 36, radius: 1.5 };
 export const TRUNK = { x: -20, z: 24, height: 5.0, radius: 0.35 };
+
+/* Prop volumes shared by the hybrid splat mask (main.js) and the grass
+   placement (grassMesh.js), so the two cannot drift. Ground is sampled along
+   the wall (not just its endpoints) so a dip under the wall is covered. */
+export function sliceVolumes(scene) {
+  const M = SLICE_MARGIN, g = scene.ground;
+  let gyMin = Infinity, gyMax = -Infinity;
+  for (let k = 0; k <= 8; k++) {
+    const t = k / 8;
+    const y = g(WALL.x0 + (WALL.x1 - WALL.x0) * t, WALL.z0 + (WALL.z1 - WALL.z0) * t);
+    if (y < gyMin) gyMin = y;
+    if (y > gyMax) gyMax = y;
+  }
+  const towerG = g(TOWER.x, TOWER.z), trunkG = g(TRUNK.x, TRUNK.z);
+  /* 1.35x radius on the boulder: displaced icosphere vertices can exceed the
+     nominal radius (measured +0.07 m on some seeds). */
+  const rockR = ROCK.radius * 1.35 + M, towerR = TOWER.radius + M, trunkR = TRUNK.radius + M;
+  return {
+    wall: {
+      x0: WALL.x0 - M, x1: WALL.x1 + M,
+      z0: Math.min(WALL.z0, WALL.z1) - WALL.thick / 2 - M,
+      z1: Math.max(WALL.z0, WALL.z1) + WALL.thick / 2 + M,
+      y0: gyMin - M, y1: gyMax + WALL.height + M
+    },
+    tower: { x: TOWER.x, z: TOWER.z, r: towerR, r2: towerR * towerR, y0: towerG - M, y1: towerG + TOWER.height + M },
+    rock: { x: ROCK.x, z: ROCK.z, r: rockR, cy: g(ROCK.x, ROCK.z) + ROCK.radius * 0.5, r2: rockR * rockR },
+    trunk: { x: TRUNK.x, z: TRUNK.z, r: trunkR, r2: trunkR * trunkR, y0: trunkG - M, y1: trunkG + TRUNK.height + M }
+  };
+}

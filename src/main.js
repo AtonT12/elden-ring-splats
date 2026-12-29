@@ -25,7 +25,8 @@ import { UI } from './ui/ui.js';
 import { MESH_SCHEMA } from './gen/meshBuilder.js';
 import { CHUNK, landChunkSlots, buildLandsChunks } from './art/mesh/chunkMesh.js';
 import { normalize } from './art/materials.js';
-import { WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
+import { terrainMaskClass } from './art/mesh/terrainMesh.js';
+import { SLICE_MARGIN, sliceVolumes } from './art/mesh/slice.js';
 import { ERD, CAELID } from './art/mesh/landmarks.js';
 
 var qp = new URLSearchParams(location.search);
@@ -576,16 +577,6 @@ function loadCloud(req, token) {
   };
   var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir };
   return runBuild(scene, req.seed, req.count, onProgress, bopts).then(function (cloud) {
-    /* Before the GPU bake: masked points then cost neither scatter nor bake.
-       A mask failure drops the mesh (unmasked cloud + mesh = double surface). */
-    if (mesh) {
-      try {
-        applyMeshMask(cloud, scene);
-      } catch (e) {
-        mesh = null;
-        try { UI.debug('mesh mask failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
-      }
-    }
     if (bakeMode === 'cpu') return { cloud: cloud, genMs: C.now() - t0, mesh: mesh };
     return gpuBakeFlow(scene, cloud, req, sunDir, onProgress, bakeMode === 'both').then(function (res) {
       return { cloud: res.cloud, genMs: C.now() - t0, mesh: mesh };
@@ -754,21 +745,19 @@ function fadeIn() {
   })();
 }
 
-/* Hybrid splat mask: hide every splat the chunk mesh replaces, so the same
-   surface is never drawn twice. Runs in loadCloud right after the CPU build
-   and before the GPU bake, so masked points cost neither scatter nor bake.
-   Terrain: inside any land-chunk square (plus a 0.3 m margin) AND a terrain
-   material AND on the ground surface. STONE_DK is shared with the castle
-   masonry, so it only counts when the normal faces up — that keeps the keep's
-   wall bases, which sit inside the slice, rendering.
-   Props: inside the wall box / tower cylinder / boulder sphere / trunk
-   cylinder from slice.js (+0.3 m margin), regardless of material, plus the
-   Caelid boulders / dead tree / ruined wall from landmarks.js (same style).
-   Erdtree: BARK/BARK_DK/GOLD splats inside the trunk or root volume (the
-   canopy/boughs stay splats), counted separately as `erd`.
-   The counts ride on the cloud so a cache hit can report them too. */
-var TERRAIN_MAT_BASE = ['GROUND', 'CLIFF', 'STONE_DK', 'PLAIN', 'PLAIN_DK', 'ROAD', 'MUD'];
-var TERRAIN_MAT_UPRIGHT_ONLY = 'STONE_DK';
+/* Hybrid splat mask: hide every splat the mesh replaces, so the same surface
+   is never drawn twice. Runs once per cloud after R.setMesh actually built
+   the mesh (a mesh that failed leaves the cloud untouched) and before upload;
+   applyCloud then compacts the zeroed points away.
+   Terrain: inside a land-chunk cell (plus the 0.3 m chunk margin) AND a
+   terrain material AND on the ground surface AND on land (coast-clipped quads
+   have no mesh standing in for them). Materials shared with architecture
+   (STONE_DK/STONE/BONE/PALE/RUST) only count when the splat faces up, so walls and
+   ribs stay splats.
+   Props: the slice wall/tower/boulder/tree volumes (shared with grassMesh via
+   sliceVolumes), the Caelid cluster, and the Erdtree trunk (height-dependent
+   radius mirroring the tapered mesh) + root skirt, bark materials only so the
+   canopy and boughs stay splats. The counts ride on the cloud for the cache. */
 var ERD_BARK_BASES = ['BARK', 'BARK_DK', 'GOLD'];
 function applyMeshMask(cloud, scene) {
   var table = normalize(scene.mats);
@@ -776,45 +765,54 @@ function applyMeshMask(cloud, scene) {
   var erdLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
+    lvl[table.list[ti].id] = terrainMaskClass(base);
     if (ERD_BARK_BASES.indexOf(base) >= 0) erdLvl[table.list[ti].id] = 1;
-    if (TERRAIN_MAT_BASE.indexOf(base) < 0) continue;
-    lvl[table.list[ti].id] = base === TERRAIN_MAT_UPRIGHT_ONLY ? 2 : 1;
   }
-  var M = 0.3;
-  /* Land-chunk keys for the coarse gate: a point whose ±M square touches no
-     land chunk can be neither terrain nor a prop (props live in the slice
-     chunk). Checked before any per-point ground() call, like the old
-     slice-square test. */
-  var chunkSet = new Set();
-  var slots = landChunkSlots(scene);
-  for (var s = 0; s < slots.length; s++) chunkSet.add(slots[s].key);
+  var M = SLICE_MARGIN;
   var ground = scene.ground;
-  /* Prop volumes use the ground at the prop's own position, so the per-point
-     loop only calls ground() for terrain candidates. */
-  var wallG = [ground(WALL.x0, WALL.z0), ground(WALL.x1, WALL.z1)];
-  var wallY0 = Math.min(wallG[0], wallG[1]) - M, wallY1 = Math.max(wallG[0], wallG[1]) + WALL.height + M;
-  var wallZ0 = Math.min(WALL.z0, WALL.z1) - WALL.thick / 2 - M;
-  var wallZ1 = Math.max(WALL.z0, WALL.z1) + WALL.thick / 2 + M;
-  var towerG = ground(TOWER.x, TOWER.z);
-  var towerR2 = (TOWER.radius + M) * (TOWER.radius + M);
-  var rockCy = ground(ROCK.x, ROCK.z) + ROCK.radius * 0.5;
-  var rockR2 = (ROCK.radius + M) * (ROCK.radius + M);
-  var trunkG = ground(TRUNK.x, TRUNK.z);
-  var trunkR2 = (TRUNK.radius + M) * (TRUNK.radius + M);
-  /* Erdtree volumes: ground once per call; trunk cylinder + root disc, both
-     bark-material only (canopy/boughs stay splats). The union bbox (root
-     spread sideways, trunk height up) cheap-rejects almost every point. */
+
+  /* Land chunks as a numeric grid: the per-point gate is two floors and an
+     array read instead of building a key string per cell. */
+  var slots = landChunkSlots(scene);
+  var minI = Infinity, maxI = -Infinity, minJ = Infinity, maxJ = -Infinity;
+  for (var s = 0; s < slots.length; s++) {
+    if (slots[s].i < minI) minI = slots[s].i;
+    if (slots[s].i > maxI) maxI = slots[s].i;
+    if (slots[s].j < minJ) minJ = slots[s].j;
+    if (slots[s].j > maxJ) maxJ = slots[s].j;
+  }
+  var gridH = maxJ - minJ + 1;
+  var cellGrid = new Uint8Array((maxI - minI + 1) * gridH);
+  for (s = 0; s < slots.length; s++) cellGrid[(slots[s].i - minI) * gridH + (slots[s].j - minJ)] = 1;
+
+  /* Slice prop volumes (slice.js, shared with grassMesh) + their union bbox. */
+  var sv = sliceVolumes(scene);
+  var wall = sv.wall, tower = sv.tower, rock = sv.rock, trunk = sv.trunk;
+  var spX0 = Math.min(wall.x0, tower.x - tower.r, rock.x - rock.r, trunk.x - trunk.r);
+  var spX1 = Math.max(wall.x1, tower.x + tower.r, rock.x + rock.r, trunk.x + trunk.r);
+  var spZ0 = Math.min(wall.z0, tower.z - tower.r, rock.z - rock.r, trunk.z - trunk.r);
+  var spZ1 = Math.max(wall.z1, tower.z + tower.r, rock.z + rock.r, trunk.z + trunk.r);
+  var spY0 = Math.min(wall.y0, tower.y0, rock.cy - rock.r, trunk.y0);
+  var spY1 = Math.max(wall.y1, tower.y1, rock.cy + rock.r, trunk.y1);
+
+  /* Erdtree: height-dependent trunk radius mirroring buildErdTreeMesh's shaft
+     (lerp 1.05R->0.55R, base flare, wobble + lean allowance) and the tip cone,
+     plus a root-skirt disc; bark materials only. */
   var erdGy = ground(ERD.x, ERD.z);
-  var erdTrunkR = ERD.radius * 1.35 + M, erdTrunkR2 = erdTrunkR * erdTrunkR;
-  var erdRootR = ERD.rootSpread + M, erdRootR2 = erdRootR * erdRootR;
-  var erdMaxR = Math.max(erdTrunkR, erdRootR);
-  var erdX0 = ERD.x - erdMaxR, erdX1 = ERD.x + erdMaxR;
-  var erdZ0 = ERD.z - erdMaxR, erdZ1 = ERD.z + erdMaxR;
-  var erdY0 = erdGy - 1.5;
-  var erdTrunkY1 = erdGy + ERD.height + M, erdRootY1 = erdGy + 2.4;
-  var erdY1 = Math.max(erdTrunkY1, erdRootY1);
-  /* Caelid cluster volumes (any material -> `props`, like the slice props):
-     grounds are taken at each prop's own position, once per call. */
+  var erdTip = ERD.radius * 0.55 * 0.8;
+  var erdRootR = ERD.rootSpread * 1.15 + M, erdRootR2 = erdRootR * erdRootR;
+  var erdY0 = erdGy - 1.5, erdY1 = erdGy + ERD.height + erdTip + M;
+  var erdX0 = ERD.x - erdRootR, erdX1 = ERD.x + erdRootR;
+  var erdZ0 = ERD.z - erdRootR, erdZ1 = ERD.z + erdRootR;
+  var erdTrunkR2 = function (y) {
+    var t = (y - erdGy) / ERD.height;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    var shaft = ERD.radius * (1.05 + (0.55 - 1.05) * Math.pow(t, 0.85)) * (1 + 0.20 * Math.exp(-6 * t)) * 1.06;
+    var r = shaft + 0.7 * t * t + 0.33 + M;
+    return r * r;
+  };
+
+  /* Caelid cluster volumes (any material -> `props`, like the slice props). */
   var caelidRocks = CAELID.rocks.map(function (r) {
     var rg = ground(r.x, r.z) + r.radius * 0.5;
     var rr = r.radius + M;
@@ -835,36 +833,34 @@ function applyMeshMask(cloud, scene) {
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
     var x = pos[i3], z = pos[i3 + 2];
-    /* Cells covering (x±M, z±M): at most 2 per axis since M << CHUNK.size. */
     var ci0 = Math.floor((x - M - CHUNK.originX) / CHUNK.size);
     var ci1 = Math.floor((x + M - CHUNK.originX) / CHUNK.size);
     var cj0 = Math.floor((z - M - CHUNK.originZ) / CHUNK.size);
     var cj1 = Math.floor((z + M - CHUNK.originZ) / CHUNK.size);
     var inChunk = false;
     for (var ci = ci0; ci <= ci1 && !inChunk; ci++) {
+      if (ci < minI || ci > maxI) continue;
       for (var cj = cj0; cj <= cj1; cj++) {
-        if (chunkSet.has(ci + ',' + cj)) { inChunk = true; break; }
+        if (cj >= minJ && cj <= maxJ && cellGrid[(ci - minI) * gridH + (cj - minJ)]) { inChunk = true; break; }
       }
     }
     if (!inChunk) continue;
     var y = pos[i3 + 1];
-    /* Erdtree: bark splats inside the trunk/root volumes (bbox first, then
-       the per-volume cylinder/disc tests; the shared y floor is erdY0). */
     if (x >= erdX0 && x <= erdX1 && z >= erdZ0 && z <= erdZ1 && y >= erdY0 && y <= erdY1 && erdLvl[mat[i]]) {
       var edx = x - ERD.x, edz = z - ERD.z;
       var ed2 = edx * edx + edz * edz;
-      if ((ed2 <= erdTrunkR2 && y <= erdTrunkY1) || (ed2 <= erdRootR2 && y <= erdRootY1)) {
+      if ((ed2 <= erdTrunkR2(y) && y <= erdY1 - M) || (ed2 <= erdRootR2 && y <= erdGy + 2.4)) {
         alp[i] = 0; counts.erd++; continue;
       }
     }
-    var inProps =
-      (x >= WALL.x0 - M && x <= WALL.x1 + M && z >= wallZ0 && z <= wallZ1 && y >= wallY0 && y <= wallY1) ||
-      ((x - TOWER.x) * (x - TOWER.x) + (z - TOWER.z) * (z - TOWER.z) <= towerR2 &&
-        y >= towerG - M && y <= towerG + TOWER.height + M) ||
-      ((x - ROCK.x) * (x - ROCK.x) + (y - rockCy) * (y - rockCy) + (z - ROCK.z) * (z - ROCK.z) <= rockR2) ||
-      ((x - TRUNK.x) * (x - TRUNK.x) + (z - TRUNK.z) * (z - TRUNK.z) <= trunkR2 &&
-        y >= trunkG - M && y <= trunkG + TRUNK.height + M);
-    /* Caelid cluster (any material), same style as the slice props above. */
+    var inProps = false;
+    if (x >= spX0 && x <= spX1 && z >= spZ0 && z <= spZ1 && y >= spY0 && y <= spY1) {
+      inProps =
+        (x >= wall.x0 && x <= wall.x1 && z >= wall.z0 && z <= wall.z1 && y >= wall.y0 && y <= wall.y1) ||
+        ((x - tower.x) * (x - tower.x) + (z - tower.z) * (z - tower.z) <= tower.r2 && y >= tower.y0 && y <= tower.y1) ||
+        ((x - rock.x) * (x - rock.x) + (y - rock.cy) * (y - rock.cy) + (z - rock.z) * (z - rock.z) <= rock.r2) ||
+        ((x - trunk.x) * (x - trunk.x) + (z - trunk.z) * (z - trunk.z) <= trunk.r2 && y >= trunk.y0 && y <= trunk.y1);
+    }
     if (!inProps) {
       for (var cri = 0; cri < caelidRocks.length && !inProps; cri++) {
         var crk = caelidRocks[cri];
@@ -883,6 +879,8 @@ function applyMeshMask(cloud, scene) {
     if (!m) continue;
     if (Math.abs(y - ground(x, z)) > 0.75) continue;
     if (m === 2 && nor[i3 + 1] <= 0.5) continue;
+    /* Coast-clipped quads leave no mesh over the sea: keep those splats. */
+    if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) continue;
     alp[i] = 0;
     counts.terrain++;
   }
@@ -901,7 +899,21 @@ async function applyCloud(result, req, first) {
   app.pending = buildQueue ? buildQueue.state.pending : null;
 
   R.applySky(scene, currentSunDir());
-  if (Q.repr === 'hybrid' && result.cloud && result.cloud.meshMask) compactCloud(result.cloud);
+  /* M-hybrid: build the GPU mesh first. Only a mesh that actually built may
+     mask/compact the cloud — a failed mesh leaves the pure-splat cloud whole. */
+  window.__app.mesh = null;
+  if (R.setMesh) {
+    try { R.setMesh(result.mesh || null); } catch (e) { /* setMesh never throws */ }
+    window.__app.mesh = R.mesh || null;
+  }
+  if (Q.repr === 'hybrid' && R.mesh && result.cloud) {
+    if (!result.cloud.meshMask) applyMeshMask(result.cloud, scene);
+    if (!result.cloud.meshCompacted) {
+      compactCloud(result.cloud);
+      result.cloud.meshCompacted = true;
+    }
+  }
+  window.__app.meshMask = (result.cloud && result.cloud.meshMask) || null;
   await R.upload(result.cloud, syncCam());
   if (R.setSunVolume) {
     try {
@@ -911,14 +923,6 @@ async function applyCloud(result, req, first) {
       try { UI.debug('sun volume failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
     }
   }
-  /* M-hybrid: mesh scene in front/behind the splats. The mesh was built (or
-     skipped) in loadCloud, so the cloud is only masked when a mesh exists. */
-  window.__app.mesh = null;
-  if (R.setMesh) {
-    try { R.setMesh(result.mesh || null); } catch (e) { /* setMesh never throws */ }
-    window.__app.mesh = R.mesh || null;
-  }
-  window.__app.meshMask = (result.cloud && result.cloud.meshMask) || null;
   cacheCloud(req, result.cloud);
   UI.setRealm(req.realm);
   UI.setSeed(req.seed);

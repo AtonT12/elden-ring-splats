@@ -26,7 +26,7 @@ const TAU = C.TAU;
 const clamp = C.clamp;
 const lerp = C.lerp;
 
-function norm3(x, y, z) {
+export function norm3(x, y, z) {
   const l = Math.hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 }

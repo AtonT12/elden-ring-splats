@@ -25,45 +25,27 @@ function makeGeometry(meshData) {
   geometry.setAttribute('position', new BufferAttribute(meshData.position, 3));
   geometry.setAttribute('normal', new BufferAttribute(meshData.normal, 3));
   geometry.setAttribute('color', new BufferAttribute(meshData.color, 3));
-  /* Parallel meshBuilder change carries per-vertex layer; zeros (ROCK) keep
-     older meshData building until it lands. */
-  const layerData = meshData.layer || new Float32Array(meshData.position.length / 3);
-  geometry.setAttribute('layer', new BufferAttribute(layerData, 1));
+  geometry.setAttribute('layer', new BufferAttribute(meshData.layer, 1));
   geometry.setIndex(new BufferAttribute(meshData.index, 1));
   geometry.computeBoundingSphere();
   return geometry;
 }
 
-/* Chunked payload ({hash, chunks:[{hi, lo, cx, cz, ...}]}) is the contract;
-   a bare meshData (or a raw chunks array) is wrapped as a single chunk so
-   legacy callers keep building. */
-function chunkList(payload) {
-  if (!payload) return [];
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload.chunks)) return payload.chunks;
-  if (payload.position) return [{ key: '0,0', hi: payload, lo: null, castShadow: true, cx: 0, cz: 0 }];
-  if (payload.hi) return [payload];
-  return [];
-}
-
-export function createWorldMesh(payload, shadow = null) {
+/* Chunked payload ({hash, chunks:[{hi, lo, cx, cz, ...}]}) from
+   buildLandsChunks is the only shape; every chunk carries hi (lo may be null
+   for feature chunks that always draw full detail). */
+export function createWorldMesh(payload, shadow) {
   const records = [];
   const geometries = [];
-  for (const chunk of chunkList(payload)) {
-    const hiData = chunk && (chunk.hi || (chunk.position ? chunk : null));
-    if (!hiData) continue;
-    const hiGeo = makeGeometry(hiData);
+  for (const chunk of payload.chunks) {
+    const hiGeo = makeGeometry(chunk.hi);
     geometries.push(hiGeo);
-    const loData = chunk.lo || null;
     let loGeo = null;
-    if (loData) {
-      loGeo = makeGeometry(loData);
+    if (chunk.lo) {
+      loGeo = makeGeometry(chunk.lo);
       geometries.push(loGeo);
     }
-    const bs = hiGeo.boundingSphere;
-    const cx = Number.isFinite(chunk.cx) ? chunk.cx : (bs ? bs.center.x : 0);
-    const cz = Number.isFinite(chunk.cz) ? chunk.cz : (bs ? bs.center.z : 0);
-    records.push({ mesh: null, hiGeo, loGeo, cx, cz });
+    records.push({ mesh: null, hiGeo, loGeo, cx: chunk.cx, cz: chunk.cz });
   }
 
   const uSunDir = uniform(new Vector3(0, 1, 0));
@@ -164,7 +146,7 @@ export function createWorldMesh(payload, shadow = null) {
         for (let dx = -1; dx <= 1; dx++) {
           const uvOff = suv.add(vec2(texel.mul(float(dx)), texel.mul(float(dy))));
           const stored = texture(shadow.texture, uvOff).r;
-          acc.addAssign(select(dN.greaterThan(stored.add(float(0.002))), float(0), float(1)));
+          acc.addAssign(select(dN.greaterThan(stored.add(float(0.0012))), float(0), float(1)));
         }
       }
       const inside = suv.x.greaterThanEqual(float(0)).and(suv.x.lessThanEqual(float(1)))
@@ -225,24 +207,21 @@ export function createWorldMesh(payload, shadow = null) {
   };
 
   /* Per-chunk LOD: hi within LOD_HI_DIST (horizontal) of the chunk centre,
-     lo beyond it; chunks without lo always keep hi. Only reassigns on change. */
+     lo beyond it; chunks without lo always keep hi. Returns true when any
+     mesh switched geometry, so the caller can refresh the G-buffer mirror
+     (it snapshots the geometries). */
   const updateLod = (cam) => {
-    if (!cam) return;
-    let px = 0, pz = 0;
-    if (cam.position && Number.isFinite(cam.position.x) && Number.isFinite(cam.position.z)) {
-      px = cam.position.x; pz = cam.position.z;
-    } else if (Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
-      px = cam.x; pz = cam.z;
-    } else {
-      return;
-    }
+    if (!cam || !cam.position) return false;
+    const px = cam.position.x, pz = cam.position.z;
     const hiDistSq = LOD_HI_DIST * LOD_HI_DIST;
+    let changed = false;
     for (const rec of records) {
       if (!rec.loGeo || !rec.mesh) continue;
       const dx = px - rec.cx, dz = pz - rec.cz;
       const chosen = (dx * dx + dz * dz < hiDistSq) ? rec.hiGeo : rec.loGeo;
-      if (rec.mesh.geometry !== chosen) rec.mesh.geometry = chosen;
+      if (rec.mesh.geometry !== chosen) { rec.mesh.geometry = chosen; changed = true; }
     }
+    return changed;
   };
 
   let disposed = false;

@@ -54,7 +54,7 @@ test('the mesh hash is stable for equal input and moves when a vertex does', () 
   assert.equal(make(0).layer.length, make(0).vertexCount);
   assert.deepEqual([...make(0, 2.4).layer], [2, 2, 2]);
   assert.match(make(0).hash, /^[0-9A-F]{8}$/);
-  assert.equal(MESH_SCHEMA, 1);
+  assert.equal(MESH_SCHEMA, 2);
 });
 
 /* Every triangle's geometric normal must agree with the stored vertex
@@ -103,7 +103,7 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
   const slice = a.chunks.find((x) => x.key === '0,0');
   assert.equal(slice.lo, null);
   assert.equal(slice.castShadow, true);
-  assert.equal(slice.hi.vertexCount, 71495);
+  assert.equal(slice.hi.vertexCount, 70349);
   assert.equal(slice.hi.indexCount, 150942);
   /* Feature chunks ('0,0' slice, '1,-1' Erdtree, '1,0' Caelid) draw at full
      detail and cast shadow; the other 7 keep a terrain lo plate. */
@@ -118,9 +118,10 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
     }
     assert.equal(chunk.castShadow, false, chunk.key);
     assert.ok(chunk.lo !== null, chunk.key);
-    assert.equal(chunk.hi.vertexCount, 6561, chunk.key);
+    /* Coast-clipped chunks only emit vertices their kept quads reference. */
+    assert.ok(chunk.hi.vertexCount > 0 && chunk.hi.vertexCount <= 6561, `${chunk.key} hi verts ${chunk.hi.vertexCount}`);
     assert.ok(chunk.hi.indexCount <= 38400, `${chunk.key} hi indices ${chunk.hi.indexCount}`);
-    assert.equal(chunk.lo.vertexCount, 1681, chunk.key);
+    assert.ok(chunk.lo.vertexCount > 0 && chunk.lo.vertexCount <= 1681, `${chunk.key} lo verts ${chunk.lo.vertexCount}`);
     assert.ok(chunk.lo.indexCount <= 9600, `${chunk.key} lo indices ${chunk.lo.indexCount}`);
   }
 

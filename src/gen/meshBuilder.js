@@ -3,7 +3,7 @@
    under 'mesh|…' and every buffer lives here. */
 import { C } from '../core/index.js';
 
-export const MESH_SCHEMA = 1;
+export const MESH_SCHEMA = 2;
 
 export const LAYER = { ROCK: 0, SOIL: 1, GRASS: 2, MASONRY: 3, BARK: 4 };
 

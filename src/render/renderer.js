@@ -377,14 +377,11 @@ export async function init(canvas, opts = {}) {
     if (meshDataOrNull === lastMeshData) return R.mesh;
     dropWorldMesh();
     try {
-      const payload = (meshDataOrNull && Array.isArray(meshDataOrNull.chunks))
-        ? meshDataOrNull
-        : { hash: meshDataOrNull.hash, chunks: [{ key: '0,0', hi: meshDataOrNull, lo: null, castShadow: true, cx: 0, cz: 0 }] };
-      const chunks = payload.chunks || [];
+      const chunks = meshDataOrNull.chunks;
       meshShadow = createMeshShadow(renderer, chunks);
-      worldMesh = createWorldMesh(payload, meshShadow);
+      worldMesh = createWorldMesh(meshDataOrNull, meshShadow);
       lastMeshData = meshDataOrNull;
-      R.mesh = { hash: payload.hash, chunks: chunks.length };
+      R.mesh = { hash: meshDataOrNull.hash, chunks: chunks.length };
       R.meshScene = worldMesh.scene;
       if (R.skyP) worldMesh.setLighting(R.skyP, R.scene);
       setGbufMesh(R.meshScene);
@@ -796,7 +793,9 @@ export async function init(canvas, opts = {}) {
     }
     /* Chunked world-mesh LOD (distance to each chunk centre); beauty mesh only. */
     if (worldMesh && worldMesh.updateLod) {
-      try { worldMesh.updateLod(cam); } catch (e) { /* LOD must never break a frame */ }
+      /* LOD swaps the beauty geometry per chunk; the G-buffer mirror snapshots
+         geometries, so it has to be rebuilt whenever a chunk switched. */
+      try { if (worldMesh.updateLod(cam)) setGbufMesh(R.meshScene); } catch (e) { /* LOD must never break a frame */ }
     }
     const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),

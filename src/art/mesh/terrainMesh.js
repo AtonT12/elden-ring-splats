@@ -37,10 +37,7 @@ export function createTerrainLookup(scene) {
     return typeof key === 'string' ? key.split('@')[0] : '';
   }
   function layerForKey(key) {
-    const base = baseOf(key);
-    if (base === 'CLIFF' || base === 'STONE_DK') return LAYER.ROCK;
-    if (base === 'GROUND' || base === 'PLAIN' || base === 'PLAIN_DK') return LAYER.GRASS;
-    return LAYER.SOIL; // MUD, ROAD and anything else
+    return layerOfBase(baseOf(key));
   }
   /* Colour, layer and effective base key from the same terrainMat()
      resolution, so they agree. */
@@ -59,9 +56,25 @@ export function createTerrainLookup(scene) {
     }
     return [matColor('PLAIN'), layerForKey('PLAIN'), 'PLAIN'];
   }
-  lookup.matColor = matColor;
-  lookup.layerForKey = layerForKey;
   return lookup;
+}
+
+function layerOfBase(base) {
+  if (base === 'CLIFF' || base === 'STONE_DK' || base === 'STONE') return LAYER.ROCK;
+  if (base === 'GROUND' || base === 'PLAIN' || base === 'PLAIN_DK') return LAYER.GRASS;
+  return LAYER.SOIL; // MUD, ROAD and anything else
+}
+
+/* Terrain material base -> mask class shared with the hybrid splat mask:
+     1 = ground-only key, 2 = also used by architecture/props (STONE_DK castle
+         masonry, STONE walls, the Caelid bone/ruin set) so it only counts when
+         the splat faces up, 0 = not a terrain key. */
+const TERRAIN_CLASS = {
+  GROUND: 1, CLIFF: 1, PLAIN: 1, PLAIN_DK: 1, ROAD: 1, MUD: 1, CRUST: 1, CHAR: 1, SOIL: 1,
+  STONE_DK: 2, STONE: 2, BONE: 2, PALE: 2, RUST: 2
+};
+export function terrainMaskClass(base) {
+  return TERRAIN_CLASS[base] || 0;
 }
 
 /* Terrain grid covering [x0, x0+size] x [z0, z0+size] exactly with `cells`
@@ -83,34 +96,56 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
     }
   }
 
-  const ids = new Array(W * W);
   const offLand = new Uint8Array(W * W);
   for (let j = 0; j < W; j++) {
     for (let i = 0; i < W; i++) {
       const x = X0 + i * dx, z = Z0 + j * dz;
-      const y = heights[j * W + i];
-      if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) {
-        offLand[j * W + i] = 1;
-      }
-      const gx = i === 0 ? (heights[j * W + 1] - y) / dx
-        : i === N ? (y - heights[j * W + N - 1]) / dx
-        : (heights[j * W + i + 1] - heights[j * W + i - 1]) / (2 * dx);
-      const gz = j === 0 ? (heights[W + i] - y) / dz
-        : j === N ? (y - heights[(N - 1) * W + i]) / dz
-        : (heights[(j + 1) * W + i] - heights[(j - 1) * W + i]) / (2 * dz);
-      let nx = -gx, ny = 1, nz = -gz;
-      const l = Math.hypot(nx, ny, nz) || 1;
-      nx /= l; ny /= l; nz /= l;
-      const [col, layer] = terrainColor(x, y, z, nx, ny, nz);
-      ids[j * W + i] = B.vert(x, y, z, nx, ny, nz,
-        col[0] * ALBEDO_MEAN, col[1] * ALBEDO_MEAN, col[2] * ALBEDO_MEAN, layer);
+      if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) offLand[j * W + i] = 1;
     }
   }
+  /* Kept quads + the vertices they actually reference: coast-clipped chunks
+     would otherwise upload (and hash) thousands of unused vertices. */
+  const keep = new Uint8Array(N * N);
+  const used = new Uint8Array(W * W);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const k00 = j * W + i, k01 = (j + 1) * W + i;
       const k11 = (j + 1) * W + i + 1, k10 = j * W + i + 1;
       if (offLand[k00] && offLand[k01] && offLand[k11] && offLand[k10]) continue;
+      keep[j * N + i] = 1;
+      used[k00] = used[k01] = used[k11] = used[k10] = 1;
+    }
+  }
+
+  const ids = new Array(W * W).fill(-1);
+  for (let j = 0; j < W; j++) {
+    for (let i = 0; i < W; i++) {
+      const k = j * W + i;
+      if (!used[k]) continue;
+      const x = X0 + i * dx, z = Z0 + j * dz;
+      const y = heights[k];
+      /* Central differences everywhere — at the chunk border sample the
+         neighbour chunk's world height too, so shared-edge normals agree
+         across chunk seams (one-sided differences made a shading seam). */
+      const xm = i === 0 ? scene.ground(x - dx, z) : heights[j * W + i - 1];
+      const xp = i === N ? scene.ground(x + dx, z) : heights[j * W + i + 1];
+      const zm = j === 0 ? scene.ground(x, z - dz) : heights[(j - 1) * W + i];
+      const zp = j === N ? scene.ground(x, z + dz) : heights[(j + 1) * W + i];
+      const gx = (xp - xm) / (2 * dx);
+      const gz = (zp - zm) / (2 * dz);
+      let nx = -gx, ny = 1, nz = -gz;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l; ny /= l; nz /= l;
+      const [col, layer] = terrainColor(x, y, z, nx, ny, nz);
+      ids[k] = B.vert(x, y, z, nx, ny, nz,
+        col[0] * ALBEDO_MEAN, col[1] * ALBEDO_MEAN, col[2] * ALBEDO_MEAN, layer);
+    }
+  }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      if (!keep[j * N + i]) continue;
+      const k00 = j * W + i, k01 = (j + 1) * W + i;
+      const k11 = (j + 1) * W + i + 1, k10 = j * W + i + 1;
       B.quad(ids[k00], ids[k01], ids[k11], ids[k10]); // CCW seen from +Y
     }
   }

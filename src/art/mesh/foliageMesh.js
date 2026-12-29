@@ -12,15 +12,13 @@ import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { LAYER } from '../../gen/meshBuilder.js';
 import { TRUNK } from './slice.js';
+import { norm3 } from './propMesh.js';
 
 const COUNT = 500;
 const LEAF_DARK = C.hexLin('#465c26'); // olive
 const LEAF_LIGHT = C.hexLin('#97a944'); // yellow-green
 
-function norm3(x, y, z) {
-  const l = Math.hypot(x, y, z) || 1;
-  return [x / l, y / l, z / l];
-}
+
 
 export function buildFoliageMesh(B, { scene, rng }) {
   const groundY = scene.ground(TRUNK.x, TRUNK.z);

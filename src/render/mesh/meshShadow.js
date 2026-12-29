@@ -19,37 +19,16 @@ import {
 } from 'three/tsl';
 import {
   Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3,
-  Matrix4, OrthographicCamera, RenderTarget, HalfFloatType, DoubleSide
+  Matrix4, OrthographicCamera, RenderTarget, HalfFloatType, DoubleSide, NearestFilter
 } from 'three/webgpu';
 
-/* chunks is the payload.chunks array; a bare meshData (legacy single-mesh
-   callers) counts as one shadow-casting chunk, a payload object unwraps. */
-function castChunkList(input) {
-  let list = null;
-  if (Array.isArray(input)) list = input;
-  else if (input && Array.isArray(input.chunks)) list = input.chunks;
-  else if (input && input.position) list = [{ hi: input, castShadow: true }];
-  else if (input && input.hi) list = [input];
-  else list = [];
-  const out = [];
-  for (const c of list) {
-    if (!c || c.castShadow !== true) continue;
-    const hiData = c.hi || (c.position ? c : null);
-    if (hiData) out.push(hiData);
-  }
-  return out;
-}
-
-export function createMeshShadow(renderer, chunks, opts = {}) {
-  /* Only castShadow chunks (the feature chunk) render into the map; the
-     terrain-only chunks would blow the frustum up and wreck texel density. */
-  const castMeshes = castChunkList(chunks);
-  /* Default resolution follows the caster count: several feature chunks
-     (slice + erdtree + caelid) span ~80 m, so 1024 texels would get coarse;
-     an explicit opts.size always wins. */
-  const size = (opts && Number.isFinite(opts.size) && opts.size > 0)
-    ? Math.max(1, Math.floor(opts.size))
-    : (castMeshes.length > 1 ? 2048 : 1024);
+/* chunks: the buildLandsChunks chunk list. Only the castShadow feature chunks
+   render into the map; the terrain-only chunks would blow the light frustum
+   up to the whole continent and wreck the texel density. More than one caster
+   spans ~80 m, so the map doubles to 2048 there (1024 for a lone caster). */
+export function createMeshShadow(renderer, chunks) {
+  const castMeshes = (chunks || []).filter((c) => c && c.castShadow === true && c.hi).map((c) => c.hi);
+  const size = castMeshes.length > 1 ? 2048 : 1024;
   const hasShadow = castMeshes.length > 0;
 
   /* Union of the casters' world-space AABBs (authored in world space), so the
@@ -122,6 +101,10 @@ export function createMeshShadow(renderer, chunks, opts = {}) {
   }
 
   const rt = new RenderTarget(size, size, { type: HalfFloatType, depthBuffer: true });
+  /* Nearest sampling: the PCF taps are texel-stepped by hand, and linear
+     filtering would blend the 1.0 clear texels into silhouettes. */
+  rt.texture.minFilter = NearestFilter;
+  rt.texture.magFilter = NearestFilter;
 
   const lightCam = new OrthographicCamera(-halfExtent, halfExtent, halfExtent, -halfExtent, 0.01, depthSpan);
   const _dir = new Vector3();
