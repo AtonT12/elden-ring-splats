@@ -128,7 +128,8 @@ try {
       if (info.shot !== shot) reasons.push(`shot ${info.shot} !== ${shot}`);
       if (!(info.accumK >= 16)) reasons.push(`accumK ${info.accumK} < 16`);
       if (REPR === 'hybrid') {
-        if (!info.mesh || !/^[0-9A-F]{8}$/.test(info.mesh.hash || '')) reasons.push(`bad mesh ${JSON.stringify(info.mesh)}`);
+        if (!info.mesh || !/^[0-9A-F]{8}$/.test(info.mesh.hash || '') ||
+            !Number.isInteger(info.mesh.chunks) || info.mesh.chunks <= 0) reasons.push(`bad mesh ${JSON.stringify(info.mesh)}`);
       } else if (info.mesh !== null) {
         reasons.push(`mesh should be null in splat mode (got ${JSON.stringify(info.mesh)})`);
       }
@@ -146,7 +147,7 @@ try {
     const ok = reasons.length === 0;
     if (!ok) failed++;
     console.log(ok
-      ? `PASS ${REPR} ${shot} hash=${info.hash} mesh=${info.mesh && info.mesh.hash ? info.mesh.hash : 'null'} accumK=${info.accumK} backend=${info.backend}`
+      ? `PASS ${REPR} ${shot} hash=${info.hash} mesh=${info.mesh ? info.mesh.hash + '/' + info.mesh.chunks + 'ch' : 'null'} accumK=${info.accumK} backend=${info.backend}`
       : `FAIL ${REPR} ${shot} ${reasons.join('; ')}`);
   }
 } finally {

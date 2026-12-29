@@ -23,9 +23,9 @@ import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
 import { UI } from './ui/ui.js';
 import { MESH_SCHEMA } from './gen/meshBuilder.js';
-import { buildLandsMesh } from './art/mesh/landsMesh.js';
+import { CHUNK, landChunkSlots, buildLandsChunks } from './art/mesh/chunkMesh.js';
 import { normalize } from './art/materials.js';
-import { SLICE_MIN, SLICE_MAX, SLICE_MARGIN, WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
+import { WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -534,7 +534,7 @@ var meshCache = { key: '', data: null };
 function loadMesh(req) {
   var key = [req.realm, req.seed, MESH_SCHEMA].join('|');
   if (meshCache.key === key && meshCache.data) return meshCache.data;
-  var data = buildLandsMesh({ scene: sdf.scenes[req.realm], seed: req.seed });
+  var data = buildLandsChunks({ scene: sdf.scenes[req.realm], seed: req.seed });
   meshCache = { key: key, data: data };
   return data;
 }
@@ -753,10 +753,10 @@ function fadeIn() {
   })();
 }
 
-/* Hybrid splat mask: hide every splat the slice mesh replaces, so the same
+/* Hybrid splat mask: hide every splat the chunk mesh replaces, so the same
    surface is never drawn twice. Runs in loadCloud right after the CPU build
    and before the GPU bake, so masked points cost neither scatter nor bake.
-   Terrain: inside the slice square (plus the mesh's own margin) AND a terrain
+   Terrain: inside any land-chunk square (plus a 0.3 m margin) AND a terrain
    material AND on the ground surface. STONE_DK is shared with the castle
    masonry, so it only counts when the normal faces up — that keeps the keep's
    wall bases, which sit inside the slice, rendering.
@@ -774,8 +774,13 @@ function applyMeshMask(cloud, scene) {
     lvl[table.list[ti].id] = base === TERRAIN_MAT_UPRIGHT_ONLY ? 2 : 1;
   }
   var M = 0.3;
-  var x0 = SLICE_MIN[0] - SLICE_MARGIN, x1 = SLICE_MAX[0] + SLICE_MARGIN;
-  var z0 = SLICE_MIN[1] - SLICE_MARGIN, z1 = SLICE_MAX[1] + SLICE_MARGIN;
+  /* Land-chunk keys for the coarse gate: a point whose ±M square touches no
+     land chunk can be neither terrain nor a prop (props live in the slice
+     chunk). Checked before any per-point ground() call, like the old
+     slice-square test. */
+  var chunkSet = new Set();
+  var slots = landChunkSlots(scene);
+  for (var s = 0; s < slots.length; s++) chunkSet.add(slots[s].key);
   var ground = scene.ground;
   /* Prop volumes use the ground at the prop's own position, so the per-point
      loop only calls ground() for terrain candidates. */
@@ -794,7 +799,18 @@ function applyMeshMask(cloud, scene) {
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
     var x = pos[i3], z = pos[i3 + 2];
-    if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+    /* Cells covering (x±M, z±M): at most 2 per axis since M << CHUNK.size. */
+    var ci0 = Math.floor((x - M - CHUNK.originX) / CHUNK.size);
+    var ci1 = Math.floor((x + M - CHUNK.originX) / CHUNK.size);
+    var cj0 = Math.floor((z - M - CHUNK.originZ) / CHUNK.size);
+    var cj1 = Math.floor((z + M - CHUNK.originZ) / CHUNK.size);
+    var inChunk = false;
+    for (var ci = ci0; ci <= ci1 && !inChunk; ci++) {
+      for (var cj = cj0; cj <= cj1; cj++) {
+        if (chunkSet.has(ci + ',' + cj)) { inChunk = true; break; }
+      }
+    }
+    if (!inChunk) continue;
     var y = pos[i3 + 1];
     var inProps =
       (x >= WALL.x0 - M && x <= WALL.x1 + M && z >= wallZ0 && z <= wallZ1 && y >= wallY0 && y <= wallY1) ||

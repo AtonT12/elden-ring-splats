@@ -22,44 +22,74 @@ import {
   Matrix4, OrthographicCamera, RenderTarget, HalfFloatType, DoubleSide
 } from 'three/webgpu';
 
-export function createMeshShadow(renderer, meshData, opts = {}) {
+/* chunks is the payload.chunks array; a bare meshData (legacy single-mesh
+   callers) counts as one shadow-casting chunk, a payload object unwraps. */
+function castChunkList(input) {
+  let list = null;
+  if (Array.isArray(input)) list = input;
+  else if (input && Array.isArray(input.chunks)) list = input.chunks;
+  else if (input && input.position) list = [{ hi: input, castShadow: true }];
+  else if (input && input.hi) list = [input];
+  else list = [];
+  const out = [];
+  for (const c of list) {
+    if (!c || c.castShadow !== true) continue;
+    const hiData = c.hi || (c.position ? c : null);
+    if (hiData) out.push(hiData);
+  }
+  return out;
+}
+
+export function createMeshShadow(renderer, chunks, opts = {}) {
   const size = (opts && Number.isFinite(opts.size) && opts.size > 0)
     ? Math.max(1, Math.floor(opts.size)) : 1024;
 
-  /* World-space AABB of the mesh (it is authored in world space), so the
-     light frustum and uDepthSpan are fixed for this mesh: span never changes
-     per render() call, only the light direction does. */
-  const pos = (meshData && meshData.position) || new Float32Array(0);
-  const count = (meshData && Number.isFinite(meshData.vertexCount))
-    ? Math.max(0, Math.min(meshData.vertexCount, Math.floor(pos.length / 3)))
-    : Math.floor(pos.length / 3);
+  /* Only castShadow chunks (the feature chunk) render into the map; the
+     terrain-only chunks would blow the frustum up and wreck texel density. */
+  const castMeshes = castChunkList(chunks);
+  const hasShadow = castMeshes.length > 0;
+
+  /* Union of the casters' world-space AABBs (authored in world space), so the
+     light frustum and uDepthSpan are fixed: span never changes per render()
+     call, only the light direction does. With no caster this stays at the
+     sane fallback (centre origin, radius 1) so the uniforms still compile
+     and out-of-range samples read as lit. */
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const i3 = i * 3;
-    const x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (z < minZ) minZ = z;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-    if (z > maxZ) maxZ = z;
+  let anyVertex = false;
+  const geometries = [];
+  for (const meshData of castMeshes) {
+    const pos = (meshData && meshData.position) || new Float32Array(0);
+    const count = (meshData && Number.isFinite(meshData.vertexCount))
+      ? Math.max(0, Math.min(meshData.vertexCount, Math.floor(pos.length / 3)))
+      : Math.floor(pos.length / 3);
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+      anyVertex = true;
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(pos, 3));
+    if (meshData && meshData.index && meshData.index.length) {
+      geometry.setIndex(new BufferAttribute(meshData.index, 1));
+    }
+    geometries.push(geometry);
   }
-  const centre = (count > 0 && Number.isFinite(minX))
+  const centre = (anyVertex && Number.isFinite(minX))
     ? new Vector3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
     : new Vector3(0, 0, 0);
-  const diag = (count > 0 && Number.isFinite(minX))
+  const diag = (anyVertex && Number.isFinite(minX))
     ? Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) : 0;
   let radius = 0.5 * diag;
   if (!(radius > 0) || !Number.isFinite(radius)) radius = 1;
   const depthSpan = 2 * radius + 4;
   const halfExtent = radius * 1.05;
-
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(pos, 3));
-  if (meshData && meshData.index && meshData.index.length) {
-    geometry.setIndex(new BufferAttribute(meshData.index, 1));
-  }
 
   const uMatrix = uniform(new Matrix4());
   const uOrigin = uniform(new Vector3());
@@ -81,10 +111,12 @@ export function createMeshShadow(renderer, meshData, opts = {}) {
   material.depthWrite = true;
   material.fog = false;
 
-  const mesh = new Mesh(geometry, material);
-  mesh.frustumCulled = false;
   const scene = new Scene();
-  scene.add(mesh);
+  for (const geometry of geometries) {
+    const mesh = new Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
 
   const rt = new RenderTarget(size, size, { type: HalfFloatType, depthBuffer: true });
 
@@ -129,6 +161,7 @@ export function createMeshShadow(renderer, meshData, opts = {}) {
   const render = (sunDir) => {
     if (disposed) return;
     updateLight(sunDir);
+    if (!hasShadow) return; /* nothing casts: uniforms stay sane, RT untouched */
     renderer.setRenderTarget(rt);
     /* Empty texels are farthest (1.0), so an uncovered sample never reads as
        an occluder at depth 0. */
@@ -145,7 +178,7 @@ export function createMeshShadow(renderer, meshData, opts = {}) {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    geometry.dispose();
+    for (const g of geometries) g.dispose();
     material.dispose();
     rt.dispose();
   };

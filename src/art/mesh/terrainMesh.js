@@ -1,14 +1,14 @@
-/* terrainMesh.js — indexed heightfield for the whole 40 m Limgrave slice.
-   Heights come straight from scene.ground (no lift, no added relief) so the
-   mesh coincides with the surrounding splat ground; colours come from the
-   scene's own terrain material function (worldTerrainMat for `lands`), mapped
-   through scene.mats to linear RGB. Deterministic: no RNG. */
+/* terrainMesh.js — indexed heightfield for one chunk square (see
+   chunkMesh.js). Heights come straight from scene.ground (no lift, no
+   added relief) so the mesh coincides with the surrounding splat ground;
+   colours come from the scene's own terrain material function
+   (worldTerrainMat for `lands`), mapped through scene.mats to linear RGB.
+   Deterministic: no RNG. Quads whose 4 corners are all off-land (past the
+   scene coast) are skipped, so a chunk at the coast does not hang a plate
+   over the abyss; their vertices stay in the buffer unused. */
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { LAYER } from '../../gen/meshBuilder.js';
-import { SLICE_MIN, SLICE_MAX, SLICE_MARGIN } from './slice.js';
-
-const N = 80; // 80x80 cells -> ~0.5 m cells, 81x81 verts
 
 /* Shared terrain-material lookup, used by the terrain mesh itself and by
    the vegetation builders (grass placement/colour). One closure per scene
@@ -64,13 +64,18 @@ export function createTerrainLookup(scene) {
   return lookup;
 }
 
-export function buildTerrainMesh(B, { scene }) {
-  const terrainColor = createTerrainLookup(scene);
+/* Terrain grid covering [x0, x0+size] x [z0, z0+size] exactly with `cells`
+   cells per side. Adjacent chunks therefore share boundary coordinates and
+   heights (scene.ground at the same world point), so the plates meet with
+   no cracks. `lookup` is an optional shared createTerrainLookup(scene). */
+export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
+  const terrainColor = lookup || createTerrainLookup(scene);
 
-  const X0 = SLICE_MIN[0] - SLICE_MARGIN, Z0 = SLICE_MIN[1] - SLICE_MARGIN;
+  const N = cells;
+  const X0 = x0, Z0 = z0;
   const W = N + 1;
-  const dx = (SLICE_MAX[0] - SLICE_MIN[0] + 2 * SLICE_MARGIN) / N;
-  const dz = (SLICE_MAX[1] - SLICE_MIN[1] + 2 * SLICE_MARGIN) / N;
+  const dx = size / N;
+  const dz = size / N;
   const heights = new Float32Array(W * W);
   for (let j = 0; j < W; j++) {
     for (let i = 0; i < W; i++) {
@@ -79,10 +84,14 @@ export function buildTerrainMesh(B, { scene }) {
   }
 
   const ids = new Array(W * W);
+  const offLand = new Uint8Array(W * W);
   for (let j = 0; j < W; j++) {
     for (let i = 0; i < W; i++) {
       const x = X0 + i * dx, z = Z0 + j * dz;
       const y = heights[j * W + i];
+      if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) {
+        offLand[j * W + i] = 1;
+      }
       const gx = i === 0 ? (heights[j * W + 1] - y) / dx
         : i === N ? (y - heights[j * W + N - 1]) / dx
         : (heights[j * W + i + 1] - heights[j * W + i - 1]) / (2 * dx);
@@ -99,11 +108,10 @@ export function buildTerrainMesh(B, { scene }) {
   }
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
-      const a = ids[j * W + i];
-      const b = ids[(j + 1) * W + i];
-      const c = ids[(j + 1) * W + i + 1];
-      const d = ids[j * W + i + 1];
-      B.quad(a, b, c, d); // CCW seen from +Y
+      const k00 = j * W + i, k01 = (j + 1) * W + i;
+      const k11 = (j + 1) * W + i + 1, k10 = j * W + i + 1;
+      if (offLand[k00] && offLand[k01] && offLand[k11] && offLand[k10]) continue;
+      B.quad(ids[k00], ids[k01], ids[k11], ids[k10]); // CCW seen from +Y
     }
   }
 }

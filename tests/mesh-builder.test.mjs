@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MESH_SCHEMA, LAYER, meshRng, createMeshBuilder } from '../src/gen/meshBuilder.js';
-import { buildLandsMesh } from '../src/art/mesh/landsMesh.js';
+import { CHUNK, landChunkSlots, buildLandsChunks } from '../src/art/mesh/chunkMesh.js';
 import { build, sdf } from '../src/index.js';
 
 function triNormal(p, a, b, c) {
@@ -57,46 +57,84 @@ test('the mesh hash is stable for equal input and moves when a vertex does', () 
   assert.equal(MESH_SCHEMA, 1);
 });
 
-test('the lands slice mesh is deterministic and consistently wound', () => {
-  const scene = sdf.scenes.lands;
-  const a = buildLandsMesh({ scene, seed: 'aster' });
-  const b = buildLandsMesh({ scene, seed: 'aster' });
-  const c = buildLandsMesh({ scene, seed: 'vesper' });
-  assert.equal(a.hash, b.hash);
-  assert.notEqual(a.hash, c.hash);
-  assert.equal(a.vertexCount, 71495);
-  assert.equal(a.indexCount, 157764);
-  assert.ok(a.layer instanceof Float32Array);
-  assert.equal(a.layer.length, a.vertexCount);
-  const seenLayers = new Set();
-  let grassVerts = 0;
-  for (let i = 0; i < a.layer.length; i++) {
-    assert.ok(Number.isInteger(a.layer[i]) && a.layer[i] >= 0 && a.layer[i] <= 4, `layer ${i}: ${a.layer[i]}`);
-    seenLayers.add(a.layer[i]);
-    if (a.layer[i] === LAYER.GRASS) grassVerts++;
-  }
-  assert.ok(grassVerts >= 15000, `slice mesh grass verts ${grassVerts}`);
-  for (const id of [LAYER.ROCK, LAYER.SOIL, LAYER.GRASS, LAYER.MASONRY, LAYER.BARK]) {
-    assert.ok(seenLayers.has(id), `slice mesh missing layer ${id}`);
-  }
-
-  for (let i = 0; i < a.position.length; i++) {
-    assert.ok(Number.isFinite(a.position[i]), `pos ${i}`);
-    assert.ok(Number.isFinite(a.normal[i]), `nor ${i}`);
-    assert.ok(Number.isFinite(a.color[i]), `col ${i}`);
-  }
-  /* Every triangle's geometric normal must agree with the stored vertex
-     normals: an inverted winding would be back-face culled in the renderer. */
-  for (let t = 0; t < a.indexCount; t += 3) {
-    const ia = a.index[t], ib = a.index[t + 1], ic = a.index[t + 2];
-    const n = triNormal(a.position, ia, ib, ic);
+/* Every triangle's geometric normal must agree with the stored vertex
+   normals: an inverted winding would be back-face culled in the renderer. */
+function assertWound(mesh, label) {
+  assert.ok(mesh.layer instanceof Float32Array, label);
+  assert.equal(mesh.layer.length, mesh.vertexCount, label);
+  for (let t = 0; t < mesh.indexCount; t += 3) {
+    const ia = mesh.index[t], ib = mesh.index[t + 1], ic = mesh.index[t + 2];
+    const n = triNormal(mesh.position, ia, ib, ic);
     const len = Math.hypot(n[0], n[1], n[2]);
-    assert.ok(len > 1e-9, `degenerate triangle ${t / 3}`);
+    assert.ok(len > 1e-9, `${label} degenerate triangle ${t / 3}`);
     let dot = 0;
     for (const i of [ia, ib, ic]) {
-      dot += (n[0] * a.normal[i * 3] + n[1] * a.normal[i * 3 + 1] + n[2] * a.normal[i * 3 + 2]) / len;
+      dot += (n[0] * mesh.normal[i * 3] + n[1] * mesh.normal[i * 3 + 1] + n[2] * mesh.normal[i * 3 + 2]) / len;
     }
-    assert.ok(dot > 0, `triangle ${t / 3} winds against its stored normals`);
+    assert.ok(dot > 0, `${label} triangle ${t / 3} winds against its stored normals`);
+  }
+}
+
+test('the lands chunks are deterministic, coast-clipped and consistently wound', () => {
+  const scene = sdf.scenes.lands;
+
+  const slots = landChunkSlots(scene);
+  assert.equal(slots.length, 10);
+  assert.ok(slots.some((s) => s.key === '0,0'));
+  assert.deepEqual(slots.map((s) => s.key).sort(), [
+    '-1,-1', '-1,0', '0,-1', '0,-2', '0,0', '1,-1', '1,-2', '1,0', '2,-1', '2,0'
+  ]);
+  for (const s of slots) {
+    assert.equal(s.x0, CHUNK.originX + s.i * CHUNK.size);
+    assert.equal(s.z0, CHUNK.originZ + s.j * CHUNK.size);
+    assert.equal(s.cx, s.x0 + CHUNK.size / 2);
+    assert.equal(s.cz, s.z0 + CHUNK.size / 2);
+    assert.equal(s.size, CHUNK.size);
+  }
+
+  const a = buildLandsChunks({ scene, seed: 'aster' });
+  const b = buildLandsChunks({ scene, seed: 'aster' });
+  const c = buildLandsChunks({ scene, seed: 'vesper' });
+  assert.match(a.hash, /^[0-9A-F]{8}$/);
+  assert.equal(a.hash, b.hash);
+  assert.deepEqual(a.chunks.map((x) => x.key), b.chunks.map((x) => x.key));
+  assert.notEqual(a.hash, c.hash);
+
+  const slice = a.chunks.find((x) => x.key === '0,0');
+  assert.equal(slice.lo, null);
+  assert.equal(slice.castShadow, true);
+  assert.equal(slice.hi.vertexCount, 71495);
+  assert.equal(slice.hi.indexCount, 150942);
+  for (const chunk of a.chunks) {
+    if (chunk.key === '0,0') continue;
+    assert.equal(chunk.castShadow, false, chunk.key);
+    assert.equal(chunk.hi.vertexCount, 6561, chunk.key);
+    assert.ok(chunk.hi.indexCount <= 38400, `${chunk.key} hi indices ${chunk.hi.indexCount}`);
+    assert.equal(chunk.lo.vertexCount, 1681, chunk.key);
+    assert.ok(chunk.lo.indexCount <= 9600, `${chunk.key} lo indices ${chunk.lo.indexCount}`);
+  }
+
+  const seenLayers = new Set();
+  const meshes = [];
+  for (const chunk of a.chunks) {
+    meshes.push([chunk.key + ' hi', chunk.hi]);
+    if (chunk.lo) meshes.push([chunk.key + ' lo', chunk.lo]);
+  }
+  for (const [label, mesh] of meshes) {
+    assertWound(mesh, label);
+    for (let i = 0; i < mesh.layer.length; i++) {
+      assert.ok(Number.isInteger(mesh.layer[i]) && mesh.layer[i] >= 0 && mesh.layer[i] <= 4,
+        `${label} layer ${i}: ${mesh.layer[i]}`);
+      seenLayers.add(mesh.layer[i]);
+    }
+    for (let i = 0; i < mesh.position.length; i++) {
+      assert.ok(Number.isFinite(mesh.position[i]), `${label} pos ${i}`);
+      assert.ok(Number.isFinite(mesh.normal[i]), `${label} nor ${i}`);
+      assert.ok(Number.isFinite(mesh.color[i]), `${label} col ${i}`);
+    }
+  }
+  for (const id of [LAYER.ROCK, LAYER.SOIL, LAYER.GRASS, LAYER.MASONRY, LAYER.BARK]) {
+    assert.ok(seenLayers.has(id), `chunks missing layer ${id}`);
   }
 });
 

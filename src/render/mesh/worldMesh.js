@@ -17,7 +17,10 @@ import { LIGHT } from '../../gen/bakeTerms.js';
 import { noise2Node } from '../../gen/bakeGPU.js';
 import { LAYER } from '../../gen/meshBuilder.js';
 
-export function createWorldMesh(meshData, shadow = null) {
+/* Horizontal camera distance (m) below which a chunk draws its hi geometry. */
+const LOD_HI_DIST = 60;
+
+function makeGeometry(meshData) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(meshData.position, 3));
   geometry.setAttribute('normal', new BufferAttribute(meshData.normal, 3));
@@ -28,6 +31,40 @@ export function createWorldMesh(meshData, shadow = null) {
   geometry.setAttribute('layer', new BufferAttribute(layerData, 1));
   geometry.setIndex(new BufferAttribute(meshData.index, 1));
   geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/* Chunked payload ({hash, chunks:[{hi, lo, cx, cz, ...}]}) is the contract;
+   a bare meshData (or a raw chunks array) is wrapped as a single chunk so
+   legacy callers keep building. */
+function chunkList(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.chunks)) return payload.chunks;
+  if (payload.position) return [{ key: '0,0', hi: payload, lo: null, castShadow: true, cx: 0, cz: 0 }];
+  if (payload.hi) return [payload];
+  return [];
+}
+
+export function createWorldMesh(payload, shadow = null) {
+  const records = [];
+  const geometries = [];
+  for (const chunk of chunkList(payload)) {
+    const hiData = chunk && (chunk.hi || (chunk.position ? chunk : null));
+    if (!hiData) continue;
+    const hiGeo = makeGeometry(hiData);
+    geometries.push(hiGeo);
+    const loData = chunk.lo || null;
+    let loGeo = null;
+    if (loData) {
+      loGeo = makeGeometry(loData);
+      geometries.push(loGeo);
+    }
+    const bs = hiGeo.boundingSphere;
+    const cx = Number.isFinite(chunk.cx) ? chunk.cx : (bs ? bs.center.x : 0);
+    const cz = Number.isFinite(chunk.cz) ? chunk.cz : (bs ? bs.center.z : 0);
+    records.push({ mesh: null, hiGeo, loGeo, cx, cz });
+  }
 
   const uSunDir = uniform(new Vector3(0, 1, 0));
   const uSunCol = uniform(new Vector3(1, 1, 1));
@@ -166,11 +203,13 @@ export function createWorldMesh(meshData, shadow = null) {
   material.depthWrite = true;
   material.fog = false;
 
-  const mesh = new Mesh(geometry, material);
-  mesh.frustumCulled = true;
-
   const scene = new Scene();
-  scene.add(mesh);
+  for (const rec of records) {
+    const mesh = new Mesh(rec.hiGeo, material);
+    mesh.frustumCulled = true;
+    rec.mesh = mesh;
+    scene.add(mesh);
+  }
 
   const setLighting = (skyP, scene) => {
     if (!skyP) return;
@@ -185,13 +224,34 @@ export function createWorldMesh(meshData, shadow = null) {
     uAmbient.value.set(amb[0], amb[1], amb[2]);
   };
 
+  /* Per-chunk LOD: hi within LOD_HI_DIST (horizontal) of the chunk centre,
+     lo beyond it; chunks without lo always keep hi. Only reassigns on change. */
+  const updateLod = (cam) => {
+    if (!cam) return;
+    let px = 0, pz = 0;
+    if (cam.position && Number.isFinite(cam.position.x) && Number.isFinite(cam.position.z)) {
+      px = cam.position.x; pz = cam.position.z;
+    } else if (Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
+      px = cam.x; pz = cam.z;
+    } else {
+      return;
+    }
+    const hiDistSq = LOD_HI_DIST * LOD_HI_DIST;
+    for (const rec of records) {
+      if (!rec.loGeo || !rec.mesh) continue;
+      const dx = px - rec.cx, dz = pz - rec.cz;
+      const chosen = (dx * dx + dz * dz < hiDistSq) ? rec.hiGeo : rec.loGeo;
+      if (rec.mesh.geometry !== chosen) rec.mesh.geometry = chosen;
+    }
+  };
+
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    geometry.dispose();
+    for (const g of geometries) g.dispose();
     material.dispose();
   };
 
-  return { scene, setLighting, dispose };
+  return { scene, setLighting, updateLod, dispose };
 }

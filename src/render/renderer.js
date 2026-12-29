@@ -340,10 +340,11 @@ export async function init(canvas, opts = {}) {
     if (worldMesh && worldMesh.setLighting) worldMesh.setLighting(R.skyP, scene);
   };
 
-  /* Hybrid mesh+splat facade: setMesh(meshData) builds/replaces the opaque
-     world mesh, setMesh(null) drops it and returns to the pure-splat path.
-     Never throws into the frame loop. R.mesh is {hash} or null; R.meshScene
-     is the world mesh's scene (or null). */
+  /* Hybrid mesh+splat facade: setMesh(payload) builds/replaces the opaque
+     chunked world mesh, setMesh(null) drops it and returns to the pure-splat
+     path. A legacy single meshData (no .chunks) is wrapped as one chunk.
+     Never throws into the frame loop. R.mesh is {hash, chunks} or null;
+     R.meshScene is the world mesh's scene (or null). */
   let lastMeshData = null;
   const setGbufMesh = (scene) => {
     if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(scene);
@@ -376,10 +377,14 @@ export async function init(canvas, opts = {}) {
     if (meshDataOrNull === lastMeshData) return R.mesh;
     dropWorldMesh();
     try {
-      meshShadow = createMeshShadow(renderer, meshDataOrNull);
-      worldMesh = createWorldMesh(meshDataOrNull, meshShadow);
+      const payload = (meshDataOrNull && Array.isArray(meshDataOrNull.chunks))
+        ? meshDataOrNull
+        : { hash: meshDataOrNull.hash, chunks: [{ key: '0,0', hi: meshDataOrNull, lo: null, castShadow: true, cx: 0, cz: 0 }] };
+      const chunks = payload.chunks || [];
+      meshShadow = createMeshShadow(renderer, chunks);
+      worldMesh = createWorldMesh(payload, meshShadow);
       lastMeshData = meshDataOrNull;
-      R.mesh = { hash: meshDataOrNull.hash };
+      R.mesh = { hash: payload.hash, chunks: chunks.length };
       R.meshScene = worldMesh.scene;
       if (R.skyP) worldMesh.setLighting(R.skyP, R.scene);
       setGbufMesh(R.meshScene);
@@ -788,6 +793,10 @@ export async function init(canvas, opts = {}) {
           lastShadowSun = [sd[0], sd[1], sd[2]];
         } catch (e) { /* shadow must never break a frame */ }
       }
+    }
+    /* Chunked world-mesh LOD (distance to each chunk centre); beauty mesh only. */
+    if (worldMesh && worldMesh.updateLod) {
+      try { worldMesh.updateLod(cam); } catch (e) { /* LOD must never break a frame */ }
     }
     const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
