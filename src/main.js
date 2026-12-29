@@ -907,8 +907,15 @@ async function applyCloud(result, req, first) {
     window.__app.mesh = R.mesh || null;
   }
   if (Q.repr === 'hybrid' && R.mesh && result.cloud) {
-    if (!result.cloud.meshMask) applyMeshMask(result.cloud, scene);
-    if (!result.cloud.meshCompacted) {
+    if (!result.cloud.meshMask) {
+      try {
+        applyMeshMask(result.cloud, scene);
+      } catch (e) {
+        /* A mask failure must never fail the whole build. */
+        try { UI.debug('mesh mask failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+      }
+    }
+    if (result.cloud.meshMask && !result.cloud.meshCompacted) {
       compactCloud(result.cloud);
       result.cloud.meshCompacted = true;
     }

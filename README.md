@@ -34,7 +34,7 @@ Screenshots above are captures from the current branch
 (`?realm=lands&shot=overview|erdtree|limgrave|caelid&seed=aster&count=600000&freeze=1&quality=3`
 at 1600×900, 600k hash `96D71BBE`). The 150k determinism baseline is `baselines/hash.json`.
 
-The continent is still one generated cloud: there is no streaming, first-person mode or chunked asset pipeline — bounds, zones, anchors, shots and the procedural generators remain reusable for that route.
+The continent is still one generated cloud for the default `?repr=splat` mode: there is no streaming or first-person mode — `?repr=hybrid` adds the opt-in chunked mesh path described below.
 
 ## Look and lowland pass
 
@@ -46,6 +46,20 @@ A beautification pass over the same three realms, same style, same scale, same r
 - **Materials**: grazing-angle rim is now weighted by `(1 - roughness)` — unweighted it fired on every ground splat and, being additive and albedo-independent, swamped the terrain's own colour. Brick-seam detail fades out with depth (it aliased into a halftone dot grid past ~30 units). Stone/roof/bark radii were raised so the surfel lattice closes at the default 600k. Ground normal jitter was halved (it was feeding the rim and reading as pink speckle).
 - **GPU bake AO**: the continent's span forces the bake field to res 1.0, and at that coarseness a ground point reads its own surface as an occluder — the plain rendered at ~7% of its albedo on the default GPU bake (CPU: `207,171,106` vs GPU: `51,43,40` at the same pixel). `lands.aoAmt = 0.40` eases it without touching the field resolution.
 - **Lowland content**: the plain between the realms was bare turf with a road on it. It now carries a waystone at the three-way fork, a lake with a wandering shoreline in the southern foreground, a ruined chapel (SW) and a walled graveyard (SE), a nine-stone ring (NE), nine golden saplings, three pine copses, and boulder fields with road-verge cairns. Every element hangs off the road network, nothing sits on a road or inside a realm, and every material is reused from a realm so the table stays at 58 entries.
+
+## Hybrid mesh + splats (`?repr=hybrid`)
+
+`?repr=splat` (the default) is unchanged. `?repr=hybrid` moves the static world onto an opaque mesh and keeps the splats for what they are good at:
+
+- **Chunked terrain**: 10 land chunks of 40 m anchored at the Limgrave slice, chosen by the scene coast and coast-clipped so no plate hangs over the abyss; 0.5 m `hi` / 1 m `lo` terrain grids per chunk with per-chunk distance LOD (60 m), frustum culling and boundary vertices shared by construction, central-difference normals across seams.
+- **Landmarks**: the Limgrave 40 m slice (ruined wall + round tower, boulder, living tree with foliage, 12 000 grass blades), the Erdtree trunk + buttress roots (canopy and boughs stay splats), and a Caelid cluster (boulders, dead tree, ruined wall). Parametric, deterministic, own `mesh|…` RNG stream; `MESH_SCHEMA` 2; per-chunk and aggregate 8-hex mesh hash; the cloud RNG, baselines and old realm scenes are untouched.
+- **Material**: one `NodeMaterial` for every chunk — world-space triplanar detail per vertex layer (rock / soil / grass / masonry / bark), brick seams / strata / bark striation in both albedo and a finite-difference detail normal, matte GGX specular, distance-faded detail; lit with the splat bake's own `LIGHT` balance and `ALBEDO_MEAN` so the mesh sits at the splat world's exposure.
+- **Shadow**: manual light-space orthographic depth map (the feature chunks rendered from the sun into a 1024/2048 HalfFloat RT, nearest-sampled, 3×3 PCF, normal offset), re-rendered only when the sun or mesh changes.
+- **Composition**: the opaque mesh draws into the splat target before the transparent splats (which depth-test against it), writes view normal / depth / rough / metal into the G-buffer so GTAO, volumetric fog, TAA, DOF and SSGI/SSR see it, and outputs alpha 1 so the composite treats it as full cover.
+- **Splat cleanup in hybrid**: splats the mesh replaces (terrain materials inside land chunks, slice/Caelid/Erdtree volumes) are masked and `compactCloud` drops the zeroed points before upload — the hybrid cloud is genuinely smaller (150k → ~91k on the overview).
+- **Caveats**: the mesh terrain is flat PBR without the splat bake's weathering/AO; the coastline is clipped at the mesh grid (jagged edge); splat canopies still cast only baked shadow; the Limgrave keep, the Caelid hero tree and the remaining scenery stay splats.
+
+Captures: `node tests/visual/hybrid-capture.mjs --repr=hybrid --cam=shot|eye|mid --shots=overview,limgrave,erdtree,caelid --count=150000 --quality=3 --bake=cpu` (or `--repr=splat` for the A/B). Tests: `node --test tests/mesh-builder.test.mjs tests/pack.test.mjs`.
 
 ## Run
 
