@@ -15,26 +15,15 @@
      [--shots limgrave] [--count 150000] [--quality 2] [--out artifacts/hybrid]
      [--seed aster] [--timeout 300000] [--bake cpu|gpu|both] [--cam shot|eye|mid] */
 import fs from 'node:fs';
-import { startServer, launch, openPage, waitReady } from './lib.mjs';
-import { DEV_CAMS } from '../../src/art/mesh/slice.js';
+import { startServer, launch, openPage, waitReady, parseArgs } from './lib.mjs';
 
-/* Supports --key=value and --key value. */
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) continue;
-    const eq = a.indexOf('=');
-    if (eq >= 0) {
-      out[a.slice(2, eq)] = a.slice(eq + 1);
-    } else {
-      const k = a.slice(2);
-      if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
-      else out[k] = '1';
-    }
-  }
-  return out;
-}
+/* Dev cameras for the slice: eye position + look-at target, world space; the
+   y values are resolved against the scene ground in the page. Harness-only,
+   so they stay out of the production bundle. */
+const DEV_CAMS = {
+  eye: { eye: [-12, 1.7, 40], target: [-24, 2.0, 31] },
+  mid: { eye: [-10, 8, 40], target: [-26, 1, 30] }
+};
 const args = parseArgs(process.argv.slice(2));
 const REPR = args.repr || 'hybrid';
 const COUNT = Number(args.count || 150000);

@@ -25,7 +25,7 @@ import { UI } from './ui/ui.js';
 import { MESH_SCHEMA } from './gen/meshBuilder.js';
 import { buildLandsMesh } from './art/mesh/landsMesh.js';
 import { normalize } from './art/materials.js';
-import { SLICE_MIN, SLICE_MAX, WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
+import { SLICE_MIN, SLICE_MAX, SLICE_MARGIN, WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -516,9 +516,7 @@ function cacheKey(realm, seed, count) {
   // clearing is needed beyond the mode-switch clear below.
   var sun = currentSunDir();
   var sunKey = sun ? sun.map(function (v) { return Math.round(v * 1000) / 1000; }).join(',') : '';
-  /* repr is cloud content too: the hybrid cloud is masked (see
-     applyMeshMask), so it must never be served to splat mode or vice versa. */
-  return [realm, seed, count, app.bakePref || 'gpu', sunKey, Q.repr].join('|');
+  return [realm, seed, count, app.bakePref || 'gpu', sunKey].join('|');
 }
 
 function cacheCloud(req, cloud) {
@@ -536,16 +534,30 @@ var meshCache = { key: '', data: null };
 function loadMesh(req) {
   var key = [req.realm, req.seed, MESH_SCHEMA].join('|');
   if (meshCache.key === key && meshCache.data) return meshCache.data;
-  var data = buildLandsMesh({ scene: sdf.scenes[req.realm], seed: req.seed, count: req.count });
+  var data = buildLandsMesh({ scene: sdf.scenes[req.realm], seed: req.seed });
   meshCache = { key: key, data: data };
   return data;
+}
+/* Never let a mesh failure break a build: hybrid simply degrades to splats. */
+function safeMesh(req) {
+  if (Q.repr !== 'hybrid') return null;
+  try {
+    return loadMesh(req);
+  } catch (e) {
+    try { UI.debug('mesh build failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+    return null;
+  }
 }
 
 function loadCloud(req, token) {
   var key = cacheKey(req.realm, req.seed, req.count);
-  if (app.cache[key]) return Promise.resolve({ cloud: app.cache[key], genMs: 0 });
-
   var scene = sdf.scenes[req.realm];
+  /* Hybrid: build the slice mesh first. Only a mesh that actually built may
+     mask the cloud — masking first would leave permanent holes if the mesh
+     then failed. */
+  var mesh = safeMesh(req);
+  if (app.cache[key]) return Promise.resolve({ cloud: app.cache[key], genMs: 0, mesh: mesh });
+
   var t0 = C.now();
   var sunDir = currentSunDir();
   var bakeMode = app.bakePref || 'gpu';
@@ -563,9 +575,19 @@ function loadCloud(req, token) {
   };
   var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir };
   return runBuild(scene, req.seed, req.count, onProgress, bopts).then(function (cloud) {
-    if (bakeMode === 'cpu') return { cloud: cloud, genMs: C.now() - t0 };
+    /* Before the GPU bake: masked points then cost neither scatter nor bake.
+       A mask failure drops the mesh (unmasked cloud + mesh = double surface). */
+    if (mesh) {
+      try {
+        applyMeshMask(cloud, scene);
+      } catch (e) {
+        mesh = null;
+        try { UI.debug('mesh mask failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+      }
+    }
+    if (bakeMode === 'cpu') return { cloud: cloud, genMs: C.now() - t0, mesh: mesh };
     return gpuBakeFlow(scene, cloud, req, sunDir, onProgress, bakeMode === 'both').then(function (res) {
-      return { cloud: res.cloud, genMs: C.now() - t0 };
+      return { cloud: res.cloud, genMs: C.now() - t0, mesh: mesh };
     });
   });
 }
@@ -732,53 +754,64 @@ function fadeIn() {
 }
 
 /* Hybrid splat mask: hide every splat the slice mesh replaces, so the same
-   surface is never drawn twice. Runs in applyCloud after the bake (the GPU
-   bake in loadCloud saw the unmasked density) and immediately before upload.
-   Terrain: inside the slice square AND a ground/terrain material (the keys
-   the lands `ground`/`skirt` emitters + worldTerrainMat/worldCliffMat and the
-   regional `path` emitters can emit) AND on the ground surface — the y guard
-   keeps architecture that shares STONE_DK (castle keep/walls) rendering.
+   surface is never drawn twice. Runs in loadCloud right after the CPU build
+   and before the GPU bake, so masked points cost neither scatter nor bake.
+   Terrain: inside the slice square (plus the mesh's own margin) AND a terrain
+   material AND on the ground surface. STONE_DK is shared with the castle
+   masonry, so it only counts when the normal faces up — that keeps the keep's
+   wall bases, which sit inside the slice, rendering.
    Props: inside the wall box / tower cylinder / boulder sphere / trunk
    cylinder from slice.js (+0.3 m margin), regardless of material.
-   Splat mode: no mutation, meshMask stays null. */
-var TERRAIN_MAT_BASE = ['GROUND', 'CLIFF', 'STONE_DK', 'PLAIN', 'PLAIN_DK', 'ROAD', 'PATH', 'MUD', 'CRUST', 'CHAR'];
+   The counts ride on the cloud so a cache hit can report them too. */
+var TERRAIN_MAT_BASE = ['GROUND', 'CLIFF', 'STONE_DK', 'PLAIN', 'PLAIN_DK', 'ROAD', 'MUD'];
+var TERRAIN_MAT_UPRIGHT_ONLY = 'STONE_DK';
 function applyMeshMask(cloud, scene) {
-  if (Q.repr !== 'hybrid') {
-    window.__app.meshMask = null;
-    return;
-  }
   var table = normalize(scene.mats);
-  var isTerrain = new Uint8Array(table.list.length);
+  var lvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
-    if (TERRAIN_MAT_BASE.indexOf(table.list[ti].key.split('@')[0]) >= 0) isTerrain[table.list[ti].id] = 1;
+    var base = table.list[ti].key.split('@')[0];
+    if (TERRAIN_MAT_BASE.indexOf(base) < 0) continue;
+    lvl[table.list[ti].id] = base === TERRAIN_MAT_UPRIGHT_ONLY ? 2 : 1;
   }
   var M = 0.3;
+  var x0 = SLICE_MIN[0] - SLICE_MARGIN, x1 = SLICE_MAX[0] + SLICE_MARGIN;
+  var z0 = SLICE_MIN[1] - SLICE_MARGIN, z1 = SLICE_MAX[1] + SLICE_MARGIN;
   var ground = scene.ground;
+  /* Prop volumes use the ground at the prop's own position, so the per-point
+     loop only calls ground() for terrain candidates. */
+  var wallG = [ground(WALL.x0, WALL.z0), ground(WALL.x1, WALL.z1)];
+  var wallY0 = Math.min(wallG[0], wallG[1]) - M, wallY1 = Math.max(wallG[0], wallG[1]) + WALL.height + M;
+  var wallZ0 = Math.min(WALL.z0, WALL.z1) - WALL.thick / 2 - M;
+  var wallZ1 = Math.max(WALL.z0, WALL.z1) + WALL.thick / 2 + M;
+  var towerG = ground(TOWER.x, TOWER.z);
+  var towerR2 = (TOWER.radius + M) * (TOWER.radius + M);
   var rockCy = ground(ROCK.x, ROCK.z) + ROCK.radius * 0.5;
+  var rockR2 = (ROCK.radius + M) * (ROCK.radius + M);
+  var trunkG = ground(TRUNK.x, TRUNK.z);
+  var trunkR2 = (TRUNK.radius + M) * (TRUNK.radius + M);
   var counts = { terrain: 0, props: 0 };
-  var n = cloud.count;
+  var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
-    var x = cloud.pos[i3], z = cloud.pos[i3 + 2];
-    if (x < SLICE_MIN[0] - M || x > SLICE_MAX[0] + M || z < SLICE_MIN[1] - M || z > SLICE_MAX[1] + M) continue;
-    var y = cloud.pos[i3 + 1];
-    var gy = ground(x, z);
+    var x = pos[i3], z = pos[i3 + 2];
+    if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+    var y = pos[i3 + 1];
     var inProps =
-      (x >= WALL.x0 - M && x <= WALL.x1 + M &&
-       z >= WALL.z0 - WALL.thick / 2 - M && z <= WALL.z1 + WALL.thick / 2 + M &&
-       y >= gy - M && y <= gy + WALL.height + M) ||
-      (Math.hypot(x - TOWER.x, z - TOWER.z) <= TOWER.radius + M &&
-       y >= gy - M && y <= gy + TOWER.height + M) ||
-      (Math.hypot(x - ROCK.x, y - rockCy, z - ROCK.z) <= ROCK.radius + M) ||
-      (Math.hypot(x - TRUNK.x, z - TRUNK.z) <= TRUNK.radius + M &&
-       y >= gy - M && y <= gy + TRUNK.height + M);
-    var inTerrain =
-      x >= SLICE_MIN[0] && x <= SLICE_MAX[0] && z >= SLICE_MIN[1] && z <= SLICE_MAX[1] &&
-      isTerrain[cloud.mat[i]] && Math.abs(y - gy) <= 0.75;
-    if (inProps) { cloud.alp[i] = 0; counts.props++; }
-    else if (inTerrain) { cloud.alp[i] = 0; counts.terrain++; }
+      (x >= WALL.x0 - M && x <= WALL.x1 + M && z >= wallZ0 && z <= wallZ1 && y >= wallY0 && y <= wallY1) ||
+      ((x - TOWER.x) * (x - TOWER.x) + (z - TOWER.z) * (z - TOWER.z) <= towerR2 &&
+        y >= towerG - M && y <= towerG + TOWER.height + M) ||
+      ((x - ROCK.x) * (x - ROCK.x) + (y - rockCy) * (y - rockCy) + (z - ROCK.z) * (z - ROCK.z) <= rockR2) ||
+      ((x - TRUNK.x) * (x - TRUNK.x) + (z - TRUNK.z) * (z - TRUNK.z) <= trunkR2 &&
+        y >= trunkG - M && y <= trunkG + TRUNK.height + M);
+    if (inProps) { alp[i] = 0; counts.props++; continue; }
+    var m = lvl[mat[i]];
+    if (!m) continue;
+    if (Math.abs(y - ground(x, z)) > 0.75) continue;
+    if (m === 2 && nor[i3 + 1] <= 0.5) continue;
+    alp[i] = 0;
+    counts.terrain++;
   }
-  window.__app.meshMask = counts;
+  cloud.meshMask = counts;
 }
 
 async function applyCloud(result, req, first) {
@@ -793,7 +826,6 @@ async function applyCloud(result, req, first) {
   app.pending = buildQueue ? buildQueue.state.pending : null;
 
   R.applySky(scene, currentSunDir());
-  applyMeshMask(result.cloud, scene);
   await R.upload(result.cloud, syncCam());
   if (R.setSunVolume) {
     try {
@@ -803,22 +835,14 @@ async function applyCloud(result, req, first) {
       try { UI.debug('sun volume failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
     }
   }
-  /* M-hybrid: mesh scene in front/behind the splats. A mesh failure must
-     never break a build (same guard as the sun volume above). */
+  /* M-hybrid: mesh scene in front/behind the splats. The mesh was built (or
+     skipped) in loadCloud, so the cloud is only masked when a mesh exists. */
   window.__app.mesh = null;
   if (R.setMesh) {
-    if (Q.repr === 'hybrid') {
-      try {
-        R.setMesh(loadMesh(req));
-      } catch (e) {
-        try { R.setMesh(null); } catch (ignore) { /* ignore */ }
-        try { UI.debug('mesh failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
-      }
-    } else {
-      try { R.setMesh(null); } catch (ignore) { /* ignore */ }
-    }
+    try { R.setMesh(result.mesh || null); } catch (e) { /* setMesh never throws */ }
     window.__app.mesh = R.mesh || null;
   }
+  window.__app.meshMask = (result.cloud && result.cloud.meshMask) || null;
   cacheCloud(req, result.cloud);
   UI.setRealm(req.realm);
   UI.setSeed(req.seed);

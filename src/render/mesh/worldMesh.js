@@ -12,6 +12,7 @@ import {
   Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3
 } from 'three/webgpu';
 import { C } from '../../core/index.js';
+import { LIGHT } from '../../gen/bakeTerms.js';
 
 export function createWorldMesh(meshData) {
   const geometry = new BufferGeometry();
@@ -20,27 +21,24 @@ export function createWorldMesh(meshData) {
   geometry.setAttribute('color', new BufferAttribute(meshData.color, 3));
   geometry.setIndex(new BufferAttribute(meshData.index, 1));
   geometry.computeBoundingSphere();
-  geometry.computeBoundingBox();
 
   const uSunDir = uniform(new Vector3(0, 1, 0));
   const uSunCol = uniform(new Vector3(1, 1, 1));
   const uAmbient = uniform(new Vector3(0.18, 0.18, 0.20));
 
-  /* The splat bake's three-point light (gen/bakeCPU.js finishPoint) with
-     ao = sh = 1, i.e. what an unoccluded surface gets:
-       kd = 0.08 + 0.92 * max(dot(N, sun), 0)
-       ka = 0.34 + 0.48 * (0.5 + 0.5 * N.y) + max(-N.y, 0) * 0.14
-       light = sunCol * kd + ambient * ka
-     Matching it keeps the mesh ground at the same exposure as the splat
-     ground it replaces. AO and sun shadow arrive with the M3 shadow map. */
+  /* The splat bake's three-point light (bakeTerms.LIGHT) at ao = sh = 1, so
+     the mesh ground sits at the exposure of the splat ground it replaces. AO
+     and sun shadow arrive with the M3 shadow map. transformNormal defaults to
+     modelWorldMatrix, and the mesh is authored in world space, so N and the
+     sun direction are both world space. */
   const colorNode = Fn(() => {
     const albedo = attribute('color', 'vec3').toVar('meshAlbedo');
     const N = transformNormal(normalGeometry).toVar('meshN');
     const ndl = max(dot(N, uSunDir), float(0)).toVar('meshNdl');
     const sky = float(0.5).add(N.y.mul(0.5)).toVar('meshSky');
-    const bounce = max(N.y.negate(), float(0)).mul(0.14).toVar('meshBounce');
-    const kd = float(0.08).add(ndl.mul(0.92)).toVar('meshKd');
-    const ka = float(0.34).add(sky.mul(0.48)).add(bounce).toVar('meshKa');
+    const bounce = max(N.y.negate(), float(0)).mul(LIGHT.bounce).toVar('meshBounce');
+    const kd = float(LIGHT.keyBase).add(ndl.mul(LIGHT.keyGain)).toVar('meshKd');
+    const ka = float(LIGHT.ambBase).add(sky.mul(LIGHT.ambSky)).add(bounce).toVar('meshKa');
     const lit = albedo.mul(uSunCol.mul(kd).add(uAmbient.mul(ka))).toVar('meshLit');
     return vec4(lit, float(1));
   })();
@@ -79,5 +77,5 @@ export function createWorldMesh(meshData) {
     material.dispose();
   };
 
-  return { mesh, scene, setLighting, dispose };
+  return { scene, setLighting, dispose };
 }

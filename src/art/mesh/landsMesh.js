@@ -7,10 +7,10 @@ import { buildTerrainMesh } from './terrainMesh.js';
 import { buildArchMesh } from './archMesh.js';
 import { buildPropMesh } from './propMesh.js';
 
-/* Capacity: terrain 6561/38400 + arch <= 8000/30000 + props <= 6000/24000. */
-export function buildLandsMesh({ scene, seed, count }) {
-  void count;
-  const B = createMeshBuilder(24000, 100000);
+/* Capacity: terrain 6561/38400 + wall & tower ~2000/3000 + boulder & tree
+   ~950/5400, measured at 9495 verts / 46764 indices. */
+export function buildLandsMesh({ scene, seed }) {
+  const B = createMeshBuilder(12000, 60000);
   buildTerrainMesh(B, { scene });
   const rng = meshRng(scene.id, seed, 'landsMesh/slice');
   buildArchMesh(B, { scene, rng });

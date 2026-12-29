@@ -13,6 +13,19 @@ export var GLOW = { kr: 2.45, br: 0.12, kg: 1.68, bg: 0.08, kb: 1.06, bb: 0.04 }
 /* Albedo variation: tv = base + amp * noise2(x*freq, z*freq, tintSeed). */
 export var VARY = { base: 0.82, amp: 0.34, freq: 0.23 };
 
+/* Mean of that variation, for surfaces that carry no per-point albedo noise
+   (the hybrid world mesh). */
+export var ALBEDO_MEAN = VARY.base;
+
+/* Three-point light balance of finishPoint (bakeCPU) / bakeGPU:
+     kd = (keyBase + keyGain * key) * (shBase + shGain * sh) * ao
+     ka = (ambBase + ambSky * sky + bounce * max(-ny, 0)) * (ambShBase + ambShGain * sh) * ao
+   The mesh shader reads the same numbers for its ao = sh = 1 case. */
+export var LIGHT = {
+  keyBase: 0.08, keyGain: 0.92,
+  ambBase: 0.34, ambSky: 0.48, bounce: 0.14
+};
+
 /* Strata bands: warp = snoise2(x*freq, z*freq, warpSeed) * warpAmp;
    band = 0.5+0.5*sin((y+warp)*bandFreq); st = 1-depth*m+gain*m*band. */
 export var STRATA = { freq: 0.28, warpAmp: 0.65, warpSeed: 97, bandFreq: 5.2, depth: 0.24, gain: 0.34 };

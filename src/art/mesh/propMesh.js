@@ -19,11 +19,7 @@
 
 import { ROCK, TRUNK } from './slice.js';
 import { C } from '../../core/index.js';
-import { VARY } from '../../gen/bakeTerms.js';
-
-/* Mean of the splat bake's albedo-variation factor (gen/bakeCPU.js), applied
-   to hand-authored mesh albedo so props sit at the splat world's exposure. */
-const ALBEDO_MEAN = VARY.base;
+import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 
 const TAU = C.TAU;
 const clamp = C.clamp;
@@ -36,8 +32,11 @@ function norm3(x, y, z) {
 
 /* ---------- boulder ---------- */
 
-function buildBoulder(B, scene, rng) {
-  // Icosahedron vertices; faces are the triples at minimum edge distance.
+/* Icosphere topology, built once: icosahedron faces are the vertex triples at
+   minimum edge distance, subdivided 3x with shared midpoints (642 vertices,
+   1280 faces). Winding is fixed per face against the displaced positions in
+   buildBoulder, so no base orientation is needed here. */
+const SPHERE = (() => {
   const t = (1 + Math.sqrt(5)) / 2;
   const unit = [
     [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
@@ -68,18 +67,7 @@ function buildBoulder(B, scene, rng) {
       }
     }
   }
-  // Orient each face CCW seen from outside (normal toward its centroid).
-  for (const f of faces) {
-    const a = unit[f[0]], b = unit[f[1]], c = unit[f[2]];
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    if (nx * (a[0] + b[0] + c[0]) + ny * (a[1] + b[1] + c[1]) + nz * (a[2] + b[2] + c[2]) < 0) {
-      const tmp = f[1]; f[1] = f[2]; f[2] = tmp;
-    }
-  }
 
-  // Subdivide 3x with shared midpoints: 12 -> 42 -> 162 -> 642 vertices.
   for (let iter = 0; iter < 3; iter++) {
     const cache = new Map();
     const mid = (a, b) => {
@@ -100,6 +88,11 @@ function buildBoulder(B, scene, rng) {
     }
     faces = next;
   }
+  return { unit, faces };
+})();
+
+function buildBoulder(B, scene, rng) {
+  const { unit, faces } = SPHERE;
 
   // Displacement / shape parameters, all from the supplied rng stream.
   const phaseA = rng() * TAU, phaseB = rng() * TAU;
@@ -119,6 +112,7 @@ function buildBoulder(B, scene, rng) {
   const n = unit.length;
   const pos = new Float64Array(n * 3);
   const grey = new Float64Array(n);
+  const emit = new Int32Array(n);
   for (let i = 0; i < n; i++) {
     const u = unit[i];
     const w1 = Math.sin(u[0] * 3.0 + u[1] * 2.1 - u[2] * 1.7 + phaseA);
@@ -161,10 +155,11 @@ function buildBoulder(B, scene, rng) {
     if (l > 1e-12) { nx /= l; ny /= l; nz /= l; }
     else { const d = norm3(pos[i3] - centre[0], pos[i3 + 1] - centre[1], pos[i3 + 2] - centre[2]); nx = d[0]; ny = d[1]; nz = d[2]; }
     const g = grey[i];
-    B.vert(pos[i3], pos[i3 + 1], pos[i3 + 2], nx, ny, nz,
+    emit[i] = B.vert(pos[i3], pos[i3 + 1], pos[i3 + 2], nx, ny, nz,
       clamp(g * 1.03, 0.30, 0.50) * ALBEDO_MEAN, g * ALBEDO_MEAN, clamp(g * 0.96, 0.30, 0.50) * ALBEDO_MEAN);
   }
-  for (const f of faces) B.tri(f[0], f[1], f[2]);
+  /* The face lists index the icosphere, not the builder: translate them. */
+  for (const f of faces) B.tri(emit[f[0]], emit[f[1]], emit[f[2]]);
 }
 
 /* ---------- tree tubes ---------- */

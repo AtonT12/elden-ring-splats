@@ -339,33 +339,45 @@ export async function init(canvas, opts = {}) {
 
   /* Hybrid mesh+splat facade: setMesh(meshData) builds/replaces the opaque
      world mesh, setMesh(null) drops it and returns to the pure-splat path.
-     Never throws into the frame loop. R.mesh is {hash, vertexCount,
-     indexCount} or null; R.meshScene is the world mesh's scene (or null). */
-  const disposeWorldMesh = () => {
+     Never throws into the frame loop. R.mesh is {hash} or null; R.meshScene
+     is the world mesh's scene (or null). */
+  let lastMeshData = null;
+  const setGbufMesh = (scene) => {
+    if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(scene);
+  };
+  const dropWorldMesh = () => {
     if (worldMesh) {
       try { worldMesh.dispose(); } catch (e) { /* optional */ }
       worldMesh = null;
     }
     R.mesh = null;
     R.meshScene = null;
-    if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(null);
+    lastMeshData = null;
   };
   R.setMesh = (meshDataOrNull) => {
-    disposeWorldMesh();
-    if (meshDataOrNull === null || meshDataOrNull === undefined) return null;
+    if (!meshDataOrNull) {
+      if (!worldMesh && !lastMeshData) return null;
+      dropWorldMesh();
+      setGbufMesh(null);
+      return null;
+    }
+    /* main.js caches the mesh data, so a rebuild (seed, sun, count) usually
+       hands back the identical object: keep the GPU mesh instead of
+       re-uploading it and flipping the G-buffer target twice. applySky still
+       refreshes the lighting uniforms. */
+    if (meshDataOrNull === lastMeshData) return R.mesh;
+    dropWorldMesh();
     try {
       worldMesh = createWorldMesh(meshDataOrNull);
-      R.mesh = {
-        hash: meshDataOrNull.hash,
-        vertexCount: meshDataOrNull.vertexCount,
-        indexCount: meshDataOrNull.indexCount
-      };
+      lastMeshData = meshDataOrNull;
+      R.mesh = { hash: meshDataOrNull.hash };
       R.meshScene = worldMesh.scene;
       if (R.skyP) worldMesh.setLighting(R.skyP, R.scene);
-      if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(R.meshScene);
+      setGbufMesh(R.meshScene);
       return R.mesh;
     } catch (e) {
-      disposeWorldMesh();
+      dropWorldMesh();
+      setGbufMesh(null);
       console.warn('R.setMesh: failed to build world mesh', e);
       return null;
     }

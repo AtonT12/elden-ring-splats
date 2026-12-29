@@ -59,3 +59,21 @@ export function writeJson(path, data) {
 
 import fs from 'node:fs';
 import { dirname } from 'node:path';
+
+/* Supports --key=value and --key value; a bare flag reads as '1'. */
+export function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const eq = a.indexOf('=');
+    if (eq >= 0) {
+      out[a.slice(2, eq)] = a.slice(eq + 1);
+    } else {
+      const k = a.slice(2);
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
+      else out[k] = '1';
+    }
+  }
+  return out;
+}

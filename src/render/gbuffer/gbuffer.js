@@ -58,6 +58,18 @@ function quadMaterial(vertexNode, colorNode) {
   return m;
 }
 
+/* Pin an MRT node: aux/mat take the given blend mode (three defaults them to
+   NoBlending) and all three attachments clear to transparent black, because
+   WebGPUBackend otherwise clears every attachment past the first to (0,0,0,1). */
+function pinMRT(node, auxBlend) {
+  node.setBlendMode('aux', { blending: auxBlend });
+  node.setBlendMode('mat', { blending: auxBlend });
+  node.setClearColor('output', 0x000000, 0);
+  node.setClearColor('aux', 0x000000, 0);
+  node.setClearColor('mat', 0x000000, 0);
+  return node;
+}
+
 const WEIGHT_MIN = 0.02;
 const _size = new Vector2();
 
@@ -89,12 +101,9 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5, meshScen
      and the renderer's setClearColor only reaches attachment 0. The resolves
      read their weight from an explicit channel (see depthMat), so they do not
      depend on this, but the attachment should still start from a clean zero. */
-  const mrtNode = mrt({ output: output, aux: nodes.gbuffer.depth, mat: nodes.gbuffer.material });
-  mrtNode.setBlendMode('aux', { blending: MaterialBlending });
-  mrtNode.setBlendMode('mat', { blending: MaterialBlending });
-  mrtNode.setClearColor('output', 0x000000, 0);
-  mrtNode.setClearColor('aux', 0x000000, 0);
-  mrtNode.setClearColor('mat', 0x000000, 0);
+  const mrtNode = pinMRT(
+    mrt({ output: output, aux: nodes.gbuffer.depth, mat: nodes.gbuffer.material }),
+    MaterialBlending);
 
   /* ---- hybrid mesh G-buffer (opaque world mesh) ----
      Mirrors the splat conventions exactly: view-space normal in 'output'
@@ -121,16 +130,11 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5, meshScen
       return clamp(cameraFar.div(cameraFar.sub(cameraNear))
         .mul(float(1).add(cameraNear.div(zv))), 0.0, 1.0);
     })();
-    meshMrtNode = mrt({
+    meshMrtNode = pinMRT(mrt({
       output: output,
       aux: vec4(meshDepthP, float(1), float(0), float(0)),
       mat: vec4(float(0.8), float(0), float(1), float(0))
-    });
-    meshMrtNode.setBlendMode('aux', { blending: NoBlending });
-    meshMrtNode.setBlendMode('mat', { blending: NoBlending });
-    meshMrtNode.setClearColor('output', 0x000000, 0);
-    meshMrtNode.setClearColor('aux', 0x000000, 0);
-    meshMrtNode.setClearColor('mat', 0x000000, 0);
+    }), NoBlending);
   };
   /* Mirror of the world mesh scene: same geometries, G-buffer material. The
      geometries stay owned by worldMesh.js (never disposed here). */

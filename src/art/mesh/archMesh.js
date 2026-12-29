@@ -2,15 +2,11 @@
    parametric block masonry appended to a caller-owned meshBuilder.
    Flat per-face normals, one weathered stone colour per block (rng-driven),
    no textures/UVs. All randomness comes from the caller-supplied rng stream. */
-import { VARY } from '../../gen/bakeTerms.js';
+import { C } from '../../core/index.js';
+import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { WALL, TOWER } from './slice.js';
 
-/* The splat bake scales every varying material's albedo by VARY.base + noise
-   (gen/bakeCPU.js). Hand-authored mesh albedo takes the noise's mean so the
-   mesh sits at the splat world's exposure. */
-const ALBEDO_MEAN = VARY.base;
-
-function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+const clamp = C.clamp;
 
 /* Linear grey ~0.39..0.59 with a warm/cool lean. */
 function stoneColor(rng) {
