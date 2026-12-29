@@ -26,6 +26,7 @@ import { MESH_SCHEMA } from './gen/meshBuilder.js';
 import { CHUNK, landChunkSlots, buildLandsChunks } from './art/mesh/chunkMesh.js';
 import { normalize } from './art/materials.js';
 import { WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
+import { ERD, CAELID } from './art/mesh/landmarks.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -761,15 +762,21 @@ function fadeIn() {
    masonry, so it only counts when the normal faces up — that keeps the keep's
    wall bases, which sit inside the slice, rendering.
    Props: inside the wall box / tower cylinder / boulder sphere / trunk
-   cylinder from slice.js (+0.3 m margin), regardless of material.
+   cylinder from slice.js (+0.3 m margin), regardless of material, plus the
+   Caelid boulders / dead tree / ruined wall from landmarks.js (same style).
+   Erdtree: BARK/BARK_DK/GOLD splats inside the trunk or root volume (the
+   canopy/boughs stay splats), counted separately as `erd`.
    The counts ride on the cloud so a cache hit can report them too. */
 var TERRAIN_MAT_BASE = ['GROUND', 'CLIFF', 'STONE_DK', 'PLAIN', 'PLAIN_DK', 'ROAD', 'MUD'];
 var TERRAIN_MAT_UPRIGHT_ONLY = 'STONE_DK';
+var ERD_BARK_BASES = ['BARK', 'BARK_DK', 'GOLD'];
 function applyMeshMask(cloud, scene) {
   var table = normalize(scene.mats);
   var lvl = new Uint8Array(table.list.length);
+  var erdLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
+    if (ERD_BARK_BASES.indexOf(base) >= 0) erdLvl[table.list[ti].id] = 1;
     if (TERRAIN_MAT_BASE.indexOf(base) < 0) continue;
     lvl[table.list[ti].id] = base === TERRAIN_MAT_UPRIGHT_ONLY ? 2 : 1;
   }
@@ -794,7 +801,36 @@ function applyMeshMask(cloud, scene) {
   var rockR2 = (ROCK.radius + M) * (ROCK.radius + M);
   var trunkG = ground(TRUNK.x, TRUNK.z);
   var trunkR2 = (TRUNK.radius + M) * (TRUNK.radius + M);
-  var counts = { terrain: 0, props: 0 };
+  /* Erdtree volumes: ground once per call; trunk cylinder + root disc, both
+     bark-material only (canopy/boughs stay splats). The union bbox (root
+     spread sideways, trunk height up) cheap-rejects almost every point. */
+  var erdGy = ground(ERD.x, ERD.z);
+  var erdTrunkR = ERD.radius * 1.35 + M, erdTrunkR2 = erdTrunkR * erdTrunkR;
+  var erdRootR = ERD.rootSpread + M, erdRootR2 = erdRootR * erdRootR;
+  var erdMaxR = Math.max(erdTrunkR, erdRootR);
+  var erdX0 = ERD.x - erdMaxR, erdX1 = ERD.x + erdMaxR;
+  var erdZ0 = ERD.z - erdMaxR, erdZ1 = ERD.z + erdMaxR;
+  var erdY0 = erdGy - 1.5;
+  var erdTrunkY1 = erdGy + ERD.height + M, erdRootY1 = erdGy + 2.4;
+  var erdY1 = Math.max(erdTrunkY1, erdRootY1);
+  /* Caelid cluster volumes (any material -> `props`, like the slice props):
+     grounds are taken at each prop's own position, once per call. */
+  var caelidRocks = CAELID.rocks.map(function (r) {
+    var rg = ground(r.x, r.z) + r.radius * 0.5;
+    var rr = r.radius + M;
+    return { x: r.x, y: rg, z: r.z, r2: rr * rr };
+  });
+  var caelidTrunks = CAELID.trunks.map(function (t) {
+    var tg = ground(t.x, t.z);
+    var tr = t.radius + M;
+    return { x: t.x, z: t.z, r2: tr * tr, y0: tg - M, y1: tg + t.height + M };
+  });
+  var cw = CAELID.wall;
+  var cwG = ground((cw.x0 + cw.x1) / 2, (cw.z0 + cw.z1) / 2);
+  var cwX0 = Math.min(cw.x0, cw.x1) - M, cwX1 = Math.max(cw.x0, cw.x1) + M;
+  var cwZ0 = Math.min(cw.z0, cw.z1) - cw.thick / 2 - M, cwZ1 = Math.max(cw.z0, cw.z1) + cw.thick / 2 + M;
+  var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
+  var counts = { terrain: 0, props: 0, erd: 0 };
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
@@ -812,6 +848,15 @@ function applyMeshMask(cloud, scene) {
     }
     if (!inChunk) continue;
     var y = pos[i3 + 1];
+    /* Erdtree: bark splats inside the trunk/root volumes (bbox first, then
+       the per-volume cylinder/disc tests; the shared y floor is erdY0). */
+    if (x >= erdX0 && x <= erdX1 && z >= erdZ0 && z <= erdZ1 && y >= erdY0 && y <= erdY1 && erdLvl[mat[i]]) {
+      var edx = x - ERD.x, edz = z - ERD.z;
+      var ed2 = edx * edx + edz * edz;
+      if ((ed2 <= erdTrunkR2 && y <= erdTrunkY1) || (ed2 <= erdRootR2 && y <= erdRootY1)) {
+        alp[i] = 0; counts.erd++; continue;
+      }
+    }
     var inProps =
       (x >= WALL.x0 - M && x <= WALL.x1 + M && z >= wallZ0 && z <= wallZ1 && y >= wallY0 && y <= wallY1) ||
       ((x - TOWER.x) * (x - TOWER.x) + (z - TOWER.z) * (z - TOWER.z) <= towerR2 &&
@@ -819,6 +864,20 @@ function applyMeshMask(cloud, scene) {
       ((x - ROCK.x) * (x - ROCK.x) + (y - rockCy) * (y - rockCy) + (z - ROCK.z) * (z - ROCK.z) <= rockR2) ||
       ((x - TRUNK.x) * (x - TRUNK.x) + (z - TRUNK.z) * (z - TRUNK.z) <= trunkR2 &&
         y >= trunkG - M && y <= trunkG + TRUNK.height + M);
+    /* Caelid cluster (any material), same style as the slice props above. */
+    if (!inProps) {
+      for (var cri = 0; cri < caelidRocks.length && !inProps; cri++) {
+        var crk = caelidRocks[cri];
+        var cdx = x - crk.x, cdy = y - crk.y, cdz = z - crk.z;
+        if (cdx * cdx + cdy * cdy + cdz * cdz <= crk.r2) inProps = true;
+      }
+      for (var cti = 0; cti < caelidTrunks.length && !inProps; cti++) {
+        var ctr = caelidTrunks[cti];
+        var tdx = x - ctr.x, tdz = z - ctr.z;
+        if (tdx * tdx + tdz * tdz <= ctr.r2 && y >= ctr.y0 && y <= ctr.y1) inProps = true;
+      }
+      if (!inProps && x >= cwX0 && x <= cwX1 && z >= cwZ0 && z <= cwZ1 && y >= cwY0 && y <= cwY1) inProps = true;
+    }
     if (inProps) { alp[i] = 0; counts.props++; continue; }
     var m = lvl[mat[i]];
     if (!m) continue;

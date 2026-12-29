@@ -41,12 +41,15 @@ function castChunkList(input) {
 }
 
 export function createMeshShadow(renderer, chunks, opts = {}) {
-  const size = (opts && Number.isFinite(opts.size) && opts.size > 0)
-    ? Math.max(1, Math.floor(opts.size)) : 1024;
-
   /* Only castShadow chunks (the feature chunk) render into the map; the
      terrain-only chunks would blow the frustum up and wreck texel density. */
   const castMeshes = castChunkList(chunks);
+  /* Default resolution follows the caster count: several feature chunks
+     (slice + erdtree + caelid) span ~80 m, so 1024 texels would get coarse;
+     an explicit opts.size always wins. */
+  const size = (opts && Number.isFinite(opts.size) && opts.size > 0)
+    ? Math.max(1, Math.floor(opts.size))
+    : (castMeshes.length > 1 ? 2048 : 1024);
   const hasShadow = castMeshes.length > 0;
 
   /* Union of the casters' world-space AABBs (authored in world space), so the

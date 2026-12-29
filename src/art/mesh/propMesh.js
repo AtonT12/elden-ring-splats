@@ -92,7 +92,7 @@ const SPHERE = (() => {
   return { unit, faces };
 })();
 
-function buildBoulder(B, scene, rng) {
+function buildBoulder(B, scene, rng, rock) {
   const { unit, faces } = SPHERE;
 
   // Displacement / shape parameters, all from the supplied rng stream.
@@ -100,14 +100,14 @@ function buildBoulder(B, scene, rng) {
   const offA = rng() * 20 - 10, offB = rng() * 20 - 10;
   const offC = rng() * 20 - 10, offD = rng() * 20 - 10;
   const seed1 = Math.floor(rng() * 1000), seed2 = Math.floor(rng() * 1000);
-  const rx = ROCK.radius * (1.02 + rng() * 0.12);
-  const rz = ROCK.radius * (0.90 + rng() * 0.14);
-  const ry = ROCK.radius * (0.62 + rng() * 0.10); // vertical squash
+  const rx = rock.radius * (1.02 + rng() * 0.12);
+  const rz = rock.radius * (0.90 + rng() * 0.14);
+  const ry = rock.radius * (0.62 + rng() * 0.10); // vertical squash
   const yaw = rng() * TAU;
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
 
-  const g0 = scene.ground(ROCK.x, ROCK.z);
-  const centre = [ROCK.x, g0 + ry * 0.72, ROCK.z];
+  const g0 = scene.ground(rock.x, rock.z);
+  const centre = [rock.x, g0 + ry * 0.72, rock.z];
   const clipY = g0 - 0.22; // sunk/clipped bottom: never floats, just buried
 
   const n = unit.length;
@@ -123,9 +123,9 @@ function buildBoulder(B, scene, rng) {
     let disp = 1 + 0.11 * w1 + 0.07 * w2 + 0.13 * n1 + 0.05 * n2;
     disp = clamp(disp, 0.74, 1.26);
     const lx = u[0] * rx * disp, ly = u[1] * ry * disp, lz = u[2] * rz * disp;
-    pos[i * 3] = ROCK.x + lx * cy + lz * sy;
+    pos[i * 3] = rock.x + lx * cy + lz * sy;
     pos[i * 3 + 1] = Math.max(centre[1] + ly, clipY);
-    pos[i * 3 + 2] = ROCK.z - lx * sy + lz * cy;
+    pos[i * 3 + 2] = rock.z - lx * sy + lz * cy;
     // Crevices (low displacement) read darker; range kept inside ~0.3..0.5.
     grey[i] = clamp(0.40 + (disp - 1) * 0.35 + n2 * 0.035 + n1 * 0.02, 0.32, 0.48);
   }
@@ -165,7 +165,7 @@ function buildBoulder(B, scene, rng) {
 
 /* ---------- tree tubes ---------- */
 
-function barkColour(seedOff) {
+export function barkColour(seedOff) {
   return (x, y, z, nx, ny, nz) => {
     void ny;
     const n1 = C.snoise2(x * 1.8 + z * 0.9 + seedOff, y * 2.2 + nz * 1.7 + seedOff * 0.37, 611);
@@ -179,7 +179,7 @@ function barkColour(seedOff) {
 /* Shared-ring tube. Basis (U,V,T) right-handed: U = ref projected off T,
    V = T x U, so U x V = T and ring angle increases U -> V. With that,
    quad(ring i j, ring i j+1, ring i+1 j+1, ring i+1 j) faces outward. */
-function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
+export function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
   const rings = centres.length;
   const tangents = centres.map((c, i) => {
     const a = centres[Math.max(0, i - 1)], b = centres[Math.min(rings - 1, i + 1)];
@@ -232,8 +232,8 @@ function addTube(B, centres, radii, seg, colourAt, capStart, tipLen) {
   }
 }
 
-function buildTree(B, scene, rng) {
-  const groundY = scene.ground(TRUNK.x, TRUNK.z);
+function buildTree(B, scene, rng, trunk) {
+  const groundY = scene.ground(trunk.x, trunk.z);
   const leanAz = rng() * TAU;
   const leanAmt = 0.18 + rng() * 0.30;
   const wigglePhase = rng() * TAU;
@@ -244,19 +244,19 @@ function buildTree(B, scene, rng) {
     const tt = clamp(h, 0, 1);
     const lean = leanAmt * tt * tt;
     return [
-      TRUNK.x + Math.cos(leanAz) * lean + 0.05 * Math.sin(tt * 4.2 + wigglePhase) * tt,
-      groundY + h * TRUNK.height,
-      TRUNK.z + Math.sin(leanAz) * lean + 0.05 * Math.cos(tt * 3.7 + wigglePhase) * tt
+      trunk.x + Math.cos(leanAz) * lean + 0.05 * Math.sin(tt * 4.2 + wigglePhase) * tt,
+      groundY + h * trunk.height,
+      trunk.z + Math.sin(leanAz) * lean + 0.05 * Math.cos(tt * 3.7 + wigglePhase) * tt
     ];
   };
   // Base flare -> linear taper to 40% of TRUNK.radius at the top.
   const trunkRadiusAt = (h) => {
     const tt = clamp(h, 0, 1);
-    return TRUNK.radius * (1 - 0.6 * tt) * (1 + 0.35 * Math.exp(-tt * 5));
+    return trunk.radius * (1 - 0.6 * tt) * (1 + 0.35 * Math.exp(-tt * 5));
   };
 
   const SEG = 10;
-  const ringHs = [-0.18 / TRUNK.height, 0.12, 0.32, 0.52, 0.70, 0.86, 1.0];
+  const ringHs = [-0.18 / trunk.height, 0.12, 0.32, 0.52, 0.70, 0.86, 1.0];
   addTube(B, ringHs.map(trunkCentre), ringHs.map(trunkRadiusAt), SEG, colourAt, true, 0.07);
 
   // 4 branches at increasing heights, spaced in azimuth, tilting up/outward.
@@ -284,7 +284,7 @@ function buildTree(B, scene, rng) {
   }
 }
 
-export function buildPropMesh(B, { scene, rng }) {
-  buildBoulder(B, scene, rng);
-  buildTree(B, scene, rng);
+export function buildPropMesh(B, { scene, rng, rock = ROCK, trunk = TRUNK }) {
+  if (rock) buildBoulder(B, scene, rng, rock);
+  if (trunk) buildTree(B, scene, rng, trunk);
 }

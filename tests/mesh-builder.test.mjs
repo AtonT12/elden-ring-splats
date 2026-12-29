@@ -105,9 +105,19 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
   assert.equal(slice.castShadow, true);
   assert.equal(slice.hi.vertexCount, 71495);
   assert.equal(slice.hi.indexCount, 150942);
+  /* Feature chunks ('0,0' slice, '1,-1' Erdtree, '1,0' Caelid) draw at full
+     detail and cast shadow; the other 7 keep a terrain lo plate. */
+  const FEATURE = new Set(['0,0', '1,-1', '1,0']);
   for (const chunk of a.chunks) {
-    if (chunk.key === '0,0') continue;
+    if (FEATURE.has(chunk.key)) {
+      assert.equal(chunk.lo, null, chunk.key);
+      assert.equal(chunk.castShadow, true, chunk.key);
+      assert.ok(chunk.hi.vertexCount > 6561, `${chunk.key} hi verts ${chunk.hi.vertexCount}`);
+      assert.ok(chunk.hi.indexCount > 38400, `${chunk.key} hi indices ${chunk.hi.indexCount}`);
+      continue;
+    }
     assert.equal(chunk.castShadow, false, chunk.key);
+    assert.ok(chunk.lo !== null, chunk.key);
     assert.equal(chunk.hi.vertexCount, 6561, chunk.key);
     assert.ok(chunk.hi.indexCount <= 38400, `${chunk.key} hi indices ${chunk.hi.indexCount}`);
     assert.equal(chunk.lo.vertexCount, 1681, chunk.key);

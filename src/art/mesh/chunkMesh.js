@@ -1,9 +1,10 @@
 /* chunkMesh.js — the hybrid repr's mesh scene for the lands world, chunked
    over the continent: one 40 m terrain chunk per land-intersecting slot,
    each with a hi (LOD0, 80x80 cells) and a lo (LOD1, 40x40 cells) terrain
-   plate. The original Limgrave slice square is chunk '0,0'; only that chunk
-   carries the slice features (arch, props, grass, foliage) appended after
-   its terrain, always draws at full detail (lo === null) and casts shadow. */
+   plate. Feature chunks carry parametric meshes appended after their
+   terrain, always draw at full detail (lo === null) and cast shadow:
+   '0,0' the Limgrave slice (arch, props, grass, foliage), '1,-1' the
+   Erdtree trunk/roots, '1,0' the Caelid boulder/tree/wall cluster. */
 import { C } from '../../core/index.js';
 import { createMeshBuilder, meshRng } from '../../gen/meshBuilder.js';
 import { createTerrainLookup, buildTerrainMesh } from './terrainMesh.js';
@@ -11,6 +12,7 @@ import { buildArchMesh } from './archMesh.js';
 import { buildPropMesh } from './propMesh.js';
 import { buildGrassMesh } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
+import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
 
 export const CHUNK = { size: 40, originX: -44, originZ: 6 }; // slice square = chunk (0,0)
 
@@ -87,6 +89,21 @@ export function buildLandsChunks({ scene, seed }) {
       const vegRng = meshRng(scene.id, seed, 'landsMesh/veg');
       buildGrassMesh(B, { scene, rng: vegRng });
       buildFoliageMesh(B, { scene, rng: vegRng });
+      return { ...slot, hi: B.finish(), lo: null, castShadow: true };
+    }
+    if (slot.key === '1,-1' || slot.key === '1,0') {
+      /* hi terrain (6561 verts / <=38400 idx) + the landmark features */
+      const B = createMeshBuilder(12000, 60000);
+      buildTerrainMesh(B, {
+        scene, x0: slot.x0, z0: slot.z0, size: slot.size, cells: HI_CELLS, lookup
+      });
+      if (slot.key === '1,-1') {
+        const rng = meshRng(scene.id, seed, 'chunk/erdtree');
+        buildErdTreeMesh(B, { scene, rng });
+      } else {
+        const rng = meshRng(scene.id, seed, 'chunk/caelid');
+        buildCaelidMesh(B, { scene, rng });
+      }
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }
     return {

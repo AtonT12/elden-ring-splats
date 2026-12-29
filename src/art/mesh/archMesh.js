@@ -34,7 +34,7 @@ function face(B, a, b, c, d, col) {
   B.quad(i0, i1, i2, i3);
 }
 
-export function buildArchMesh(B, { scene, rng }) {
+export function buildArchMesh(B, { scene, rng, wall = WALL, tower = TOWER }) {
   /* ---------------- ruined wall ----------------
      Coarse block grid (10 cols x 5 rows) with a jagged top profile from a
      clamped random walk, plus two enclosed breaches: one 1x2 hole and one
@@ -42,22 +42,22 @@ export function buildArchMesh(B, { scene, rng }) {
      lintels. Node positions (along-length, course height, face offset) are
      jittered once and shared by neighbouring blocks, so courses stay aligned
      while edges read irregular. */
-  {
+  if (wall) {
     const NCOLS = 10, NROWS = 5;
-    const dx = WALL.x1 - WALL.x0, dz = WALL.z1 - WALL.z0;
+    const dx = wall.x1 - wall.x0, dz = wall.z1 - wall.z0;
     const L = Math.hypot(dx, dz);
     const dirx = dx / L, dirz = dz / L;
     const perpx = -dirz, perpz = dirx;
-    const blockLen = L / NCOLS, rowH = WALL.height / NROWS;
+    const blockLen = L / NCOLS, rowH = wall.height / NROWS;
 
     const sNode = [], gyNode = [], frontOff = [], backOff = [];
     for (let c = 0; c <= NCOLS; c++) {
       const s = (c === 0 || c === NCOLS) ? c * blockLen
         : c * blockLen + (rng() - 0.5) * 0.09;
       sNode.push(s);
-      gyNode.push(scene.ground(WALL.x0 + dirx * s, WALL.z0 + dirz * s));
-      frontOff.push(WALL.thick / 2 + (rng() - 0.5) * 0.06);
-      backOff.push(WALL.thick / 2 + (rng() - 0.5) * 0.06);
+      gyNode.push(scene.ground(wall.x0 + dirx * s, wall.z0 + dirz * s));
+      frontOff.push(wall.thick / 2 + (rng() - 0.5) * 0.06);
+      backOff.push(wall.thick / 2 + (rng() - 0.5) * 0.06);
     }
     const yJit = [];
     for (let r = 0; r <= NROWS; r++)
@@ -66,7 +66,7 @@ export function buildArchMesh(B, { scene, rng }) {
     const F = [], Bk = [];
     for (let c = 0; c <= NCOLS; c++) {
       F.push([]); Bk.push([]);
-      const cx = WALL.x0 + dirx * sNode[c], cz = WALL.z0 + dirz * sNode[c];
+      const cx = wall.x0 + dirx * sNode[c], cz = wall.z0 + dirz * sNode[c];
       for (let r = 0; r <= NROWS; r++) {
         const y = gyNode[c] + r * rowH + yJit[r];
         F[c].push([cx + perpx * frontOff[c], y, cz + perpz * frontOff[c]]);
@@ -112,19 +112,19 @@ export function buildArchMesh(B, { scene, rng }) {
      their bottom 3 rows (~1.95 m); the row above survives as lintel, its
      underside and the neighbours' radial side faces form the door tunnel.
      Top caps between outer/inner rings are the rim. */
-  {
+  if (tower) {
     const NSEG = 20, NROWS_T = 10;
     const THICK_T = 0.45;
-    const rInBase = TOWER.radius - THICK_T, rMid = TOWER.radius - THICK_T / 2;
-    const rowHT = TOWER.height / NROWS_T, step = (Math.PI * 2) / NSEG;
+    const rInBase = tower.radius - THICK_T, rMid = tower.radius - THICK_T / 2;
+    const rowHT = tower.height / NROWS_T, step = (Math.PI * 2) / NSEG;
 
     const theta = [], rOut = [], rIn = [], gyT = [];
     for (let i = 0; i < NSEG; i++) {
       const th = i * step + (i === 0 ? 0 : (rng() - 0.5) * 0.035);
       theta.push(th);
-      rOut.push(TOWER.radius + (rng() - 0.5) * 0.08);
+      rOut.push(tower.radius + (rng() - 0.5) * 0.08);
       rIn.push(rInBase + (rng() - 0.5) * 0.05);
-      gyT.push(scene.ground(TOWER.x + Math.cos(th) * rMid, TOWER.z + Math.sin(th) * rMid));
+      gyT.push(scene.ground(tower.x + Math.cos(th) * rMid, tower.z + Math.sin(th) * rMid));
     }
     theta.push(theta[0] + Math.PI * 2);
     rOut.push(rOut[0]); rIn.push(rIn[0]); gyT.push(gyT[0]);
@@ -139,8 +139,8 @@ export function buildArchMesh(B, { scene, rng }) {
       const co = Math.cos(theta[i]), si = Math.sin(theta[i]);
       for (let r = 0; r <= NROWS_T; r++) {
         const y = gyT[i] + r * rowHT + yJitT[r];
-        O[i].push([TOWER.x + co * rOut[i], y, TOWER.z + si * rOut[i]]);
-        I[i].push([TOWER.x + co * rIn[i], y, TOWER.z + si * rIn[i]]);
+        O[i].push([tower.x + co * rOut[i], y, tower.z + si * rOut[i]]);
+        I[i].push([tower.x + co * rIn[i], y, tower.z + si * rIn[i]]);
       }
     }
 
