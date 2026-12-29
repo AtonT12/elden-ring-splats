@@ -13,6 +13,7 @@ import { buildPropMesh } from './propMesh.js';
 import { buildGrassMesh } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
 import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
+import { buildFarRingMesh } from './farMesh.js';
 
 import { SLICE_MIN } from './slice.js';
 
@@ -114,6 +115,15 @@ export function buildLandsChunks({ scene, seed }) {
       lo: buildTerrainChunk(scene, slot, LO_CELLS, lookup),
       castShadow: false
     };
+  });
+
+  /* Far ridge ring: the low-poly mesh horizon that replaces the splat far
+     ridges (never a shadow caster, never LOD'd). */
+  const farB = createMeshBuilder(2048, 8192);
+  buildFarRingMesh(farB, { scene });
+  chunks.push({
+    key: 'far', i: 0, j: 0, x0: 0, z0: 0, size: 0, cx: 0, cz: 0,
+    hi: farB.finish(), lo: null, castShadow: false
   });
 
   let s = '';

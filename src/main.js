@@ -767,11 +767,13 @@ function applyMeshMask(cloud, scene) {
   var lvl = new Uint8Array(table.list.length);
   var erdLvl = new Uint8Array(table.list.length);
   var leafLvl = new Uint8Array(table.list.length);
+  var farLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
     lvl[table.list[ti].id] = terrainMaskClass(base);
     if (ERD_BARK_BASES.indexOf(base) >= 0) erdLvl[table.list[ti].id] = 1;
     if (CANOPY_BASES.indexOf(base) >= 0) leafLvl[table.list[ti].id] = 1;
+    if (base === 'FAR' || base === 'FAR_DEEP') farLvl[table.list[ti].id] = 1;
   }
   var M = SLICE_MARGIN;
   var ground = scene.ground;
@@ -833,29 +835,37 @@ function applyMeshMask(cloud, scene) {
   var cwX0 = Math.min(cw.x0, cw.x1) - M, cwX1 = Math.max(cw.x0, cw.x1) + M;
   var cwZ0 = Math.min(cw.z0, cw.z1) - cw.thick / 2 - M, cwZ1 = Math.max(cw.z0, cw.z1) + cw.thick / 2 + M;
   var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
-  var counts = { terrain: 0, props: 0, erd: 0 };
+  var counts = { terrain: 0, props: 0, erd: 0, far: 0 };
+  var perChunk = {};
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
+    /* The far ridge ring mesh replaces the whole FAR / FAR_DEEP splat layer. */
+    if (farLvl[mat[i]]) { alp[i] = 0; counts.far++; continue; }
     var x = pos[i3], z = pos[i3 + 2];
     var ci0 = Math.floor((x - M - CHUNK.originX) / CHUNK.size);
     var ci1 = Math.floor((x + M - CHUNK.originX) / CHUNK.size);
     var cj0 = Math.floor((z - M - CHUNK.originZ) / CHUNK.size);
     var cj1 = Math.floor((z + M - CHUNK.originZ) / CHUNK.size);
-    var inChunk = false;
+    var inChunk = false, hitKey = '';
     for (var ci = ci0; ci <= ci1 && !inChunk; ci++) {
       if (ci < minI || ci > maxI) continue;
       for (var cj = cj0; cj <= cj1; cj++) {
-        if (cj >= minJ && cj <= maxJ && cellGrid[(ci - minI) * gridH + (cj - minJ)]) { inChunk = true; break; }
+        if (cj >= minJ && cj <= maxJ && cellGrid[(ci - minI) * gridH + (cj - minJ)]) {
+          inChunk = true; hitKey = ci + ',' + cj; break;
+        }
       }
     }
     if (!inChunk) continue;
+    /* Per-chunk budget accounting: total splats and how many this mesh hides. */
+    var pc = perChunk[hitKey] || (perChunk[hitKey] = { total: 0, masked: 0 });
+    pc.total++;
     var y = pos[i3 + 1];
     if (x >= erdX0 && x <= erdX1 && z >= erdZ0 && z <= erdZ1 && y >= erdY0 && y <= erdY1 && erdLvl[mat[i]]) {
       var edx = x - ERD.x, edz = z - ERD.z;
       var ed2 = edx * edx + edz * edz;
       if ((ed2 <= erdTrunkR2(y) && y <= erdY1 - M) || (ed2 <= erdRootR2 && y <= erdGy + 2.4)) {
-        alp[i] = 0; counts.erd++; continue;
+        alp[i] = 0; counts.erd++; pc.masked++; continue;
       }
     }
     var inProps = false;
@@ -879,7 +889,7 @@ function applyMeshMask(cloud, scene) {
       }
       if (!inProps && x >= cwX0 && x <= cwX1 && z >= cwZ0 && z <= cwZ1 && y >= cwY0 && y <= cwY1) inProps = true;
     }
-    if (inProps) { alp[i] = 0; counts.props++; continue; }
+    if (inProps) { alp[i] = 0; counts.props++; pc.masked++; continue; }
     var m = lvl[mat[i]];
     if (!m) continue;
     if (Math.abs(y - ground(x, z)) > 0.75) continue;
@@ -888,8 +898,10 @@ function applyMeshMask(cloud, scene) {
     if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) continue;
     alp[i] = 0;
     counts.terrain++;
+    pc.masked++;
   }
   cloud.meshMask = counts;
+  cloud.meshBudget = perChunk;
 
   /* Splat canopy shadow proxies: bucket leaf/canopy splats in 4 m cells over
      the land-chunk footprint and drop one coarse sphere per populated cell. */

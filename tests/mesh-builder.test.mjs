@@ -109,6 +109,13 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
      detail and cast shadow; the other 7 keep a terrain lo plate. */
   const FEATURE = new Set(['0,0', '1,-1', '1,0']);
   for (const chunk of a.chunks) {
+    if (chunk.key === 'far') {
+      /* Low-poly horizon ring: always drawn, never a shadow caster, no lo. */
+      assert.equal(chunk.lo, null);
+      assert.equal(chunk.castShadow, false);
+      assert.ok(chunk.hi.vertexCount > 0 && chunk.hi.indexCount > 0);
+      continue;
+    }
     if (FEATURE.has(chunk.key)) {
       assert.equal(chunk.lo, null, chunk.key);
       assert.equal(chunk.castShadow, true, chunk.key);
