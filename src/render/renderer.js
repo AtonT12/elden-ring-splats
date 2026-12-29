@@ -334,7 +334,7 @@ export async function init(canvas, opts = {}) {
       R.palette[i * 3 + 2] = c[2];
     }
     if (sorter && sorter.cloud) setMaterialUniforms(u, R.materials);
-    if (worldMesh && worldMesh.setLighting) worldMesh.setLighting(R.skyP);
+    if (worldMesh && worldMesh.setLighting) worldMesh.setLighting(R.skyP, scene);
   };
 
   /* Hybrid mesh+splat facade: setMesh(meshData) builds/replaces the opaque
@@ -361,7 +361,7 @@ export async function init(canvas, opts = {}) {
         indexCount: meshDataOrNull.indexCount
       };
       R.meshScene = worldMesh.scene;
-      if (R.skyP) worldMesh.setLighting(R.skyP);
+      if (R.skyP) worldMesh.setLighting(R.skyP, R.scene);
       if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(R.meshScene);
       return R.mesh;
     } catch (e) {

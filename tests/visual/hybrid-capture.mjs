@@ -6,13 +6,17 @@
    Defaults: --repr=hybrid --shots=limgrave --count=150000 --quality=2
    --out=artifacts/hybrid --seed=aster --timeout=300000.
    Optional: --bake=cpu|gpu|both (appended only when given).
+   --cam=shot|eye|mid (default shot): shot keeps the URL shot camera;
+   eye/mid position the orbit rig from DEV_CAMS (src/art/mesh/slice.js)
+   before accumulation so the slice is inspected close up.
    The 16-frame static accumulation is driven explicitly in 4 chunks of 4
    R.draw calls (one page.evaluate per chunk), matching lands-capture.mjs.
    Usage: node tests/visual/hybrid-capture.mjs [--repr hybrid|splat]
      [--shots limgrave] [--count 150000] [--quality 2] [--out artifacts/hybrid]
-     [--seed aster] [--timeout 300000] [--bake cpu|gpu|both] */
+     [--seed aster] [--timeout 300000] [--bake cpu|gpu|both] [--cam shot|eye|mid] */
 import fs from 'node:fs';
 import { startServer, launch, openPage, waitReady } from './lib.mjs';
+import { DEV_CAMS } from '../../src/art/mesh/slice.js';
 
 /* Supports --key=value and --key value. */
 function parseArgs(argv) {
@@ -40,12 +44,17 @@ const OUT = args.out || 'artifacts/hybrid';
 const TIMEOUT = Number(args.timeout || 300000);
 const SEED = args.seed || 'aster';
 const BAKE = args.bake || null;
+const CAM = args.cam || 'shot';
 if (REPR !== 'hybrid' && REPR !== 'splat') {
   console.error(`usage: node tests/visual/hybrid-capture.mjs [--repr hybrid|splat] (got --repr ${args.repr})`);
   process.exit(2);
 }
 if (BAKE !== null && BAKE !== 'cpu' && BAKE !== 'gpu' && BAKE !== 'both') {
   console.error(`usage: node tests/visual/hybrid-capture.mjs [--bake cpu|gpu|both] (got --bake ${args.bake})`);
+  process.exit(2);
+}
+if (CAM !== 'shot' && CAM !== 'eye' && CAM !== 'mid') {
+  console.error(`usage: node tests/visual/hybrid-capture.mjs [--cam shot|eye|mid] (got --cam ${args.cam})`);
   process.exit(2);
 }
 if (!Number.isInteger(COUNT) || COUNT <= 0 || !Number.isInteger(QUALITY) || QUALITY < 0 || QUALITY > 4 ||
@@ -55,7 +64,7 @@ if (!Number.isInteger(COUNT) || COUNT <= 0 || !Number.isInteger(QUALITY) || QUAL
 }
 
 fs.mkdirSync(OUT, { recursive: true });
-const manifest = { capturedAt: new Date().toISOString(), repr: REPR, count: COUNT, quality: QUALITY, seed: SEED, shots: {} };
+const manifest = { capturedAt: new Date().toISOString(), repr: REPR, cam: CAM, count: COUNT, quality: QUALITY, seed: SEED, shots: {} };
 let failed = 0;
 const { server, base } = await startServer();
 const browser = await launch();
@@ -67,6 +76,30 @@ try {
     const { page, ctx, logs } = await openPage(browser, url, { width: 1600, height: 900 });
     try {
       await waitReady(page, TIMEOUT);
+      /* Dev cameras: place the app's own orbit rig (eye + look-at target from
+         DEV_CAMS, y resolved against the scene ground via the cloud's scene
+         handle, 0 fallback) BEFORE the accumulation loop, so the 16 static
+         frames come from the dev camera. */
+      if (CAM !== 'shot') {
+        await page.evaluate((d) => {
+          const app = window.__app, R = app.renderer, rig = app.camera;
+          const g = R.cloud && R.cloud.scene && typeof R.cloud.scene.ground === 'function'
+            ? R.cloud.scene.ground : null;
+          const gy = (x, z) => (g ? g(x, z) : 0);
+          const eye = [d.eye[0], gy(d.eye[0], d.eye[2]) + d.eye[1], d.eye[2]];
+          const tgt = [d.target[0], gy(d.target[0], d.target[2]) + d.target[1], d.target[2]];
+          const dx = eye[0] - tgt[0], dy = eye[1] - tgt[1], dz = eye[2] - tgt[2];
+          const dist = Math.hypot(dx, dy, dz);
+          rig.target = tgt.slice();
+          rig.dist = dist; rig.tDist = dist;
+          rig.pitch = Math.asin(dy / dist);
+          rig.yaw = Math.atan2(dx, dz);
+          rig.tween = null; rig.vYaw = 0; rig.vPitch = 0;
+          rig.auto = false; rig.paused = true; rig.manual = true;
+          app.syncCam();
+          if (R.accumReset) R.accumReset();
+        }, DEV_CAMS[CAM]);
+      }
       /* Static accumulation in chunks: reset once, then 4 chunks of 4 draws,
          collecting accumK after each chunk (same scheme as lands-capture). */
       const accumChunks = [];
@@ -80,13 +113,14 @@ try {
         });
         accumChunks.push(k);
       }
-      await page.screenshot({ path: `${OUT}/${REPR}-${shot}.png`, timeout: 300000 });
+      await page.screenshot({ path: `${OUT}/${REPR}-${shot}${CAM !== 'shot' ? `-${CAM}` : ''}.png`, timeout: 300000 });
       info = await page.evaluate(() => {
         const app = window.__app, R = app.renderer;
         return {
           hash: R.cloud && R.cloud.hash,
           count: R.cloud && R.cloud.count,
           mesh: window.__app.mesh || null,
+          meshMask: window.__app.meshMask || null,
           accumK: R.accumK,
           backend: R.diagnose().backend,
           shot: app.app.shot,
@@ -117,7 +151,7 @@ try {
     } finally {
       await ctx.close();
     }
-    manifest.shots[shot] = { repr: REPR, ...info };
+    manifest.shots[shot] = { repr: REPR, cam: CAM, ...info };
     const ok = reasons.length === 0;
     if (!ok) failed++;
     console.log(ok

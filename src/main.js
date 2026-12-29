@@ -24,6 +24,8 @@ import { init as renderInit } from './render/renderer.js';
 import { UI } from './ui/ui.js';
 import { MESH_SCHEMA } from './gen/meshBuilder.js';
 import { buildLandsMesh } from './art/mesh/landsMesh.js';
+import { normalize } from './art/materials.js';
+import { SLICE_MIN, SLICE_MAX, WALL, TOWER, ROCK, TRUNK } from './art/mesh/slice.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -514,7 +516,9 @@ function cacheKey(realm, seed, count) {
   // clearing is needed beyond the mode-switch clear below.
   var sun = currentSunDir();
   var sunKey = sun ? sun.map(function (v) { return Math.round(v * 1000) / 1000; }).join(',') : '';
-  return [realm, seed, count, app.bakePref || 'gpu', sunKey].join('|');
+  /* repr is cloud content too: the hybrid cloud is masked (see
+     applyMeshMask), so it must never be served to splat mode or vice versa. */
+  return [realm, seed, count, app.bakePref || 'gpu', sunKey, Q.repr].join('|');
 }
 
 function cacheCloud(req, cloud) {
@@ -727,6 +731,56 @@ function fadeIn() {
   })();
 }
 
+/* Hybrid splat mask: hide every splat the slice mesh replaces, so the same
+   surface is never drawn twice. Runs in applyCloud after the bake (the GPU
+   bake in loadCloud saw the unmasked density) and immediately before upload.
+   Terrain: inside the slice square AND a ground/terrain material (the keys
+   the lands `ground`/`skirt` emitters + worldTerrainMat/worldCliffMat and the
+   regional `path` emitters can emit) AND on the ground surface — the y guard
+   keeps architecture that shares STONE_DK (castle keep/walls) rendering.
+   Props: inside the wall box / tower cylinder / boulder sphere / trunk
+   cylinder from slice.js (+0.3 m margin), regardless of material.
+   Splat mode: no mutation, meshMask stays null. */
+var TERRAIN_MAT_BASE = ['GROUND', 'CLIFF', 'STONE_DK', 'PLAIN', 'PLAIN_DK', 'ROAD', 'PATH', 'MUD', 'CRUST', 'CHAR'];
+function applyMeshMask(cloud, scene) {
+  if (Q.repr !== 'hybrid') {
+    window.__app.meshMask = null;
+    return;
+  }
+  var table = normalize(scene.mats);
+  var isTerrain = new Uint8Array(table.list.length);
+  for (var ti = 0; ti < table.list.length; ti++) {
+    if (TERRAIN_MAT_BASE.indexOf(table.list[ti].key.split('@')[0]) >= 0) isTerrain[table.list[ti].id] = 1;
+  }
+  var M = 0.3;
+  var ground = scene.ground;
+  var rockCy = ground(ROCK.x, ROCK.z) + ROCK.radius * 0.5;
+  var counts = { terrain: 0, props: 0 };
+  var n = cloud.count;
+  for (var i = 0; i < n; i++) {
+    var i3 = i * 3;
+    var x = cloud.pos[i3], z = cloud.pos[i3 + 2];
+    if (x < SLICE_MIN[0] - M || x > SLICE_MAX[0] + M || z < SLICE_MIN[1] - M || z > SLICE_MAX[1] + M) continue;
+    var y = cloud.pos[i3 + 1];
+    var gy = ground(x, z);
+    var inProps =
+      (x >= WALL.x0 - M && x <= WALL.x1 + M &&
+       z >= WALL.z0 - WALL.thick / 2 - M && z <= WALL.z1 + WALL.thick / 2 + M &&
+       y >= gy - M && y <= gy + WALL.height + M) ||
+      (Math.hypot(x - TOWER.x, z - TOWER.z) <= TOWER.radius + M &&
+       y >= gy - M && y <= gy + TOWER.height + M) ||
+      (Math.hypot(x - ROCK.x, y - rockCy, z - ROCK.z) <= ROCK.radius + M) ||
+      (Math.hypot(x - TRUNK.x, z - TRUNK.z) <= TRUNK.radius + M &&
+       y >= gy - M && y <= gy + TRUNK.height + M);
+    var inTerrain =
+      x >= SLICE_MIN[0] && x <= SLICE_MAX[0] && z >= SLICE_MIN[1] && z <= SLICE_MAX[1] &&
+      isTerrain[cloud.mat[i]] && Math.abs(y - gy) <= 0.75;
+    if (inProps) { cloud.alp[i] = 0; counts.props++; }
+    else if (inTerrain) { cloud.alp[i] = 0; counts.terrain++; }
+  }
+  window.__app.meshMask = counts;
+}
+
 async function applyCloud(result, req, first) {
   var scene = sdf.scenes[req.realm];
   app.realm = req.realm;
@@ -739,6 +793,7 @@ async function applyCloud(result, req, first) {
   app.pending = buildQueue ? buildQueue.state.pending : null;
 
   R.applySky(scene, currentSunDir());
+  applyMeshMask(result.cloud, scene);
   await R.upload(result.cloud, syncCam());
   if (R.setSunVolume) {
     try {
