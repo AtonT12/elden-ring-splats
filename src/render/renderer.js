@@ -16,6 +16,7 @@ import { createSplatNodes } from './splat/splatNodes.js';
 import { createSplatGeometry, createSplatMaterial } from './splat/splatMaterial.js';
 import { createSorter } from './splat/sort.js';
 import { createGBuffer } from './gbuffer/gbuffer.js';
+import { createWorldMesh } from './mesh/worldMesh.js';
 import { createPipeline } from './post/pipeline.js';
 import { createVelocity } from './post/velocity.js';
 import { createTAA } from './post/taa.js';
@@ -76,6 +77,7 @@ export async function init(canvas, opts = {}) {
     w: canvas.width, h: canvas.height, outW: canvas.width, outH: canvas.height,
     count: 0, cloud: null, scene: null,
     sortMs: 0, drawMs: 0, genMs: 0,
+    mesh: null, meshScene: null,
     quality: 2, maxPx: 30, splatScale: 1,
     qDof: 1.15, qBloom: 0.08,
     density: 1, coverBoost: 1.5,
@@ -169,6 +171,10 @@ export async function init(canvas, opts = {}) {
   let sharedGeo = null;
   let gbuffer = null;
   let pipe = null;
+  /* Hybrid mesh+splat: the opaque world mesh (own scene) + its facade handle.
+     setMesh is the sole owner of this lifecycle (upload() must not touch it —
+     the world mesh is scene-level, independent of the per-cloud splat state). */
+  let worldMesh = null;
   /* M3.2 sun-transmittance volume (3D texture + its AABB). */
   const volumeSlot = createVolumeTexture();
   let volumeBounds = null;
@@ -328,6 +334,41 @@ export async function init(canvas, opts = {}) {
       R.palette[i * 3 + 2] = c[2];
     }
     if (sorter && sorter.cloud) setMaterialUniforms(u, R.materials);
+    if (worldMesh && worldMesh.setLighting) worldMesh.setLighting(R.skyP);
+  };
+
+  /* Hybrid mesh+splat facade: setMesh(meshData) builds/replaces the opaque
+     world mesh, setMesh(null) drops it and returns to the pure-splat path.
+     Never throws into the frame loop. R.mesh is {hash, vertexCount,
+     indexCount} or null; R.meshScene is the world mesh's scene (or null). */
+  const disposeWorldMesh = () => {
+    if (worldMesh) {
+      try { worldMesh.dispose(); } catch (e) { /* optional */ }
+      worldMesh = null;
+    }
+    R.mesh = null;
+    R.meshScene = null;
+    if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(null);
+  };
+  R.setMesh = (meshDataOrNull) => {
+    disposeWorldMesh();
+    if (meshDataOrNull === null || meshDataOrNull === undefined) return null;
+    try {
+      worldMesh = createWorldMesh(meshDataOrNull);
+      R.mesh = {
+        hash: meshDataOrNull.hash,
+        vertexCount: meshDataOrNull.vertexCount,
+        indexCount: meshDataOrNull.indexCount
+      };
+      R.meshScene = worldMesh.scene;
+      if (R.skyP) worldMesh.setLighting(R.skyP);
+      if (gbuffer && gbuffer.setMeshScene) gbuffer.setMeshScene(R.meshScene);
+      return R.mesh;
+    } catch (e) {
+      disposeWorldMesh();
+      console.warn('R.setMesh: failed to build world mesh', e);
+      return null;
+    }
   };
 
   R.resize = (w, h) => {
@@ -423,7 +464,8 @@ export async function init(canvas, opts = {}) {
          The pipeline skips it entirely when the tier (or ?gbuf=0) disables AO. */
       gbuffer = createGBuffer(renderer, {
         geometry,
-        nodes: createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, variant: 'gbuffer' })
+        nodes: createSplatNodes({ buffers, orderRead: sorter.sort.orderRead, u, variant: 'gbuffer' }),
+        meshScene: R.meshScene
       });
       R._gbuffer = gbuffer;
       gbWarmed = false;
@@ -717,6 +759,7 @@ export async function init(canvas, opts = {}) {
     }
     const moved = await p.render({
       splatScene, cam, sorter, splatU: u, skyP: R.skyP, frame: frameFor(cam, time || 0),
+      meshScene: R.meshScene,
       compOpts: {
         coverBoost: R.coverBoost, bloom: bloomAmt,
         w: p.targets.composite.width, h: p.targets.composite.height,

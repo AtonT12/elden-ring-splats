@@ -22,6 +22,8 @@ import { resolveSunDir } from './render/sky/skyParams.js';
 import { camera } from './camera/camera.js';
 import { init as renderInit } from './render/renderer.js';
 import { UI } from './ui/ui.js';
+import { MESH_SCHEMA } from './gen/meshBuilder.js';
+import { buildLandsMesh } from './art/mesh/landsMesh.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -39,6 +41,9 @@ function qFloat(name) {
 var Q = {
   realm: qp.get('realm'),
   seed: qp.get('seed'),
+  /* Hybrid repr opt-in: ?repr=hybrid draws a mesh scene with the splats;
+     any other value (or the absent param) stays pure splat. */
+  repr: qp.get('repr') === 'hybrid' ? 'hybrid' : 'splat',
   count: qInt('count', null, 50000, 900000),
   px: qInt('px', null, 2, 8),
   freeze: qp.get('freeze') === '1',
@@ -520,6 +525,18 @@ function cacheCloud(req, cloud) {
   while (app.cacheOrder.length > 3) delete app.cache[app.cacheOrder.shift()];
 }
 
+/* M-hybrid mesh cache: independent of the cloud cache (the cloud is
+   identical in both modes and its cache identity must not move). The mesh
+   depends only on realm/seed/schema, so a single slot is enough. */
+var meshCache = { key: '', data: null };
+function loadMesh(req) {
+  var key = [req.realm, req.seed, MESH_SCHEMA].join('|');
+  if (meshCache.key === key && meshCache.data) return meshCache.data;
+  var data = buildLandsMesh({ scene: sdf.scenes[req.realm], seed: req.seed, count: req.count });
+  meshCache = { key: key, data: data };
+  return data;
+}
+
 function loadCloud(req, token) {
   var key = cacheKey(req.realm, req.seed, req.count);
   if (app.cache[key]) return Promise.resolve({ cloud: app.cache[key], genMs: 0 });
@@ -730,6 +747,22 @@ async function applyCloud(result, req, first) {
       /* The fog pass degrades to off without a volume; never fail a build. */
       try { UI.debug('sun volume failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
     }
+  }
+  /* M-hybrid: mesh scene in front/behind the splats. A mesh failure must
+     never break a build (same guard as the sun volume above). */
+  window.__app.mesh = null;
+  if (R.setMesh) {
+    if (Q.repr === 'hybrid') {
+      try {
+        R.setMesh(loadMesh(req));
+      } catch (e) {
+        try { R.setMesh(null); } catch (ignore) { /* ignore */ }
+        try { UI.debug('mesh failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
+      }
+    } else {
+      try { R.setMesh(null); } catch (ignore) { /* ignore */ }
+    }
+    window.__app.mesh = R.mesh || null;
   }
   cacheCloud(req, result.cloud);
   UI.setRealm(req.realm);

@@ -235,7 +235,7 @@ export function createPipeline(renderer, W, H) {
        skipped — the average is frozen); animated scenes render one crisp
        sample. sort() returning true (view moved) restarts accumulation. */
     async render(args) {
-      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset, gbuffer, fog, bloomMip, taa, velocity, dof: dofCfg, ssgi: ssgiCfg, ssr: ssrCfg } = args;
+      const { splatScene, cam, sorter, splatU, skyP, frame, compOpts, finalOpts, animate, time, forceSort, forceAccumReset, gbuffer, fog, bloomMip, taa, velocity, dof: dofCfg, ssgi: ssgiCfg, ssr: ssrCfg, meshScene } = args;
       setSkyUniforms(skyU, skyP, frame);
       setCompositeUniforms(compU, skyP, compOpts);
       setFinalUniforms(finalU, finalOpts);
@@ -250,6 +250,10 @@ export function createPipeline(renderer, W, H) {
       const drawSplat = () => {
         renderer.setRenderTarget(targets.splat);
         renderer.clear();
+        /* Hybrid mesh+splat: opaque world mesh first (writes depth), then the
+           transparent splats depth-test against it. Absent/null meshScene
+           leaves the splat-only path bit-identical. */
+        if (meshScene) renderer.render(meshScene, cam);
         renderer.render(splatScene, cam);
       };
       const addIntoAccum = () => {

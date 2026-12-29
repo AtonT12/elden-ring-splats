@@ -22,7 +22,8 @@
    same flipped uv as every other target. */
 import {
   Fn, vec2, vec3, vec4, float, texture, varyingProperty, positionGeometry,
-  mrt, output, select, max, clamp
+  mrt, output, select, max, min, clamp,
+  normalViewGeometry, positionView, cameraNear, cameraFar
 } from 'three/tsl';
 import {
   RenderTarget, NodeMaterial, Scene, Mesh, BufferGeometry, BufferAttribute,
@@ -60,7 +61,7 @@ function quadMaterial(vertexNode, colorNode) {
 const WEIGHT_MIN = 0.02;
 const _size = new Vector2();
 
-export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
+export function createGBuffer(renderer, { geometry, nodes, scale = 0.5, meshScene = null }) {
   const ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const geo = fullscreenTriangleUv();
 
@@ -95,15 +96,65 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
   mrtNode.setClearColor('aux', 0x000000, 0);
   mrtNode.setClearColor('mat', 0x000000, 0);
 
+  /* ---- hybrid mesh G-buffer (opaque world mesh) ----
+     Mirrors the splat conventions exactly: view-space normal in 'output'
+     (weight 1 in .a), window depth in 'aux' (weight in .y), rough/metal in
+     'mat' (weight in .z). transparent + NoBlending keeps the raw write —
+     three forces alpha to 1 on opaque materials, which would clobber the
+     weight channels the resolves divide by. The depth formula is the splat
+     one (splatNodes.js depthP): f/(f-n) * (1 + n/zv).
+     Built lazily on the first setMeshScene(), so a splat-only run constructs
+     nothing the pre-hybrid path did not. */
+  let meshMaterial = null;
+  let meshMrtNode = null;
+  const ensureMeshGBuffer = () => {
+    if (meshMaterial) return;
+    meshMaterial = new NodeMaterial();
+    meshMaterial.colorNode = Fn(() => vec4(normalViewGeometry, float(1)))();
+    meshMaterial.transparent = true;
+    meshMaterial.blending = NoBlending;
+    meshMaterial.depthTest = true;
+    meshMaterial.depthWrite = true;
+    meshMaterial.fog = false;
+    const meshDepthP = Fn(() => {
+      const zv = min(positionView.z, float(-1e-4)).toVar('gbMeshZv');
+      return clamp(cameraFar.div(cameraFar.sub(cameraNear))
+        .mul(float(1).add(cameraNear.div(zv))), 0.0, 1.0);
+    })();
+    meshMrtNode = mrt({
+      output: output,
+      aux: vec4(meshDepthP, float(1), float(0), float(0)),
+      mat: vec4(float(0.8), float(0), float(1), float(0))
+    });
+    meshMrtNode.setBlendMode('aux', { blending: NoBlending });
+    meshMrtNode.setBlendMode('mat', { blending: NoBlending });
+    meshMrtNode.setClearColor('output', 0x000000, 0);
+    meshMrtNode.setClearColor('aux', 0x000000, 0);
+    meshMrtNode.setClearColor('mat', 0x000000, 0);
+  };
+  /* Mirror of the world mesh scene: same geometries, G-buffer material. The
+     geometries stay owned by worldMesh.js (never disposed here). */
+  let meshMirror = null;
+
   const scene = new Scene();
   const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
   scene.add(mesh);
 
-  const gRT = new RenderTarget(1, 1, { count: 3, type: HalfFloatType, depthBuffer: false });
-  gRT.textures[0].name = 'output';
-  gRT.textures[1].name = 'aux';
-  gRT.textures[2].name = 'mat';
+  /* The MRT target has two flavours: the original depth-less one, so the
+     splat-only path stays exactly the pre-hybrid one, and a depth-enabled
+     twin used only while a world mesh is present (measured: a permanently
+     depth-enabled gRT shifts the splat-only frame beyond the harness's own
+     run-to-run noise). Swapping it rebuilds the three resolve quads against
+     the new textures. */
+  const makeGRT = (depth) => {
+    const rt = new RenderTarget(1, 1, { count: 3, type: HalfFloatType, depthBuffer: depth });
+    rt.textures[0].name = 'output';
+    rt.textures[1].name = 'aux';
+    rt.textures[2].name = 'mat';
+    return rt;
+  };
+  let gRT = makeGRT(false);
   const normalRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   const depthRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   const matRT = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
@@ -115,56 +166,76 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
     vFlip.assign(vec2(positionGeometry.x.mul(0.5).add(0.5), float(0.5).sub(positionGeometry.y.mul(0.5))));
     return vec4(positionGeometry, 1);
   })();
-  const normalMat = quadMaterial(resolveVert, Fn(() => {
-    const s = texture(gRT.textures[0], vFlip).toVar('gbN');
-    const valid = s.a.greaterThan(WEIGHT_MIN).toVar('gbNValid');
-    const n = s.xyz.div(max(s.a, 1e-4)).toVar('gbNRaw');
-    const len = n.length().toVar('gbNLen');
-    /* Opposing normals cancel to a near-zero vector: normalising that would
-       amplify float noise into a random direction, so it resolves as "no
-       normal" and writes a camera-facing (0,0,1) instead. GTAONode does NOT
-       fall back to a depth-derived normal once a normalNode is supplied, so
-       this is a deliberate trade: cancelled pixels get a facing-camera normal
-       (slightly under-occluded) rather than a random one. */
-    const ok = valid.and(len.greaterThan(1e-3)).toVar('gbNOk');
-    return vec4(select(ok, n.div(max(len, 1e-5)), vec3(0, 0, 1)), select(ok, float(1), float(0)));
-  })());
-  const depthMat = quadMaterial(resolveVert, Fn(() => {
-    const s = texture(gRT.textures[1], vFlip).toVar('gbD');
-    /* The aux attachment carries (a*depth, a, 0, 0): the accumulated weight is
-       in .y, NOT .a. Reading .a made `valid` depend on the attachment's clear
-       alpha, which WebGPUBackend sets to 1 for every MRT attachment past the
-       first — so every pixel looked weighted, sky resolved to depth 0 and GTAO
-       treated most of the frame as geometry on the near plane. */
-    const valid = s.y.greaterThan(WEIGHT_MIN).toVar('gbDValid');
-    const d = clamp(s.x.div(max(s.y, 1e-4)), 0.0, 1.0).toVar('gbDRaw');
-    /* sky must resolve to exactly 1.0: GTAONode discards background depth */
-    return vec4(select(valid, d, float(1)), select(valid, float(1), float(0)), float(0), float(1));
-  })());
-  const matMat = quadMaterial(resolveVert, Fn(() => {
-    const s = texture(gRT.textures[2], vFlip).toVar('gbM');
-    /* The mat attachment carries (a·rough, a·metal, a, 0): the accumulated
-       weight is in .z (M4.6). The resolve's validity bit MUST be exactly
-       that weight's bit (s.z > WEIGHT_MIN) — tests/visual/ssgi.mjs pins
-       matValid == raw .z-weighted count, the same invariant the aux/depth
-       pair carries on its .y. */
-    const valid = s.z.greaterThan(WEIGHT_MIN).toVar('gbMValid');
-    const rough = clamp(s.x.div(max(s.z, 1e-4)), 0.0, 1.0).toVar('gbMRough');
-    const metal = clamp(s.y.div(max(s.z, 1e-4)), 0.0, 1.0).toVar('gbMMetal');
-    return vec4(rough, metal, select(valid, float(1), float(0)), float(1));
-  })());
+  const makeResolves = (rt) => ({
+    normalMat: quadMaterial(resolveVert, Fn(() => {
+      const s = texture(rt.textures[0], vFlip).toVar('gbN');
+      const valid = s.a.greaterThan(WEIGHT_MIN).toVar('gbNValid');
+      const n = s.xyz.div(max(s.a, 1e-4)).toVar('gbNRaw');
+      const len = n.length().toVar('gbNLen');
+      /* Opposing normals cancel to a near-zero vector: normalising that would
+         amplify float noise into a random direction, so it resolves as "no
+         normal" and writes a camera-facing (0,0,1) instead. GTAONode does NOT
+         fall back to a depth-derived normal once a normalNode is supplied, so
+         this is a deliberate trade: cancelled pixels get a facing-camera normal
+         (slightly under-occluded) rather than a random one. */
+      const ok = valid.and(len.greaterThan(1e-3)).toVar('gbNOk');
+      return vec4(select(ok, n.div(max(len, 1e-5)), vec3(0, 0, 1)), select(ok, float(1), float(0)));
+    })()),
+    depthMat: quadMaterial(resolveVert, Fn(() => {
+      const s = texture(rt.textures[1], vFlip).toVar('gbD');
+      /* The aux attachment carries (a*depth, a, 0, 0): the accumulated weight is
+         in .y, NOT .a. Reading .a made `valid` depend on the attachment's clear
+         alpha, which WebGPUBackend sets to 1 for every MRT attachment past the
+         first — so every pixel looked weighted, sky resolved to depth 0 and GTAO
+         treated most of the frame as geometry on the near plane. */
+      const valid = s.y.greaterThan(WEIGHT_MIN).toVar('gbDValid');
+      const d = clamp(s.x.div(max(s.y, 1e-4)), 0.0, 1.0).toVar('gbDRaw');
+      /* sky must resolve to exactly 1.0: GTAONode discards background depth */
+      return vec4(select(valid, d, float(1)), select(valid, float(1), float(0)), float(0), float(1));
+    })()),
+    matMat: quadMaterial(resolveVert, Fn(() => {
+      const s = texture(rt.textures[2], vFlip).toVar('gbM');
+      /* The mat attachment carries (a·rough, a·metal, a, 0): the accumulated
+         weight is in .z (M4.6). The resolve's validity bit MUST be exactly
+         that weight's bit (s.z > WEIGHT_MIN) — tests/visual/ssgi.mjs pins
+         matValid == raw .z-weighted count, the same invariant the aux/depth
+         pair carries on its .y. */
+      const valid = s.z.greaterThan(WEIGHT_MIN).toVar('gbMValid');
+      const rough = clamp(s.x.div(max(s.z, 1e-4)), 0.0, 1.0).toVar('gbMRough');
+      const metal = clamp(s.y.div(max(s.z, 1e-4)), 0.0, 1.0).toVar('gbMMetal');
+      return vec4(rough, metal, select(valid, float(1), float(0)), float(1));
+    })())
+  });
+  let resolves = makeResolves(gRT);
   const normalScene = new Scene();
-  const normalMesh = new Mesh(geo, normalMat);
+  const normalMesh = new Mesh(geo, resolves.normalMat);
   normalMesh.frustumCulled = false;
   normalScene.add(normalMesh);
   const depthScene = new Scene();
-  const depthMesh = new Mesh(geo, depthMat);
+  const depthMesh = new Mesh(geo, resolves.depthMat);
   depthMesh.frustumCulled = false;
   depthScene.add(depthMesh);
   const matScene = new Scene();
-  const matMesh = new Mesh(geo, matMat);
+  const matMesh = new Mesh(geo, resolves.matMat);
   matMesh.frustumCulled = false;
   matScene.add(matMesh);
+
+  /* Swap gRT between the depth-less and depth-enabled flavour, rebuilding the
+     resolve quads against the new textures. No-op when the flavour matches. */
+  const useDepthGRT = (want) => {
+    if (!!gRT.depthBuffer === want) return;
+    const w = gRT.width, h = gRT.height;
+    const old = resolves;
+    gRT.dispose();
+    gRT = makeGRT(want);
+    gRT.setSize(w, h);
+    resolves = makeResolves(gRT);
+    normalMesh.material = resolves.normalMat;
+    depthMesh.material = resolves.depthMat;
+    matMesh.material = resolves.matMat;
+    for (const m of [old.normalMat, old.depthMat, old.matMat]) m.dispose();
+    state.targets.g = gRT;
+  };
 
   /* ---- GTAO + copy ---- */
   const passVert = Fn(() => vec4(positionGeometry, 1))();
@@ -257,6 +328,28 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
     },
     /* Renderer-facing alias (the tier field is named gbufScale). */
     setGbufScale(s) { return state.setScale(s); },
+    /* Hybrid mesh+splat: swap the opaque world mesh scene in or out. The
+       mirror shares the world mesh's geometries (owned by worldMesh.js) and
+       only switches the material. The splat surface pass depth-tests against
+       the mesh depth while a mesh is present, and stays depthTest=false (the
+       pre-hybrid behaviour) when there is none. */
+    setMeshScene(sceneOrNull) {
+      meshMirror = null;
+      material.depthTest = !!sceneOrNull;
+      useDepthGRT(!!sceneOrNull);
+      if (!sceneOrNull) return;
+      ensureMeshGBuffer();
+      const mirror = new Scene();
+      sceneOrNull.traverse((o) => {
+        if (!o.isMesh) return;
+        const m = new Mesh(o.geometry, meshMaterial);
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(o.matrix);
+        m.frustumCulled = o.frustumCulled;
+        mirror.add(m);
+      });
+      meshMirror = mirror;
+    },
     /* Full G-buffer + AO refresh for the current camera. */
     render(cam) {
       state.setSize();
@@ -270,6 +363,13 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
          restore would leave every later pass rendering with two attachments
          into single-attachment targets (permanent black frame). */
       try {
+        /* Hybrid: opaque mesh first (writes depth, weight 1 per attachment),
+           then the additive splat surface pass depth-tested against it. */
+        if (meshMirror) {
+          renderer.setMRT(meshMrtNode);
+          renderer.render(meshMirror, cam);
+          renderer.setMRT(mrtNode);
+        }
         renderer.render(scene, cam);
       } finally {
         renderer.setMRT(prevMRT);
@@ -293,7 +393,7 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
     dispose() {
       if (aoNode) { try { aoNode.dispose(); } catch (e) { /* optional */ } aoNode = null; }
       aoResScale = null;
-      for (const m of [material, normalMat, depthMat, matMat, aoMat]) {
+      for (const m of [material, meshMaterial, resolves.normalMat, resolves.depthMat, resolves.matMat, aoMat]) {
         if (m && typeof m.dispose === 'function') m.dispose();
       }
       for (const t of [gRT, normalRT, depthRT, matRT, aoRT]) t.dispose();
@@ -301,5 +401,6 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5 }) {
       aoGeo.dispose();
     }
   };
+  if (meshScene) state.setMeshScene(meshScene);
   return state;
 }
