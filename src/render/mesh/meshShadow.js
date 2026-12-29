@@ -63,10 +63,15 @@ export function createMeshShadow(renderer, chunks) {
     }
     geometries.push(geometry);
   }
-  const centre = (anyVertex && Number.isFinite(minX))
+  if (hasShadow) {
+    /* Splat canopy proxies sit up to ~12 m above and ~14 m outside the caster
+       chunks; widen the fixed frustum once here so the proxies never clip. */
+    minX -= 14; maxX += 14; minZ -= 14; maxZ += 14; maxY += 12;
+  }
+  const centre = (anyVertex && Number.isFinite(minX) && hasShadow)
     ? new Vector3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
     : new Vector3(0, 0, 0);
-  const diag = (anyVertex && Number.isFinite(minX))
+  const diag = (anyVertex && Number.isFinite(minX) && hasShadow)
     ? Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) : 0;
   let radius = 0.5 * diag;
   if (!(radius > 0) || !Number.isFinite(radius)) radius = 1;
@@ -161,9 +166,47 @@ export function createMeshShadow(renderer, chunks) {
     }
   };
 
+  /* Splat canopy shadow proxies: coarse octahedra (one merged geometry, same
+     depth material) around canopy clusters, cast-only — never drawn in the
+     beauty pass. Let the splat trees cast a sun shadow without converting
+     them to meshes. */
+  const PROXY_V = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const PROXY_T = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+  let proxyGeo = null;
+  let proxyMesh = null;
+  const clearProxies = () => {
+    if (proxyMesh) { scene.remove(proxyMesh); proxyMesh = null; }
+    if (proxyGeo) { proxyGeo.dispose(); proxyGeo = null; }
+  };
+  const setProxies = (proxies) => {
+    if (disposed) return;
+    clearProxies();
+    if (!hasShadow || !proxies || !proxies.length) return;
+    const pos = new Float32Array(proxies.length * 18);
+    const idx = [];
+    for (let k = 0; k < proxies.length; k++) {
+      const p = proxies[k];
+      const base = k * 6;
+      for (let v = 0; v < 6; v++) {
+        const q = PROXY_V[v], o = (base + v) * 3;
+        pos[o] = p.x + q[0] * p.r;
+        pos[o + 1] = p.y + q[1] * p.r * 0.8;
+        pos[o + 2] = p.z + q[2] * p.r;
+      }
+      for (let t = 0; t < 8; t++) idx.push(base + PROXY_T[t][0], base + PROXY_T[t][1], base + PROXY_T[t][2]);
+    }
+    proxyGeo = new BufferGeometry();
+    proxyGeo.setAttribute('position', new BufferAttribute(pos, 3));
+    proxyGeo.setIndex(idx);
+    proxyMesh = new Mesh(proxyGeo, material);
+    proxyMesh.frustumCulled = false;
+    scene.add(proxyMesh);
+  };
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearProxies();
     for (const g of geometries) g.dispose();
     material.dispose();
     rt.dispose();
@@ -174,6 +217,7 @@ export function createMeshShadow(renderer, chunks) {
     uniforms: { uMatrix, uOrigin, uDir, uDepthSpan },
     texel: 1 / size,
     render,
+    setProxies,
     dispose
   };
 }

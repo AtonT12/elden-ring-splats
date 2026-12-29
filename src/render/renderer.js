@@ -394,6 +394,16 @@ export async function init(canvas, opts = {}) {
     }
   };
 
+  /* Splat canopy shadow proxies (main.js clusters canopy splats into coarse
+     spheres): handed to the shadow map as cast-only octahedra. */
+  R.setShadowProxies = (proxies) => {
+    if (!meshShadow) return;
+    try {
+      meshShadow.setProxies(proxies);
+      lastShadowSun = null; /* force the next draw to re-render the shadow map */
+    } catch (e) { /* proxies are optional */ }
+  };
+
   R.resize = (w, h) => {
     const pr = (typeof renderer.getPixelRatio === 'function') ? renderer.getPixelRatio() : 1;
     const sdw = Math.max(1, Math.round(w * R.renderScale));

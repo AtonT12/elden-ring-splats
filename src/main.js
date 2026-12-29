@@ -759,14 +759,19 @@ function fadeIn() {
    radius mirroring the tapered mesh) + root skirt, bark materials only so the
    canopy and boughs stay splats. The counts ride on the cloud for the cache. */
 var ERD_BARK_BASES = ['BARK', 'BARK_DK', 'GOLD'];
+/* Splat materials that read as tree canopy/foliage volumes: clustered into
+   coarse shadow proxy spheres so splat canopies cast a sun shadow. */
+var CANOPY_BASES = ['CANOPY', 'LEAF', 'LEAF_CLUSTER', 'PINE', 'PINE_HI'];
 function applyMeshMask(cloud, scene) {
   var table = normalize(scene.mats);
   var lvl = new Uint8Array(table.list.length);
   var erdLvl = new Uint8Array(table.list.length);
+  var leafLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
     lvl[table.list[ti].id] = terrainMaskClass(base);
     if (ERD_BARK_BASES.indexOf(base) >= 0) erdLvl[table.list[ti].id] = 1;
+    if (CANOPY_BASES.indexOf(base) >= 0) leafLvl[table.list[ti].id] = 1;
   }
   var M = SLICE_MARGIN;
   var ground = scene.ground;
@@ -885,6 +890,31 @@ function applyMeshMask(cloud, scene) {
     counts.terrain++;
   }
   cloud.meshMask = counts;
+
+  /* Splat canopy shadow proxies: bucket leaf/canopy splats in 4 m cells over
+     the land-chunk footprint and drop one coarse sphere per populated cell. */
+  var chX0 = CHUNK.originX + minI * CHUNK.size - 6, chX1 = CHUNK.originX + (maxI + 1) * CHUNK.size + 6;
+  var chZ0 = CHUNK.originZ + minJ * CHUNK.size - 6, chZ1 = CHUNK.originZ + (maxJ + 1) * CHUNK.size + 6;
+  var CELL = 4, buckets = new Map();
+  for (var pi = 0; pi < n; pi++) {
+    if (!leafLvl[mat[pi]]) continue;
+    var px = pos[pi * 3], py = pos[pi * 3 + 1], pz = pos[pi * 3 + 2];
+    if (px < chX0 || px > chX1 || pz < chZ0 || pz > chZ1) continue;
+    var key = Math.floor(px / CELL) + ',' + Math.floor(py / CELL) + ',' + Math.floor(pz / CELL);
+    var b = buckets.get(key);
+    if (!b) { b = { sx: 0, sy: 0, sz: 0, n: 0 }; buckets.set(key, b); }
+    b.sx += px; b.sy += py; b.sz += pz; b.n++;
+  }
+  var proxies = [];
+  buckets.forEach(function (b) {
+    if (b.n < 4) return;
+    proxies.push({
+      x: b.sx / b.n, y: b.sy / b.n, z: b.sz / b.n,
+      r: Math.min(3.2, 0.6 + Math.sqrt(b.n) * 0.28)
+    });
+  });
+  cloud.meshProxies = proxies;
+  counts.proxies = proxies.length;
 }
 
 async function applyCloud(result, req, first) {
@@ -919,6 +949,9 @@ async function applyCloud(result, req, first) {
       compactCloud(result.cloud);
       result.cloud.meshCompacted = true;
     }
+  }
+  if (R.setShadowProxies) {
+    try { R.setShadowProxies((result.cloud && result.cloud.meshProxies) || null); } catch (e) { /* optional */ }
   }
   window.__app.meshMask = (result.cloud && result.cloud.meshMask) || null;
   await R.upload(result.cloud, syncCam());
