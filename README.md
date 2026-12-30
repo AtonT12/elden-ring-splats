@@ -51,12 +51,12 @@ A beautification pass over the same three realms, same style, same scale, same r
 
 `?repr=splat` (the default) is unchanged. `?repr=hybrid` moves the static world onto an opaque mesh and keeps the splats for what they are good at:
 
-- **Chunked terrain**: 10 land chunks of 40 m anchored at the Limgrave slice, chosen by the scene coast and coast-clipped so no plate hangs over the abyss; 0.5 m `hi` / 1 m `lo` terrain grids per chunk with per-chunk distance LOD (60 m), frustum culling and boundary vertices shared by construction, central-difference normals across seams.
-- **Landmarks**: the Limgrave 40 m slice (ruined wall + round tower, boulder, living tree with foliage, 12 000 **instanced** grass blades — one InstancedMesh over a 5-vertex blade template with per-instance matrix/tint), the Limgrave keep (block, crenellation, main tower + cone roof, broken tower, gatehouse, curtain walls), the Erdtree trunk + buttress roots + foot-city ring (8 towers, chord walls, cathedral, bridges; canopy/boughs stay splats), a Caelid cluster (boulders, dead tree, ruined wall) and the Caelid hero dead tree + 12-tree dead grove. Parametric, deterministic, own `mesh|…` RNG stream; `MESH_SCHEMA` 2; per-chunk and aggregate 8-hex mesh hash; the cloud RNG and splat baselines are untouched.
+- **Chunked terrain**: 10 land chunks of 40 m anchored at the Limgrave slice, chosen by the scene coast and coast-clipped so no plate hangs over the abyss; 0.5 m `hi` / 1 m `lo` terrain grids per chunk with per-chunk distance LOD (60 m), frustum culling, shared boundary vertices with central-difference normals across seams and a 0.7 m downward boundary skirt that hides hi↔lo LOD slits.
+- **Landmarks**: the Limgrave 40 m slice (ruined wall + round tower, boulder, living tree with foliage, 12 000 **instanced** grass blades — one InstancedMesh over a 5-vertex blade template with per-instance matrix/tint), the Limgrave keep (block, crenellation, main tower + cone roof, broken tower, gatehouse, curtain walls), the Erdtree trunk + buttress roots + foot-city ring (8 towers, chord walls, cathedral, bridges; canopy/boughs stay splats), a Caelid cluster (boulders, dead tree, ruined wall) + the Caelid hero dead tree with a 12-tree dead grove + the Caelid stoneworks (10 leaning monoliths, the 2-wall ruin, 5 outer ruin slabs), and the lowland architecture (crossroads waystone, chapel, graveyard, 9-stone ring). Parametric, deterministic, own `mesh|…` RNG stream; `MESH_SCHEMA` 2; per-chunk and aggregate 8-hex mesh hash; the cloud RNG and splat baselines are untouched.
 - **Material**: one `NodeMaterial` for every chunk — world-space triplanar detail per vertex layer (rock / soil / grass / masonry / bark), brick seams / strata / bark striation in both albedo and a finite-difference detail normal, matte GGX specular, distance-faded detail; lit with the splat bake's own `LIGHT` balance and `ALBEDO_MEAN` so the mesh sits at the splat world's exposure.
 - **Shadow**: manual light-space orthographic depth map (the feature chunks rendered from the sun into a 1024/2048 HalfFloat RT, nearest-sampled, 3×3 PCF, normal offset), re-rendered only when the sun or mesh changes.
 - **Composition**: the opaque mesh draws into the splat target before the transparent splats (which depth-test against it), writes view normal / depth / rough / metal into the G-buffer so GTAO, volumetric fog, TAA, DOF and SSGI/SSR see it, and outputs alpha 1 so the composite treats it as full cover.
-- **Hybrid quota reallocation**: when the cloud is built for `?repr=hybrid`, the quota weights move budget away from the replaced ground emitter before sampling (ground ×0.30; erd:canopy ×2.2, erd:leafClusters ×2.0, lim:pines ×1.6, copse ×2.0) — 150k: ground 48029→16259, erd:canopy 7828→19256. Masking (terrain materials inside land chunks, keep/city boxes, slice/Caelid/Erdtree volumes, ROT_BARK dead trees, FAR/FAR_DEEP ridges) plus `compactCloud` then drops the remaining replaced splats; per-chunk `meshBudget { total, masked }` is recorded on the cloud.
+- **Hybrid quota reallocation**: when the cloud is built for `?repr=hybrid`, the quota weights move budget away from the replaced ground emitter before sampling (ground ×0.30; erd:canopy ×2.2, erd:leafClusters ×2.0, lim:pines ×1.6, copse ×2.0) — 150k: ground 48029→16259, erd:canopy 7828→19256. Masking (terrain materials inside land chunks, keep/city/lowland/stone boxes, slice/Caelid/Erdtree volumes, ROT_BARK dead trees, FAR/FAR_DEEP ridges) plus `compactCloud` then drops the remaining replaced splats; per-chunk `meshBudget { total, masked }` is recorded on the cloud.
 - **Splat canopy shadows**: canopy/leaf splats are clustered into coarse proxy spheres rendered cast-only into the same shadow map, so splat canopies cast a sun shadow without meshing them.
 - **World edge**: a low-poly far ridge ring mesh (replacing the FAR/FAR_DEEP splat ridges) carries the horizon out past the coast; the cloud-sea splats stay.
 - **Caveats**: the mesh terrain is flat PBR without the splat bake's weathering/AO; the coastline is clipped at the mesh grid (jagged edge); the far ring is opaque (harder edge than the translucent splat ridges); instanced grass casts no shadow-map shadow; small scenery (monoliths, ruins, town props) stays splats.
@@ -69,7 +69,24 @@ A beautification pass over the same three realms, same style, same scale, same r
 | --- | --- |
 | ![Hybrid Erdtree](docs/screenshots/hybrid-erdtree.jpg) | ![Hybrid Caelid](docs/screenshots/hybrid-caelid.jpg) |
 
-Captures above: `?repr=hybrid&count=150000&quality=3&bake=cpu&freeze=1` (mesh hash `96851F7D`, 11 chunks, 16-frame static accumulation, hybrid cloud hash `37820F22`; `?repr=splat` keeps `F9361D07`). Visual gate: `node tests/visual/hybrid-capture.mjs --repr=hybrid --cam=shot|eye|mid --shots=overview,limgrave,erdtree,caelid --count=150000 --quality=3 --bake=cpu --out=artifacts/hybrid` (or `--repr=splat` for the A/B; the harness asserts both hashes, mesh chunk count, accumK and `pageErrors`). Tests: `node --test tests/mesh-builder.test.mjs tests/pack.test.mjs tests/lands.test.mjs`.
+Captures above: `?repr=hybrid&count=150000&quality=3&bake=cpu&freeze=1` (mesh hash `EE35822A`, 11 chunks, 16-frame static accumulation, hybrid cloud hash `37820F22`; `?repr=splat` keeps `F9361D07`). Visual gate: `node tests/visual/hybrid-capture.mjs --repr=hybrid --cam=shot|eye|mid --shots=overview,limgrave,erdtree,caelid --count=150000 --quality=3 --bake=cpu --out=artifacts/hybrid` (or `--repr=splat` for the A/B; the harness asserts both hashes, mesh chunk count, accumK and `pageErrors`). Tests: `node --test tests/mesh-builder.test.mjs tests/pack.test.mjs tests/lands.test.mjs`.
+
+### Hybrid performance record (SwiftShader — not a real-GPU claim)
+
+Measured on `?repr=hybrid&realm=lands&shot=overview&count=150000&quality=3&bake=cpu&freeze=1` at 1600×900; the WebGPU backend reports `webgpu google swiftshader` (`R.isSoftware = true`):
+
+| metric | value |
+| --- | --- |
+| hybrid cloud splats after mask + compaction | 78,657 (built 150,000; masked: terrain 19,306, props 1,287, erd 6,912, far 2,007, keep 9,998, city 6,178, caelidTrees 8,270, lowland 9,903, caelidStone 7,482; 212 canopy shadow proxies) |
+| mesh chunks / hi vertices / hi indices | 11 chunks, 48,306 verts, 218,670 indices |
+| lo LOD vertices / indices | 4,187 / 17,412 |
+| instanced grass | 12,000 instances over a 5-vertex template (1 draw) |
+| mesh build (node: lands chunks + far ring + instances) | 97 ms |
+| three `renderer.info.memory` | 33 geometries, 32 textures |
+| render calls / triangles over 16 static accumulation draws | 277 calls, 8,191,570 triangles |
+| `R.drawMs` / 16-draw wall average | 0.4 ms dispatch / 0.6 ms (async GPU submission only) |
+
+No real-GPU frame time, bandwidth or memory numbers exist for this build: every run here resolves to SwiftShader, so only the relative build/dispatch numbers above are recorded.
 
 ## Run
 
