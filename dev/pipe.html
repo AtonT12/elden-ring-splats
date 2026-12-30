@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>SPLATLANDS pipeline</title>
+<style>
+  html, body { margin: 0; background: #000; color: #ddd; font: 12px/1.5 monospace; }
+  canvas { display: block; }
+  #log { position: fixed; left: 8px; top: 8px; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body data-state="loading">
+<canvas id="c" width="1600" height="900"></canvas>
+<div id="log"></div>
+<script type="module" src="./pipe.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "capturedAt": "2026-12-21T02:06:36.439Z",
+  "realm": "lands",
+  "count": 150000,
+  "measured": {
+    "meanAbs": 0.02322510541558571,
+    "p95": 0.08956417938073476,
+    "aoMean": 0.4042586733770735,
+    "shMean": 0.23617637528604846,
+    "excludedFAR": 4172,
+    "noAOCount": 4172,
+    "shadowCount": 53243,
+    "noAOAoMax": 0,
+    "nonShadowShMax": 0
+  },
+  "threshold": {
+    "meanAbs": 0.03322510541558571,
+    "p95": 0.11956417938073476,
+    "aoMean": 0.4242586733770735,
+    "shMean": 0.2561763752860485
+  },
+  "note": "mask-aware: color over ALL points, ao over non-noAO, sh over shadow points (SwiftShader, single machine); re-measure deliberately with --record"
+}

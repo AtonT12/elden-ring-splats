@@ -1,32 +1,20 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-
-export function loadEngine(extraFiles = [], globals = {}) {
-  const sandbox = Object.assign({
-    setTimeout,
-    clearTimeout,
-    performance,
-    console,
-    ER: {}
-  }, globals);
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-
-  const files = [
-    'js/core.js',
-    'js/geometry.js',
-    'js/materials.js',
-    'js/sdf.js',
-    'js/sample.js',
-    'js/camera.js',
-    ...extraFiles
-  ];
-  for (const rel of files) {
-    const abs = path.resolve(process.cwd(), rel);
-    const code = fs.readFileSync(abs, 'utf8');
-    vm.runInContext(code, sandbox, { filename: rel });
-  }
-  return sandbox.ER;
+/* _engine.mjs — loads the pure ES modules and hands the tests the same
+   `ER.*` shaped object the classic scripts used to expose. */
+export async function loadEngine() {
+  const m = await import('../src/index.js');
+  return {
+    core: m.C,
+    bus: m.bus,
+    flags: m.flags,
+    geometry: m.geometry,
+    materials: m.materials,
+    sdf: m.sdf,
+    sample: { build: m.build, quotas: m.quotas, sortPosition: m.sortPosition },
+    camera: m.camera,
+    ui: {
+      computeLayout: m.computeLayout,
+      mergeIntent: m.mergeIntent,
+      latestQueue: m.latestQueue
+    }
+  };
 }

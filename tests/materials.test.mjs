@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadEngine } from './_engine.mjs';
 
-const ER = loadEngine();
+const ER = await loadEngine();
 
 test('materials normalize defaults, clamp values and preserve stable IDs', () => {
   const M = ER.materials;
-  assert.equal(M.MAX_MATERIALS, 32);
+  assert.equal(M.MAX_MATERIALS, 64);
   const set = M.normalize({
     BARK: { color: '#808080', roughness: 0 },
     WET: { color: '#202020', roughness: 2, metalness: -1, wetness: 0.6, glow: 2.5, solid: true },
@@ -25,18 +25,18 @@ test('materials normalize defaults, clamp values and preserve stable IDs', () =>
   assert.equal(edge.wear, 0);
   assert.equal(edge.moss, 0.3);
   assert.equal((set.flags[wet.id] & 1) !== 0, true);
-  assert.equal(set.params.length, 32 * 4);
+  assert.equal(set.params.length, 64 * 4);
   assert.equal(set.params[wet.id * 4], 1);
   assert.ok(Math.abs(set.params[wet.id * 4 + 2] - 0.6) < 1e-6);
 });
 
 test('materials reject overflow and cover all realm tables', () => {
   const many = {};
-  for (let i = 0; i < 33; i++) many['M' + i] = { color: '#808080' };
-  assert.throws(function () { ER.materials.normalize(many); }, /32/);
+  for (let i = 0; i < 65; i++) many['M' + i] = { color: '#808080' };
+  assert.throws(function () { ER.materials.normalize(many); }, /64/);
   for (const id of ['erdtree', 'limgrave', 'caelid']) {
     const set = ER.materials.normalize(ER.sdf.scenes[id].mats);
-    assert.ok(set.list.length > 8 && set.list.length <= 32);
+    assert.ok(set.list.length > 8 && set.list.length <= 64);
   }
 });
 

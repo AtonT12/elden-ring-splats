@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadEngine } from './_engine.mjs';
 
-const ER = loadEngine(['js/ui.js']);
+const ER = await loadEngine();
 const STAGES = [
   { sw: 1440, sh: 900 },
   { sw: 390, sh: 844 },

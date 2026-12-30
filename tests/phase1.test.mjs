@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadEngine } from './_engine.mjs';
 
-const ER = loadEngine();
+const ER = await loadEngine();
 
 test('materials expose solid/doubleSided flags and float mirror', () => {
   const set = ER.materials.normalize({
@@ -17,7 +17,7 @@ test('materials expose solid/doubleSided flags and float mirror', () => {
   assert.equal(set.flags[set.ids.B] & 2, 2);
   assert.equal(set.flags[set.ids.C], 0);
   assert.ok(set.flagsF && typeof set.flagsF.length === 'number');
-  assert.equal(set.flagsF.length, 32);
+  assert.equal(set.flagsF.length, 64);
   assert.equal(set.flagsF[set.ids.A], 1);
   assert.equal(set.flagsF[set.ids.B], 2);
 });

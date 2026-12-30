@@ -1,0 +1,78 @@
+{
+  "capturedAt": "2026-12-13T13:24:17.084Z",
+  "note": "self-consistent gate (not a legacy absolute): re-record after pipeline changes and eyeball the PNGs. finalMean is recorded too and checked two-sided, so AO/fog/bloom silently switching off fails instead of quietly lowering L1. M5.7 closeout re-recorded 2026-12-13 (this run): all M5 intentional content accumulated since the M5.3 record — M5.1 leaf clusters (mode 6, erdtree), M5.2 grass (mode 7, three realms), M5.4 cloth wave (mode 8), M5.5 water surface+metal (limgrave, a 0.55->0.74 + solid/metal — the capture L1 limgrave known-red is closed by this re-record), M5.6 shader detail (q3 tiers.detail=1, capture path runs it). Eyeballed erdtree/limgrave/caelid hero PNGs: correct orientation, no black/flipped frames; cloudsea band at horizon, limgrave pools visible, caelid brick seams visible. Prior M5.3 note is superseded by this record.",
+  "shots": {
+    "erdtree-hero": {
+      "l1": 0.0752,
+      "finalMean": [
+        0.4106,
+        0.2765,
+        0.2421
+      ]
+    },
+    "erdtree-wide": {
+      "l1": 0.0836,
+      "finalMean": [
+        0.3939,
+        0.2626,
+        0.241
+      ]
+    },
+    "erdtree-detail": {
+      "l1": 0.0801,
+      "finalMean": [
+        0.501,
+        0.3549,
+        0.2542
+      ]
+    },
+    "limgrave-hero": {
+      "l1": 0.0893,
+      "finalMean": [
+        0.1719,
+        0.2891,
+        0.3454
+      ]
+    },
+    "limgrave-wide": {
+      "l1": 0.1013,
+      "finalMean": [
+        0.1707,
+        0.2923,
+        0.3553
+      ]
+    },
+    "limgrave-detail": {
+      "l1": 0.1089,
+      "finalMean": [
+        0.1703,
+        0.2733,
+        0.3125
+      ]
+    },
+    "caelid-hero": {
+      "l1": 0.0476,
+      "finalMean": [
+        0.2138,
+        0.0831,
+        0.0695
+      ]
+    },
+    "caelid-wide": {
+      "l1": 0.0463,
+      "finalMean": [
+        0.2075,
+        0.0771,
+        0.0664
+      ]
+    },
+    "caelid-detail": {
+      "l1": 0.0521,
+      "finalMean": [
+        0.2342,
+        0.1051,
+        0.0821
+      ]
+    }
+  }
+}

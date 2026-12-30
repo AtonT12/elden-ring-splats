@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadEngine } from '../tests/_engine.mjs';
 
-const ER = loadEngine();
+const ER = await loadEngine();
 const counts = [6000, 75000];
 const outDir = path.resolve(process.argv[2] || 'artifacts/splatlands/baseline-a');
 const report = { generatedAt: new Date().toISOString(), counts, realms: {} };
