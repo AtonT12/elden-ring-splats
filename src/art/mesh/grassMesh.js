@@ -1,32 +1,36 @@
-/* grassMesh.js — deterministic tapered grass blades for the Limgrave slice.
-   Each blade is 5 verts / 3 tris (base quad + tip triangle), appended to the
-   caller's builder with LAYER.GRASS. Blades only land on grass-like terrain
-   (effective base key GROUND/PLAIN/PLAIN_DK, the same rule terrainMesh uses
-   for LAYER.GRASS) and outside the prop volumes (slice.js constants, 0.3 m
-   margin, same volumes as the splat mask in main.js).
-
-   Winding vs stored normals: with U = blade width direction and
-   F = U x +Y (the facing side), the quad is wound (left, right, mid-right,
-   mid-left) so its geometric normal is ~+F plus a positive Y component —
-   the blade bends toward -F, i.e. away from its facing side, which tilts
-   the geometric normal up. The stored normal is +Y tilted toward F, so
-   geometric . stored > 0 for both the quad and the tip triangle. */
+/* grassMesh.js — deterministic grass blade instances for the Limgrave slice.
+   Blades are NOT merged into chunk geometry any more: placement produces one
+   data record per blade (base position, yaw, height, width, lean, colour) and
+   the renderer draws all of them as a single InstancedMesh over a shared
+   5-vertex blade template (worldMesh.js). Blades only land on grass-like
+   terrain (layer GRASS) outside the prop volumes (slice.js, shared with the
+   splat mask). The template winding matches its stored normal by construction
+   (see makeGrassTemplateGeometry in worldMesh.js). */
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
-import { LAYER } from '../../gen/meshBuilder.js';
+import { LAYER, meshRng } from '../../gen/meshBuilder.js';
 import { SLICE_MIN, SLICE_MAX, sliceVolumes } from './slice.js';
 import { createTerrainLookup } from './terrainMesh.js';
 
 const TARGET = 12000;
 const MAX_ATTEMPTS = 140000;
+const GREEN_TINT = [0.78, 0.92, 0.66];
 
-export function buildGrassMesh(B, { scene, rng, lookup }) {
+export function buildGrassInstances({ scene, seed, lookup }) {
   if (!lookup) lookup = createTerrainLookup(scene);
+  const rng = meshRng(scene.id, seed, 'chunk/grass');
   const vol = sliceVolumes(scene);
   const wall = vol.wall, tower = vol.tower, rock = vol.rock, trunk = vol.trunk;
 
   const spanX = SLICE_MAX[0] - SLICE_MIN[0] - 1; // inset 0.5 m each side
   const spanZ = SLICE_MAX[1] - SLICE_MIN[1] - 1;
+
+  const base = new Float32Array(TARGET * 3);
+  const yaw = new Float32Array(TARGET);
+  const height = new Float32Array(TARGET);
+  const width = new Float32Array(TARGET);
+  const lean = new Float32Array(TARGET);
+  const color = new Float32Array(TARGET * 3);
 
   let placed = 0;
   for (let attempt = 0; attempt < MAX_ATTEMPTS && placed < TARGET; attempt++) {
@@ -45,48 +49,34 @@ export function buildGrassMesh(B, { scene, rng, lookup }) {
     const [col, layer] = lookup(x, y, z, 0, 1, 0);
     if (layer !== LAYER.GRASS) continue;
 
-    const yaw = rng() * C.TAU;
-    const ux = Math.cos(yaw), uz = Math.sin(yaw); // width direction U
-    const fx = -uz, fz = ux; // facing F = U x +Y
+    const yw = rng() * C.TAU;
     const h = 0.25 + rng() * 0.30;
     const w0 = 0.05 + rng() * 0.03;
-    const w1 = w0 * 0.65;
-    const lean = h * (0.18 + rng() * 0.32); // total bend, toward -F (see header)
-    const side = (rng() - 0.5) * 0.25 * h; // small sideways drift along U
+    const leanAmt = 0.18 + rng() * 0.32; // total bend / height (template is 0.34)
     const vary = 0.9 + rng() * 0.2;
 
-    /* Stored normal: mostly up, tilted a little toward the facing side. */
-    let nx = fx * 0.38, ny = 1, nz = fz * 0.38;
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    nx /= nl; ny /= nl; nz /= nl;
-
-    const bx = x, by = y - 0.03, bz = z;
-    const tMid2 = 0.55 * 0.55; // bend offset grows as t^2 along the blade
-    const mx = bx - fx * lean * tMid2 + ux * side * tMid2;
-    const my = by + h * 0.55;
-    const mz = bz - fz * lean * tMid2 + uz * side * tMid2;
-    const tx = bx - fx * lean + ux * side;
-    const ty = by + h;
-    const tz = bz - fz * lean + uz * side;
-
-    /* Tint the golden terrain colour toward green/darker so blades read as
-       grass on the plain, still at world exposure via ALBEDO_MEAN. */
-    const cr = col[0] * 0.78, cg = col[1] * 0.92, cb = col[2] * 0.66;
-    const kBase = ALBEDO_MEAN * vary * 0.75;
-    const kMid = ALBEDO_MEAN * vary * 0.92;
-    const kTip = ALBEDO_MEAN * vary * 1.1;
-    const v0 = B.vert(bx - ux * w0 / 2, by, bz - uz * w0 / 2, nx, ny, nz,
-      cr * kBase, cg * kBase, cb * kBase, LAYER.GRASS);
-    const v1 = B.vert(bx + ux * w0 / 2, by, bz + uz * w0 / 2, nx, ny, nz,
-      cr * kBase, cg * kBase, cb * kBase, LAYER.GRASS);
-    const v2 = B.vert(mx + ux * w1 / 2, my, mz + uz * w1 / 2, nx, ny, nz,
-      cr * kMid, cg * kMid, cb * kMid, LAYER.GRASS);
-    const v3 = B.vert(mx - ux * w1 / 2, my, mz - uz * w1 / 2, nx, ny, nz,
-      cr * kMid, cg * kMid, cb * kMid, LAYER.GRASS);
-    const v4 = B.vert(tx, ty, tz, nx, ny, nz,
-      cr * kTip, cg * kTip, cb * kTip, LAYER.GRASS);
-    B.quad(v0, v1, v2, v3);
-    B.tri(v3, v2, v4);
+    const i3 = placed * 3;
+    base[i3] = x; base[i3 + 1] = y - 0.03; base[i3 + 2] = z;
+    yaw[placed] = yw;
+    height[placed] = h;
+    width[placed] = w0;
+    lean[placed] = leanAmt / 0.34;
+    /* Tint the golden terrain colour toward green/darker and scale by the
+       splat bake's mean albedo variation; the template adds the base->tip
+       gradient and the green tint. */
+    color[i3] = col[0] * GREEN_TINT[0] * ALBEDO_MEAN * vary;
+    color[i3 + 1] = col[1] * GREEN_TINT[1] * ALBEDO_MEAN * vary;
+    color[i3 + 2] = col[2] * GREEN_TINT[2] * ALBEDO_MEAN * vary;
     placed++;
   }
+
+  return {
+    count: placed,
+    base: base.slice(0, placed * 3),
+    yaw: yaw.slice(0, placed),
+    height: height.slice(0, placed),
+    width: width.slice(0, placed),
+    lean: lean.slice(0, placed),
+    color: color.slice(0, placed * 3)
+  };
 }

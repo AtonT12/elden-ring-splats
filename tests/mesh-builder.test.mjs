@@ -103,8 +103,8 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
   const slice = a.chunks.find((x) => x.key === '0,0');
   assert.equal(slice.lo, null);
   assert.equal(slice.castShadow, true);
-  assert.equal(slice.hi.vertexCount, 71013);
-  assert.equal(slice.hi.indexCount, 152202);
+  assert.equal(slice.hi.vertexCount, 11013);
+  assert.equal(slice.hi.indexCount, 44202);
   /* Feature chunks ('0,0' slice, '1,-1' Erdtree, '1,0' Caelid) draw at full
      detail and cast shadow; the other 7 keep a terrain lo plate. */
   const FEATURE = new Set(['0,0', '1,-1', '1,0']);
@@ -153,6 +153,17 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
   }
   for (const id of [LAYER.ROCK, LAYER.SOIL, LAYER.GRASS, LAYER.MASONRY, LAYER.BARK]) {
     assert.ok(seenLayers.has(id), `chunks missing layer ${id}`);
+  }
+
+  /* Grass blades are instanced, not merged: same count for equal seeds, all
+     instance arrays finite, deterministic across builds. */
+  assert.equal(a.grass.count, 12000);
+  assert.equal(a.grass.base.length, a.grass.count * 3);
+  assert.equal(a.grass.yaw.length, a.grass.count);
+  assert.equal(a.grass.color.length, a.grass.count * 3);
+  for (const k of ['base', 'yaw', 'height', 'width', 'lean', 'color']) {
+    for (let i = 0; i < a.grass[k].length; i++) assert.ok(Number.isFinite(a.grass[k][i]), `grass ${k} ${i}`);
+    assert.deepEqual(Array.from(a.grass[k]), Array.from(b.grass[k]), `grass ${k} differs between builds`);
   }
 });
 

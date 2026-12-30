@@ -345,7 +345,10 @@ export function createGBuffer(renderer, { geometry, nodes, scale = 0.5, meshScen
       ensureMeshGBuffer();
       const mirror = new Scene();
       sceneOrNull.traverse((o) => {
-        if (!o.isMesh) return;
+        /* Instanced grass is skipped: the mirror spawns one Mesh per source
+           geometry, which cannot express instancing (and the template alone
+           would sit at the origin). */
+        if (!o.isMesh || o.isInstancedMesh) return;
         const m = new Mesh(o.geometry, meshMaterial);
         m.matrixAutoUpdate = false;
         m.matrix.copy(o.matrix);

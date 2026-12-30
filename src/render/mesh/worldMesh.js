@@ -7,10 +7,12 @@
 import {
   Fn, vec2, vec3, vec4, float, uniform, attribute, select, mix, clamp, pow,
   sin, abs, floor, fract, smoothstep, dot, max, cross, normalize, texture,
-  positionWorld, cameraPosition, normalGeometry, transformNormal
+  positionWorld, cameraPosition, normalGeometry, transformNormal,
+  instancedBufferAttribute
 } from 'three/tsl';
 import {
-  Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3, DoubleSide
+  Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3, DoubleSide,
+  InstancedMesh, Matrix4, Quaternion
 } from 'three/webgpu';
 import { C } from '../../core/index.js';
 import { LIGHT } from '../../gen/bakeTerms.js';
@@ -31,9 +33,43 @@ function makeGeometry(meshData) {
   return geometry;
 }
 
-/* Chunked payload ({hash, chunks:[{hi, lo, cx, cz, ...}]}) from
+/* One grass blade template, unit height: 5 verts / 3 tris. x = width (unit
+   blade, scaled by the instance width), y = height 0..1, z = bend toward -F
+   (scaled by height * lean). Normals lean toward the facing side (+z); the
+   vertex colour is the base->tip gradient times the grass tint; the instance
+   colour carries the terrain colour, ALBEDO_MEAN and per-blade variation. */
+function makeGrassTemplateGeometry() {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array([
+    -0.5, 0, 0, 0.5, 0, 0,
+    0.325, 0.55, -0.10285, -0.325, 0.55, -0.10285,
+    0, 1, -0.34
+  ]), 3));
+  /* Straight-up normals: the template is drawn unrotated (raw normal), and an
+     up-facing normal keeps the blades at the same sun exposure as the ground
+     they grow from whatever their yaw. */
+  const nor = new Float32Array(15);
+  for (let i = 0; i < 5; i++) { nor[i * 3] = 0; nor[i * 3 + 1] = 1; nor[i * 3 + 2] = 0; }
+  geometry.setAttribute('normal', new BufferAttribute(nor, 3));
+  /* Grey base->tip gradient only: the instance colour already carries the
+     terrain colour x grass tint x ALBEDO_MEAN x per-blade variation. */
+  const grad = [0.75, 0.75, 0.92, 0.92, 1.1];
+  const col = new Float32Array(15);
+  for (let i = 0; i < 5; i++) {
+    col[i * 3] = grad[i];
+    col[i * 3 + 1] = grad[i];
+    col[i * 3 + 2] = grad[i];
+  }
+  geometry.setAttribute('color', new BufferAttribute(col, 3));
+  geometry.setAttribute('layer', new BufferAttribute(new Float32Array([2, 2, 2, 2, 2]), 1));
+  geometry.setIndex([0, 1, 2, 0, 2, 3, 3, 2, 4]);
+  return geometry;
+}
+
+/* Chunked payload ({hash, chunks:[{hi, lo, cx, cz, ...}], grass?}) from
    buildLandsChunks is the only shape; every chunk carries hi (lo may be null
-   for feature chunks that always draw full detail). */
+   for feature chunks that always draw full detail). `grass` (when present)
+   is drawn as one instanced mesh instead of being merged into a chunk. */
 export function createWorldMesh(payload, shadow) {
   const records = [];
   const geometries = [];
@@ -56,7 +92,7 @@ export function createWorldMesh(payload, shadow) {
      sun terms (diffuse kd, GGX) are shadowed, ambient stays unshadowed.
      transformNormal defaults to modelWorldMatrix, and the mesh is authored
      in world space, so N and the sun direction are both world space. */
-  const colorNode = Fn(() => {
+  const makeColorNode = () => Fn(() => {
     const albedo0 = attribute('color', 'vec3').toVar('meshAlbedo');
     const lay = attribute('layer', 'float').toVar('meshLayer');
     const wp = positionWorld.toVar('meshWp');
@@ -177,13 +213,35 @@ export function createWorldMesh(payload, shadow) {
     return vec4(lit, float(1));
   })();
 
-  const material = new NodeMaterial();
-  material.colorNode = colorNode;
-  material.side = DoubleSide; // grass blades and leaf quads are seen from both sides
-  material.transparent = false;
-  material.depthTest = true;
-  material.depthWrite = true;
-  material.fog = false;
+  /* Grass blades get a lean material: instance colour x template gradient lit
+     by the same LIGHT diffuse balance (template normal is up-dominant, no
+     triplanar detail or shadow-map lookup — blades are centimetre-sized and
+     the full graph's world-position terms do not survive InstancedMesh). */
+  const makeGrassColorNode = (grass) => Fn(() => {
+    /* Per-instance tint via a plain instanced attribute read (InstancedMesh's
+       built-in instanceColor clashes with the geometry colour attribute in
+       the same NodeMaterial graph and comes out squared). */
+    const tint = instancedBufferAttribute(grass.color, 'vec3');
+    const albedo = attribute('color', 'vec3').mul(tint).toVar('grassAlbedo');
+    const N = normalize(transformNormal(normalGeometry)).toVar('grassN');
+    const ndl = max(dot(N, uSunDir), float(0)).toVar('grassNdl');
+    const sky = float(0.5).add(N.y.mul(0.5)).toVar('grassSky');
+    const kd = float(LIGHT.keyBase).add(ndl.mul(LIGHT.keyGain)).toVar('grassKd');
+    const ka = float(LIGHT.ambBase).add(sky.mul(LIGHT.ambSky)).toVar('grassKa');
+    const lit = albedo.mul(uSunCol.mul(kd).add(uAmbient.mul(ka))).toVar('grassLit');
+    return vec4(lit, float(1));
+  })();
+  const makeMaterial = (grass) => {
+    const m = new NodeMaterial();
+    m.colorNode = grass ? makeGrassColorNode(grass) : makeColorNode();
+    m.side = DoubleSide; // grass blades and leaf quads are seen from both sides
+    m.transparent = false;
+    m.depthTest = true;
+    m.depthWrite = true;
+    m.fog = false;
+    return m;
+  };
+  const material = makeMaterial(null);
 
   const scene = new Scene();
   for (const rec of records) {
@@ -191,6 +249,29 @@ export function createWorldMesh(payload, shadow) {
     mesh.frustumCulled = true;
     rec.mesh = mesh;
     scene.add(mesh);
+  }
+
+  /* Instanced grass: one blade template, per-instance matrix (base position,
+     yaw around Y, width / height / lean scale) and per-instance colour. */
+  let grass = null;
+  if (payload.grass && payload.grass.count > 0) {
+    const g = payload.grass;
+    const template = makeGrassTemplateGeometry();
+    const grassMat = makeMaterial(g);
+    const im = new InstancedMesh(template, grassMat, g.count);
+    im.frustumCulled = false;
+    const m4 = new Matrix4(), q = new Quaternion(), pos = new Vector3(), scl = new Vector3();
+    const up = new Vector3(0, 1, 0);
+    for (let i = 0; i < g.count; i++) {
+      q.setFromAxisAngle(up, g.yaw[i]);
+      scl.set(g.width[i], g.height[i], g.height[i] * g.lean[i]);
+      pos.set(g.base[i * 3], g.base[i * 3 + 1], g.base[i * 3 + 2]);
+      m4.compose(pos, q, scl);
+      im.setMatrixAt(i, m4);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    scene.add(im);
+    grass = { mesh: im, geo: template, mat: grassMat };
   }
 
   const setLighting = (skyP, scene) => {
@@ -230,6 +311,11 @@ export function createWorldMesh(payload, shadow) {
     disposed = true;
     for (const g of geometries) g.dispose();
     material.dispose();
+    if (grass) {
+      try { grass.mesh.dispose(); } catch (e) { /* optional */ }
+      grass.geo.dispose();
+      grass.mat.dispose();
+    }
   };
 
   return { scene, setLighting, updateLod, dispose };

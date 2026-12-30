@@ -10,7 +10,7 @@ import { createMeshBuilder, meshRng } from '../../gen/meshBuilder.js';
 import { createTerrainLookup, buildTerrainMesh } from './terrainMesh.js';
 import { buildArchMesh } from './archMesh.js';
 import { buildPropMesh } from './propMesh.js';
-import { buildGrassMesh } from './grassMesh.js';
+import { buildGrassInstances } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
 import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
 import { buildKeepMesh, buildCityMesh, buildCaelidDeadwoodMesh } from './landmarks2.js';
@@ -83,16 +83,14 @@ export function buildLandsChunks({ scene, seed }) {
   const lookup = createTerrainLookup(scene);
   const chunks = landChunkSlots(scene).map((slot) => {
     if (slot.key === '0,0') {
-      const B = createMeshBuilder(86000, 190000);
+      const B = createMeshBuilder(32000, 80000);
       buildTerrainMesh(B, {
         scene, x0: slot.x0, z0: slot.z0, size: slot.size, cells: HI_CELLS, lookup
       });
       const rng = meshRng(scene.id, seed, 'landsMesh/slice');
       buildArchMesh(B, { scene, rng });
       buildPropMesh(B, { scene, rng });
-      const vegRng = meshRng(scene.id, seed, 'landsMesh/veg');
-      buildGrassMesh(B, { scene, rng: vegRng, lookup });
-      buildFoliageMesh(B, { scene, rng: vegRng });
+      buildFoliageMesh(B, { scene, rng: meshRng(scene.id, seed, 'landsMesh/veg') });
       buildKeepMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/keep') });
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }
@@ -130,8 +128,12 @@ export function buildLandsChunks({ scene, seed }) {
     hi: farB.finish(), lo: null, castShadow: false
   });
 
-  let s = '';
+  /* Grass blades are drawn as one InstancedMesh (shared template + per-instance
+     base/yaw/scale/colour), not merged into the chunk geometry. */
+  const grass = buildGrassInstances({ scene, seed, lookup });
+
+  let s = 'grass:' + grass.count + '|';
   for (const c of chunks) s += c.key + ':' + c.hi.hash + ':' + (c.lo ? c.lo.hash : '-') + '|';
   const hash = C.fnv1a(s).toString(16).toUpperCase().padStart(8, '0');
-  return { hash, chunks };
+  return { hash, chunks, grass };
 }
