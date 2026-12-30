@@ -5,7 +5,7 @@
    (worldTerrainMat for `lands`), mapped through scene.mats to linear RGB.
    Deterministic: no RNG. Quads whose 4 corners are all off-land (past the
    scene coast) are skipped, so a chunk at the coast does not hang a plate
-   over the abyss; their vertices stay in the buffer unused. */
+   over the abyss; unreferenced vertices are dropped from the buffers. */
 import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { LAYER } from '../../gen/meshBuilder.js';
@@ -15,8 +15,7 @@ import { LAYER } from '../../gen/meshBuilder.js';
    resolution, colour cache shared. lookup(x,y,z,nx,ny,nz) resolves
    scene.terrainMat at the point and returns [unscaledLinearColour, layer,
    effectiveBaseKey] (effective = the mix-dominant key for object results);
-   colours are NOT premultiplied by ALBEDO_MEAN — callers scale as needed.
-   matColor/layerForKey are attached for raw key lookups. */
+   colours are NOT premultiplied by ALBEDO_MEAN — callers scale as needed. */
 export function createTerrainLookup(scene) {
   const mats = scene.mats || {};
   const matCache = new Map();

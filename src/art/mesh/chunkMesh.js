@@ -3,8 +3,10 @@
    each with a hi (LOD0, 80x80 cells) and a lo (LOD1, 40x40 cells) terrain
    plate. Feature chunks carry parametric meshes appended after their
    terrain, always draw at full detail (lo === null) and cast shadow:
-   '0,0' the Limgrave slice (arch, props, grass, foliage), '1,-1' the
-   Erdtree trunk/roots, '1,0' the Caelid boulder/tree/wall cluster. */
+   '0,0' the Limgrave slice (arch, props, grass, foliage) plus the keep and
+   the lowland chapel/graveyard, '1,-1' the Erdtree trunk/roots plus the foot
+   city and crossroads, '1,0' the Caelid boulder/tree/wall cluster plus the
+   deadwood grove, stoneworks and stone ring. */
 import { C } from '../../core/index.js';
 import { createMeshBuilder, meshRng } from '../../gen/meshBuilder.js';
 import { createTerrainLookup, buildTerrainMesh } from './terrainMesh.js';

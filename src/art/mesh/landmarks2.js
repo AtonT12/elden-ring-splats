@@ -8,7 +8,7 @@ import { C } from '../../core/index.js';
 import { ALBEDO_MEAN } from '../../gen/bakeTerms.js';
 import { LAYER } from '../../gen/meshBuilder.js';
 import { addTube } from './propMesh.js';
-import { matRgb, tone, faceQuad, addBox, addCylinder, addCone } from './landmarksShared.js';
+import { matRgb, tone, addBox, addCylinder, addCone } from './landmarksShared.js';
 
 const TAU = C.TAU;
 const clamp = C.clamp;

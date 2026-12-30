@@ -533,9 +533,9 @@ function cacheCloud(req, cloud) {
   while (app.cacheOrder.length > 3) delete app.cache[app.cacheOrder.shift()];
 }
 
-/* M-hybrid mesh cache: independent of the cloud cache (the cloud is
-   identical in both modes and its cache identity must not move). The mesh
-   depends only on realm/seed/schema, so a single slot is enough. */
+/* M-hybrid mesh cache: independent of the cloud cache (which is keyed per
+   repr, see cacheKey). The mesh depends only on realm/seed/schema, so a
+   single slot is enough. */
 var meshCache = { key: '', data: null };
 function loadMesh(req) {
   var key = [req.realm, req.seed, MESH_SCHEMA].join('|');
@@ -889,7 +889,10 @@ function applyMeshMask(cloud, scene) {
   var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
   var counts = { terrain: 0, props: 0, erd: 0, far: 0, keep: 0, city: 0, caelidTrees: 0, lowland: 0, caelidStone: 0 };
   /* Per-chunk splat budget: total splats and how many the mesh hides, kept in
-     numeric per-cell arrays and turned into cloud.meshBudget once at the end. */
+     numeric per-cell arrays and turned into cloud.meshBudget once at the end.
+     Diagnostic only: far/deadwood splats outside the chunk grid are counted in
+     counts but not attributed here, so the per-chunk sums sit below the mask
+     totals. */
   var budgetT = new Int32Array(gridW * gridH), budgetM = new Int32Array(gridW * gridH);
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
@@ -1048,6 +1051,11 @@ async function applyCloud(result, req, first) {
       } catch (e) {
         /* A mask failure must never fail the build — restore the cloud whole. */
         result.cloud.alp.set(alpSave);
+        /* A throw after meshMask was assigned would otherwise compact a
+           half-masked cloud and block a retry on cache hits. */
+        result.cloud.meshMask = null;
+        result.cloud.meshBudget = null;
+        result.cloud.meshProxies = null;
         try { UI.debug('mesh mask failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
       }
     }

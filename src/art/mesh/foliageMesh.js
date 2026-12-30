@@ -18,8 +18,6 @@ const COUNT = 500;
 const LEAF_DARK = C.hexLin('#465c26'); // olive
 const LEAF_LIGHT = C.hexLin('#97a944'); // yellow-green
 
-
-
 export function buildFoliageMesh(B, { scene, rng }) {
   const groundY = scene.ground(TRUNK.x, TRUNK.z);
   const cx = TRUNK.x, cy = groundY + 3.6, cz = TRUNK.z;
