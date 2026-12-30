@@ -29,6 +29,7 @@ import { terrainMaskClass } from './art/mesh/terrainMesh.js';
 import { SLICE_MARGIN, sliceVolumes } from './art/mesh/slice.js';
 import { ERD, CAELID } from './art/mesh/landmarks.js';
 import { KEEP, CITY } from './art/mesh/landmarks2.js';
+import { LOWLAND, CAELID_STONE } from './art/mesh/landmarks3.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -762,6 +763,7 @@ function fadeIn() {
 var ERD_BARK_BASES = ['BARK', 'BARK_DK', 'GOLD'];
 var KEEP_BASES = ['STONE', 'STONE_DK', 'WET_STONE', 'ROOF', 'WINDOW', 'CLOTH'];
 var CITY_BASES = ['STONE', 'STONE_DK', 'WET_STONE', 'ROOF', 'WINDOW', 'GOLD'];
+var STONE_BASES = ['STONE', 'STONE_DK', 'WET_STONE', 'RUST'];
 /* Splat materials that read as tree canopy/foliage volumes: clustered into
    coarse shadow proxy spheres so splat canopies cast a sun shadow. */
 var CANOPY_BASES = ['CANOPY', 'LEAF', 'LEAF_CLUSTER', 'PINE', 'PINE_HI'];
@@ -773,6 +775,7 @@ function applyMeshMask(cloud, scene) {
   var farLvl = new Uint8Array(table.list.length);
   var keepLvl = new Uint8Array(table.list.length);
   var cityLvl = new Uint8Array(table.list.length);
+  var stoneLvl = new Uint8Array(table.list.length);
   var deadLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
@@ -782,6 +785,7 @@ function applyMeshMask(cloud, scene) {
     if (base === 'FAR' || base === 'FAR_DEEP') farLvl[table.list[ti].id] = 1;
     if (KEEP_BASES.indexOf(base) >= 0) keepLvl[table.list[ti].id] = 1;
     if (CITY_BASES.indexOf(base) >= 0) cityLvl[table.list[ti].id] = 1;
+    if (STONE_BASES.indexOf(base) >= 0) stoneLvl[table.list[ti].id] = 1;
     if (base === 'ROT_BARK') deadLvl[table.list[ti].id] = 1;
   }
   var M = SLICE_MARGIN;
@@ -837,6 +841,32 @@ function applyMeshMask(cloud, scene) {
   var cityR2 = CITY.radius * CITY.radius;
   var cityY0 = cityGy - 1.5, cityY1 = cityGy + CITY.height;
 
+  /* Landmarks3 stoneworks: lowland works + Caelid stone, ground heights once
+     per call; each volume gets its bounding box for a cheap range reject. */
+  var caelidStoneGy = ground(CAELID_STONE.cx, CAELID_STONE.cz);
+  var caelidStoneR2 = CAELID_STONE.radius * CAELID_STONE.radius;
+  var caelidStoneX0 = CAELID_STONE.cx - CAELID_STONE.radius, caelidStoneX1 = CAELID_STONE.cx + CAELID_STONE.radius;
+  var caelidStoneZ0 = CAELID_STONE.cz - CAELID_STONE.radius, caelidStoneZ1 = CAELID_STONE.cz + CAELID_STONE.radius;
+  var caelidStoneY0 = caelidStoneGy - 1.5, caelidStoneY1 = caelidStoneGy + 9.0;
+  var crossGy = ground(LOWLAND.crossroads.x, LOWLAND.crossroads.z);
+  var crossR2 = LOWLAND.crossroads.r * LOWLAND.crossroads.r;
+  var crossX0 = LOWLAND.crossroads.x - LOWLAND.crossroads.r, crossX1 = LOWLAND.crossroads.x + LOWLAND.crossroads.r;
+  var crossZ0 = LOWLAND.crossroads.z - LOWLAND.crossroads.r, crossZ1 = LOWLAND.crossroads.z + LOWLAND.crossroads.r;
+  var crossY0 = crossGy - 0.8, crossY1 = crossGy + 4.6;
+  var chapGy = ground(LOWLAND.chapel.cx, LOWLAND.chapel.cz);
+  var chapX0 = LOWLAND.chapel.cx - LOWLAND.chapel.hx, chapX1 = LOWLAND.chapel.cx + LOWLAND.chapel.hx;
+  var chapZ0 = LOWLAND.chapel.cz - LOWLAND.chapel.hz, chapZ1 = LOWLAND.chapel.cz + LOWLAND.chapel.hz;
+  var chapY0 = chapGy - 0.8, chapY1 = chapGy + LOWLAND.chapel.height + 0.4;
+  var graveGy = ground(LOWLAND.graveyard.cx, LOWLAND.graveyard.cz);
+  var graveX0 = LOWLAND.graveyard.cx - LOWLAND.graveyard.hx, graveX1 = LOWLAND.graveyard.cx + LOWLAND.graveyard.hx;
+  var graveZ0 = LOWLAND.graveyard.cz - LOWLAND.graveyard.hz, graveZ1 = LOWLAND.graveyard.cz + LOWLAND.graveyard.hz;
+  var graveY0 = graveGy - 0.8, graveY1 = graveGy + LOWLAND.graveyard.height + 0.4;
+  var ringGy = ground(LOWLAND.stoneRing.x, LOWLAND.stoneRing.z);
+  var ringR2 = LOWLAND.stoneRing.r * LOWLAND.stoneRing.r;
+  var ringX0 = LOWLAND.stoneRing.x - LOWLAND.stoneRing.r, ringX1 = LOWLAND.stoneRing.x + LOWLAND.stoneRing.r;
+  var ringZ0 = LOWLAND.stoneRing.z - LOWLAND.stoneRing.r, ringZ1 = LOWLAND.stoneRing.z + LOWLAND.stoneRing.r;
+  var ringY0 = ringGy - 0.8, ringY1 = ringGy + LOWLAND.stoneRing.height + 0.4;
+
   /* Caelid cluster volumes (any material -> `props`, like the slice props). */
   var caelidRocks = CAELID.rocks.map(function (r) {
     var rg = ground(r.x, r.z) + r.radius * 0.5;
@@ -853,7 +883,7 @@ function applyMeshMask(cloud, scene) {
   var cwX0 = Math.min(cw.x0, cw.x1) - M, cwX1 = Math.max(cw.x0, cw.x1) + M;
   var cwZ0 = Math.min(cw.z0, cw.z1) - cw.thick / 2 - M, cwZ1 = Math.max(cw.z0, cw.z1) + cw.thick / 2 + M;
   var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
-  var counts = { terrain: 0, props: 0, erd: 0, far: 0, keep: 0, city: 0, caelidTrees: 0 };
+  var counts = { terrain: 0, props: 0, erd: 0, far: 0, keep: 0, city: 0, caelidTrees: 0, lowland: 0, caelidStone: 0 };
   var perChunk = {};
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
@@ -894,6 +924,24 @@ function applyMeshMask(cloud, scene) {
     if (y >= cityY0 && y <= cityY1 && cityLvl[mat[i]]) {
       var cidx = x - CITY.x, cidz = z - CITY.z;
       if (cidx * cidx + cidz * cidz <= cityR2) { alp[i] = 0; counts.city++; pc.masked++; continue; }
+    }
+    if (x >= caelidStoneX0 && x <= caelidStoneX1 && z >= caelidStoneZ0 && z <= caelidStoneZ1 && y >= caelidStoneY0 && y <= caelidStoneY1 && stoneLvl[mat[i]]) {
+      var csDx = x - CAELID_STONE.cx, csDz = z - CAELID_STONE.cz;
+      if (csDx * csDx + csDz * csDz <= caelidStoneR2) { alp[i] = 0; counts.caelidStone++; pc.masked++; continue; }
+    }
+    if (x >= crossX0 && x <= crossX1 && z >= crossZ0 && z <= crossZ1 && y >= crossY0 && y <= crossY1 && stoneLvl[mat[i]]) {
+      var crDx = x - LOWLAND.crossroads.x, crDz = z - LOWLAND.crossroads.z;
+      if (crDx * crDx + crDz * crDz <= crossR2) { alp[i] = 0; counts.lowland++; pc.masked++; continue; }
+    }
+    if (x >= chapX0 && x <= chapX1 && z >= chapZ0 && z <= chapZ1 && y >= chapY0 && y <= chapY1 && stoneLvl[mat[i]]) {
+      alp[i] = 0; counts.lowland++; pc.masked++; continue;
+    }
+    if (x >= graveX0 && x <= graveX1 && z >= graveZ0 && z <= graveZ1 && y >= graveY0 && y <= graveY1 && stoneLvl[mat[i]]) {
+      alp[i] = 0; counts.lowland++; pc.masked++; continue;
+    }
+    if (x >= ringX0 && x <= ringX1 && z >= ringZ0 && z <= ringZ1 && y >= ringY0 && y <= ringY1 && stoneLvl[mat[i]]) {
+      var rgDx = x - LOWLAND.stoneRing.x, rgDz = z - LOWLAND.stoneRing.z;
+      if (rgDx * rgDx + rgDz * rgDz <= ringR2) { alp[i] = 0; counts.lowland++; pc.masked++; continue; }
     }
     var inProps = false;
     if (x >= spX0 && x <= spX1 && z >= spZ0 && z <= spZ1 && y >= spY0 && y <= spY1) {

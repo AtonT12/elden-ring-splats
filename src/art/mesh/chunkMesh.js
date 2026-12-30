@@ -14,6 +14,10 @@ import { buildGrassInstances } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
 import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
 import { buildKeepMesh, buildCityMesh, buildCaelidDeadwoodMesh } from './landmarks2.js';
+import {
+  buildCrossroadsMesh, buildChapelMesh, buildGraveyardMesh,
+  buildStoneRingMesh, buildCaelidStoneMesh
+} from './landmarks3.js';
 import { buildFarRingMesh } from './farMesh.js';
 
 import { SLICE_MIN } from './slice.js';
@@ -69,7 +73,8 @@ export function landChunkSlots(scene) {
 
 function buildTerrainChunk(scene, slot, cells, lookup) {
   const w = cells + 1;
-  const B = createMeshBuilder(w * w, cells * cells * 6);
+  /* grid + the 4-vert-per-edge boundary skirt quads */
+  const B = createMeshBuilder(w * w + 16 * cells + 16, cells * cells * 6 + 24 * cells + 48);
   buildTerrainMesh(B, {
     scene, x0: slot.x0, z0: slot.z0, size: slot.size, cells, lookup
   });
@@ -92,6 +97,7 @@ export function buildLandsChunks({ scene, seed }) {
       buildPropMesh(B, { scene, rng });
       buildFoliageMesh(B, { scene, rng: meshRng(scene.id, seed, 'landsMesh/veg') });
       buildKeepMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/keep') });
+      buildChapelMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/chapel') });
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }
     if (slot.key === '1,-1' || slot.key === '1,0') {
@@ -104,10 +110,14 @@ export function buildLandsChunks({ scene, seed }) {
         const rng = meshRng(scene.id, seed, 'chunk/erdtree');
         buildErdTreeMesh(B, { scene, rng });
         buildCityMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/city') });
+        buildCrossroadsMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/crossroads') });
+        buildStoneRingMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/stoneRing') });
       } else {
         const rng = meshRng(scene.id, seed, 'chunk/caelid');
         buildCaelidMesh(B, { scene, rng });
         buildCaelidDeadwoodMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/caelidTrees') });
+        buildGraveyardMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/graveyard') });
+        buildCaelidStoneMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/caelidStone') });
       }
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }

@@ -118,6 +118,8 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
   }
 
   const ids = new Array(W * W).fill(-1);
+  const cols = new Float32Array(W * W * 3);
+  const lays = new Uint8Array(W * W);
   for (let j = 0; j < W; j++) {
     for (let i = 0; i < W; i++) {
       const k = j * W + i;
@@ -137,8 +139,12 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
       const l = Math.hypot(nx, ny, nz) || 1;
       nx /= l; ny /= l; nz /= l;
       const [col, layer] = terrainColor(x, y, z, nx, ny, nz);
+      cols[k * 3] = col[0] * ALBEDO_MEAN;
+      cols[k * 3 + 1] = col[1] * ALBEDO_MEAN;
+      cols[k * 3 + 2] = col[2] * ALBEDO_MEAN;
+      lays[k] = layer;
       ids[k] = B.vert(x, y, z, nx, ny, nz,
-        col[0] * ALBEDO_MEAN, col[1] * ALBEDO_MEAN, col[2] * ALBEDO_MEAN, layer);
+        cols[k * 3], cols[k * 3 + 1], cols[k * 3 + 2], layer);
     }
   }
   for (let j = 0; j < N; j++) {
@@ -148,5 +154,40 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
       const k11 = (j + 1) * W + i + 1, k10 = j * W + i + 1;
       B.quad(ids[k00], ids[k01], ids[k11], ids[k10]); // CCW seen from +Y
     }
+  }
+
+  /* Downward boundary skirt: when a chunk draws hi next to a lo neighbour
+     (or a coarser grid), the lo edge chords across the hi boundary's
+     midpoints (measured up to 7.7 cm). A 0.7 m vertical skirt on every kept
+     boundary edge hides any slit from grazing view angles. The skirt verts
+     carry their own outward-horizontal normal so winding and lighting agree. */
+  const DROP = 0.7;
+  const skirt = (ka, kb, ox, oz) => {
+    const ia = ka % W, ja = (ka / W) | 0, ib = kb % W, jb = (kb / W) | 0;
+    const ax = X0 + ia * dx, az = Z0 + ja * dz, ay = heights[ka];
+    const bx = X0 + ib * dx, bz = Z0 + jb * dz, by = heights[kb];
+    const ca = [cols[ka * 3] * 0.9, cols[ka * 3 + 1] * 0.9, cols[ka * 3 + 2] * 0.9];
+    const cb = [cols[kb * 3] * 0.9, cols[kb * 3 + 1] * 0.9, cols[kb * 3 + 2] * 0.9];
+    const la = lays[ka], lb = lays[kb];
+    /* Winding: (A, B, B-down) must face (ox, oz). */
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = bx - ax, vy = by - DROP - ay, vz = bz - az;
+    const nY = uz * vx - ux * vz; // y comp irrelevant; compute horizontal x,z:
+    const nX = uy * vz - uz * vy, nZ = ux * vy - uy * vx;
+    const flip = (nX * ox + nZ * oz) < 0;
+    const tA = B.vert(ax, ay, az, ox, 0, oz, ca[0], ca[1], ca[2], la);
+    const tB = B.vert(bx, by, bz, ox, 0, oz, cb[0], cb[1], cb[2], lb);
+    const bA = B.vert(ax, ay - DROP, az, ox, 0, oz, ca[0], ca[1], ca[2], la);
+    const bB = B.vert(bx, by - DROP, bz, ox, 0, oz, cb[0], cb[1], cb[2], lb);
+    if (flip) B.quad(tA, bA, bB, tB); else B.quad(tA, tB, bB, bA);
+    void nY;
+  };
+  for (let i = 0; i < N; i++) {
+    if (keep[i]) skirt(i, i + 1, 0, -1);                       // j = 0 edge, outward -z
+    if (keep[(N - 1) * N + i]) skirt((N - 1) * W + i, (N - 1) * W + i + 1, 0, 1); // j = N edge
+  }
+  for (let j = 0; j < N; j++) {
+    if (keep[j * N]) skirt(j * W, (j + 1) * W, -1, 0);         // i = 0 edge, outward -x
+    if (keep[j * N + (N - 1)]) skirt(j * W + N, (j + 1) * W + N, 1, 0); // i = N edge
   }
 }
