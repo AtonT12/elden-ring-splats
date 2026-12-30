@@ -33,7 +33,7 @@ function transferList(arrays) {
 export function handleBuild(msg) {
   const scene = sdf.scenes[msg.realm];
   if (!scene) throw new Error('unknown realm: ' + msg.realm);
-  const opts = { bake: msg.bake || 'cpu', sunDir: msg.sunDir };
+  const opts = { bake: msg.bake || 'cpu', hybrid: !!msg.hybrid, sunDir: msg.sunDir };
   const builder = createBuilder(scene, msg.seed, msg.target, opts);
   const B = builder.B;
   const segments = [];

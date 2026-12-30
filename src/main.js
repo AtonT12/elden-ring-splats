@@ -28,6 +28,7 @@ import { normalize } from './art/materials.js';
 import { terrainMaskClass } from './art/mesh/terrainMesh.js';
 import { SLICE_MARGIN, sliceVolumes } from './art/mesh/slice.js';
 import { ERD, CAELID } from './art/mesh/landmarks.js';
+import { KEEP, CITY } from './art/mesh/landmarks2.js';
 
 var qp = new URLSearchParams(location.search);
 function qInt(name, fallback, lo, hi) {
@@ -575,7 +576,7 @@ function loadCloud(req, token) {
       : 'sampling ' + (emit ? emit.name.replace(/([A-Z])/g, ' $1').toLowerCase().trim() : 'the field');
     UI.progress(0.04 + p * 0.93, label, scene.sub);
   };
-  var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir };
+  var bopts = { bake: bakeMode === 'both' ? 'both' : 'cpu', sunDir: sunDir, hybrid: Q.repr === 'hybrid' };
   return runBuild(scene, req.seed, req.count, onProgress, bopts).then(function (cloud) {
     if (bakeMode === 'cpu') return { cloud: cloud, genMs: C.now() - t0, mesh: mesh };
     return gpuBakeFlow(scene, cloud, req, sunDir, onProgress, bakeMode === 'both').then(function (res) {
@@ -759,6 +760,8 @@ function fadeIn() {
    radius mirroring the tapered mesh) + root skirt, bark materials only so the
    canopy and boughs stay splats. The counts ride on the cloud for the cache. */
 var ERD_BARK_BASES = ['BARK', 'BARK_DK', 'GOLD'];
+var KEEP_BASES = ['STONE', 'STONE_DK', 'WET_STONE', 'ROOF', 'WINDOW', 'CLOTH'];
+var CITY_BASES = ['STONE', 'STONE_DK', 'WET_STONE', 'ROOF', 'WINDOW', 'GOLD'];
 /* Splat materials that read as tree canopy/foliage volumes: clustered into
    coarse shadow proxy spheres so splat canopies cast a sun shadow. */
 var CANOPY_BASES = ['CANOPY', 'LEAF', 'LEAF_CLUSTER', 'PINE', 'PINE_HI'];
@@ -768,12 +771,18 @@ function applyMeshMask(cloud, scene) {
   var erdLvl = new Uint8Array(table.list.length);
   var leafLvl = new Uint8Array(table.list.length);
   var farLvl = new Uint8Array(table.list.length);
+  var keepLvl = new Uint8Array(table.list.length);
+  var cityLvl = new Uint8Array(table.list.length);
+  var deadLvl = new Uint8Array(table.list.length);
   for (var ti = 0; ti < table.list.length; ti++) {
     var base = table.list[ti].key.split('@')[0];
     lvl[table.list[ti].id] = terrainMaskClass(base);
     if (ERD_BARK_BASES.indexOf(base) >= 0) erdLvl[table.list[ti].id] = 1;
     if (CANOPY_BASES.indexOf(base) >= 0) leafLvl[table.list[ti].id] = 1;
     if (base === 'FAR' || base === 'FAR_DEEP') farLvl[table.list[ti].id] = 1;
+    if (KEEP_BASES.indexOf(base) >= 0) keepLvl[table.list[ti].id] = 1;
+    if (CITY_BASES.indexOf(base) >= 0) cityLvl[table.list[ti].id] = 1;
+    if (base === 'ROT_BARK') deadLvl[table.list[ti].id] = 1;
   }
   var M = SLICE_MARGIN;
   var ground = scene.ground;
@@ -819,6 +828,15 @@ function applyMeshMask(cloud, scene) {
     return r * r;
   };
 
+  /* Limgrave keep (box) + Erdtree city (disc): ground heights once per call. */
+  var keepGy = ground(KEEP.x, KEEP.z);
+  var keepX0 = KEEP.x - KEEP.radius, keepX1 = KEEP.x + KEEP.radius;
+  var keepZ0 = KEEP.z - KEEP.radius, keepZ1 = KEEP.z + KEEP.radius;
+  var keepY0 = keepGy - 1.5, keepY1 = keepGy + KEEP.height;
+  var cityGy = ground(CITY.x, CITY.z);
+  var cityR2 = CITY.radius * CITY.radius;
+  var cityY0 = cityGy - 1.5, cityY1 = cityGy + CITY.height;
+
   /* Caelid cluster volumes (any material -> `props`, like the slice props). */
   var caelidRocks = CAELID.rocks.map(function (r) {
     var rg = ground(r.x, r.z) + r.radius * 0.5;
@@ -835,13 +853,15 @@ function applyMeshMask(cloud, scene) {
   var cwX0 = Math.min(cw.x0, cw.x1) - M, cwX1 = Math.max(cw.x0, cw.x1) + M;
   var cwZ0 = Math.min(cw.z0, cw.z1) - cw.thick / 2 - M, cwZ1 = Math.max(cw.z0, cw.z1) + cw.thick / 2 + M;
   var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
-  var counts = { terrain: 0, props: 0, erd: 0, far: 0 };
+  var counts = { terrain: 0, props: 0, erd: 0, far: 0, keep: 0, city: 0, caelidTrees: 0 };
   var perChunk = {};
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
     /* The far ridge ring mesh replaces the whole FAR / FAR_DEEP splat layer. */
     if (farLvl[mat[i]]) { alp[i] = 0; counts.far++; continue; }
+    /* Caelid deadwood: the hero tree + dead-grove mesh replaces it all. */
+    if (deadLvl[mat[i]]) { alp[i] = 0; counts.caelidTrees++; continue; }
     var x = pos[i3], z = pos[i3 + 2];
     var ci0 = Math.floor((x - M - CHUNK.originX) / CHUNK.size);
     var ci1 = Math.floor((x + M - CHUNK.originX) / CHUNK.size);
@@ -867,6 +887,13 @@ function applyMeshMask(cloud, scene) {
       if ((ed2 <= erdTrunkR2(y) && y <= erdY1 - M) || (ed2 <= erdRootR2 && y <= erdGy + 2.4)) {
         alp[i] = 0; counts.erd++; pc.masked++; continue;
       }
+    }
+    if (x >= keepX0 && x <= keepX1 && z >= keepZ0 && z <= keepZ1 && y >= keepY0 && y <= keepY1 && keepLvl[mat[i]]) {
+      alp[i] = 0; counts.keep++; pc.masked++; continue;
+    }
+    if (y >= cityY0 && y <= cityY1 && cityLvl[mat[i]]) {
+      var cidx = x - CITY.x, cidz = z - CITY.z;
+      if (cidx * cidx + cidz * cidz <= cityR2) { alp[i] = 0; counts.city++; pc.masked++; continue; }
     }
     var inProps = false;
     if (x >= spX0 && x <= spX1 && z >= spZ0 && z <= spZ1 && y >= spY0 && y <= spY1) {

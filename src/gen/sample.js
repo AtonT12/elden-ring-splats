@@ -166,7 +166,7 @@ import { animCPU } from './anim.js';
     return made;
   }
 
-  function quotas(emitters, total) {
+  function quotas(emitters, total, weightScale) {
     var i, n = emitters.length, out = new Array(n), mins = new Array(n), sumMins = 0;
     if (!n) return [];
     total = Math.max(0, Math.floor(total || 0));
@@ -184,7 +184,8 @@ import { animCPU } from './anim.js';
     var weights = [];
     for (i = 0; i < n; i++) {
       weights.push(Math.max(0, emitters[i].weight || 0) * Math.max(0,
-        emitters[i].importance === undefined ? 1 : emitters[i].importance));
+        emitters[i].importance === undefined ? 1 : emitters[i].importance) *
+        (weightScale == null ? 1 : Math.max(0, weightScale[i] || 0)));
     }
     var rest = allocByWeight(weights, total - sumMins);
     for (i = 0; i < n; i++) out[i] += rest[i];
@@ -206,6 +207,20 @@ import { animCPU } from './anim.js';
     frac.sort(function (a, b) { return b.f - a.f; });
     for (i = 0; i < total - acc; i++) out[frac[i % frac.length].i]++;
     return out;
+  }
+
+  function hybridWeightScale(emitters) {
+    var s = new Array(emitters.length);
+    for (var i = 0; i < emitters.length; i++) {
+      var n = emitters[i].name;
+      s[i] = n === 'ground' ? 0.30
+        : n === 'erd:canopy' ? 2.2
+        : n === 'erd:leafClusters' ? 2.0
+        : n === 'lim:pines' ? 1.6
+        : n === 'copse' ? 2.0
+        : 1;
+    }
+    return s;
   }
 
   function sortPosition(cloud, i, time, animate) {
@@ -303,7 +318,7 @@ import { animCPU } from './anim.js';
       if (prepared.shared) B.shared = prepared.shared;
     }
 
-    var qs = quotas(scene.emit, target);
+    var qs = quotas(scene.emit, target, (opts && opts.hybrid) ? hybridWeightScale(scene.emit) : null);
     if (opts && (Array.isArray(opts.only) || typeof opts.only === 'string') &&
         (Array.isArray(opts.only) ? opts.only.length : opts.only.length)) {
       /* Emitter-only gates: give quota only to the named emitters, force the
@@ -413,4 +428,4 @@ import { animCPU } from './anim.js';
     return step();
   }
 
-  export { build, createBuilder, quotas, sortPosition };
+  export { build, createBuilder, quotas, sortPosition, hybridWeightScale };

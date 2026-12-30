@@ -13,6 +13,7 @@ import { buildPropMesh } from './propMesh.js';
 import { buildGrassMesh } from './grassMesh.js';
 import { buildFoliageMesh } from './foliageMesh.js';
 import { buildErdTreeMesh, buildCaelidMesh } from './landmarks.js';
+import { buildKeepMesh, buildCityMesh, buildCaelidDeadwoodMesh } from './landmarks2.js';
 import { buildFarRingMesh } from './farMesh.js';
 
 import { SLICE_MIN } from './slice.js';
@@ -82,7 +83,7 @@ export function buildLandsChunks({ scene, seed }) {
   const lookup = createTerrainLookup(scene);
   const chunks = landChunkSlots(scene).map((slot) => {
     if (slot.key === '0,0') {
-      const B = createMeshBuilder(80000, 180000);
+      const B = createMeshBuilder(86000, 190000);
       buildTerrainMesh(B, {
         scene, x0: slot.x0, z0: slot.z0, size: slot.size, cells: HI_CELLS, lookup
       });
@@ -92,20 +93,23 @@ export function buildLandsChunks({ scene, seed }) {
       const vegRng = meshRng(scene.id, seed, 'landsMesh/veg');
       buildGrassMesh(B, { scene, rng: vegRng, lookup });
       buildFoliageMesh(B, { scene, rng: vegRng });
+      buildKeepMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/keep') });
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }
     if (slot.key === '1,-1' || slot.key === '1,0') {
       /* hi terrain (6561 verts / <=38400 idx) + the landmark features */
-      const B = createMeshBuilder(12000, 60000);
+      const B = createMeshBuilder(16000, 70000);
       buildTerrainMesh(B, {
         scene, x0: slot.x0, z0: slot.z0, size: slot.size, cells: HI_CELLS, lookup
       });
       if (slot.key === '1,-1') {
         const rng = meshRng(scene.id, seed, 'chunk/erdtree');
         buildErdTreeMesh(B, { scene, rng });
+        buildCityMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/city') });
       } else {
         const rng = meshRng(scene.id, seed, 'chunk/caelid');
         buildCaelidMesh(B, { scene, rng });
+        buildCaelidDeadwoodMesh(B, { scene, rng: meshRng(scene.id, seed, 'chunk/caelidTrees') });
       }
       return { ...slot, hi: B.finish(), lo: null, castShadow: true };
     }

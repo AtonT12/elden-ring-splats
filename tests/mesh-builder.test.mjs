@@ -103,8 +103,8 @@ test('the lands chunks are deterministic, coast-clipped and consistently wound',
   const slice = a.chunks.find((x) => x.key === '0,0');
   assert.equal(slice.lo, null);
   assert.equal(slice.castShadow, true);
-  assert.equal(slice.hi.vertexCount, 70349);
-  assert.equal(slice.hi.indexCount, 150942);
+  assert.equal(slice.hi.vertexCount, 71013);
+  assert.equal(slice.hi.indexCount, 152202);
   /* Feature chunks ('0,0' slice, '1,-1' Erdtree, '1,0' Caelid) draw at full
      detail and cast shadow; the other 7 keep a terrain lo plate. */
   const FEATURE = new Set(['0,0', '1,-1', '1,0']);

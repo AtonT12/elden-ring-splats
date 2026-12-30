@@ -61,6 +61,7 @@ export function createPool(opts) {
       const msg = {
         realm: scene.id, seed: seed, target: target,
         bake: (buildOpts && buildOpts.bake) || 'cpu',
+        hybrid: !!(buildOpts && buildOpts.hybrid),
         sunDir: (buildOpts && buildOpts.sunDir) || null,
         indices: idxs
       };
