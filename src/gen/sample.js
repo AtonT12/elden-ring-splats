@@ -185,7 +185,7 @@ import { animCPU } from './anim.js';
     for (i = 0; i < n; i++) {
       weights.push(Math.max(0, emitters[i].weight || 0) * Math.max(0,
         emitters[i].importance === undefined ? 1 : emitters[i].importance) *
-        (weightScale == null ? 1 : Math.max(0, weightScale[i] || 0)));
+        (weightScale == null || weightScale[i] === undefined ? 1 : Math.max(0, weightScale[i] || 0)));
     }
     var rest = allocByWeight(weights, total - sumMins);
     for (i = 0; i < n; i++) out[i] += rest[i];

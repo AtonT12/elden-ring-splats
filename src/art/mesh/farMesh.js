@@ -34,12 +34,11 @@ function heightAt(x, z) {
 
 export function buildFarRingMesh(B, { scene }) {
   const mats = scene.mats || {};
-  const fogCol = C.hexLin((scene.fog && scene.fog.color) || '#3b435e');
   const cloudCol = C.hexLin((mats.FAR_CLOUD || {}).color || '#9aa2c0');
   const deepCol = C.hexLin((mats.FAR_DEEP || {}).color || '#3a4260');
   const farCol = C.hexLin((mats.FAR || {}).color || '#4c5674');
-  /* Blend toward the atmospheric fog / cloud-sea palette: an opaque mesh
-     ridge must sit near the haze colour or it reads as a solid blue wall. */
+  /* Blend toward the cloud-sea palette: an opaque mesh ridge must sit near
+     the haze colour or it reads as a solid blue wall. */
   const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const loCol = mix3(deepCol, cloudCol, 0.55);
   const hiCol = mix3(farCol, cloudCol, 0.85);

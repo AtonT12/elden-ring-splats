@@ -59,7 +59,7 @@ A beautification pass over the same three realms, same style, same scale, same r
 - **Hybrid quota reallocation**: when the cloud is built for `?repr=hybrid`, the quota weights move budget away from the replaced ground emitter before sampling (ground ×0.30; erd:canopy ×2.2, erd:leafClusters ×2.0, lim:pines ×1.6, copse ×2.0) — 150k: ground 48029→16259, erd:canopy 7828→19256. Masking (terrain materials inside land chunks, keep/city/lowland/stone boxes, slice/Caelid/Erdtree volumes, ROT_BARK dead trees, FAR/FAR_DEEP ridges) plus `compactCloud` then drops the remaining replaced splats; per-chunk `meshBudget { total, masked }` is recorded on the cloud.
 - **Splat canopy shadows**: canopy/leaf splats are clustered into coarse proxy spheres rendered cast-only into the same shadow map, so splat canopies cast a sun shadow without meshing them.
 - **World edge**: a low-poly far ridge ring mesh (replacing the FAR/FAR_DEEP splat ridges) carries the horizon out past the coast; the cloud-sea splats stay.
-- **Caveats**: the mesh terrain is flat PBR without the splat bake's weathering/AO; the coastline is clipped at the mesh grid (jagged edge); the far ring is opaque (harder edge than the translucent splat ridges); instanced grass casts no shadow-map shadow; small scenery (monoliths, ruins, town props) stays splats.
+- **Caveats**: the mesh terrain is flat PBR without the splat bake's weathering/AO; the coastline is clipped at the mesh grid (jagged edge); the far ring is opaque and its ridge tops sit lower than the translucent splat ridges it replaces (harder, lower horizon silhouette); instanced grass casts no shadow-map shadow; small scenery (monoliths, ruins, town props) stays splats.
 
 | Hybrid overview | Hybrid Limgrave slice | Hybrid close-up |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ A beautification pass over the same three realms, same style, same scale, same r
 | --- | --- |
 | ![Hybrid Erdtree](docs/screenshots/hybrid-erdtree.jpg) | ![Hybrid Caelid](docs/screenshots/hybrid-caelid.jpg) |
 
-Captures above: `?repr=hybrid&count=150000&quality=3&bake=cpu&freeze=1` (mesh hash `EE35822A`, 11 chunks, 16-frame static accumulation, hybrid cloud hash `37820F22`; `?repr=splat` keeps `F9361D07`). Visual gate: `node tests/visual/hybrid-capture.mjs --repr=hybrid --cam=shot|eye|mid --shots=overview,limgrave,erdtree,caelid --count=150000 --quality=3 --bake=cpu --out=artifacts/hybrid` (or `--repr=splat` for the A/B; the harness asserts both hashes, mesh chunk count, accumK and `pageErrors`). Tests: `node --test tests/mesh-builder.test.mjs tests/pack.test.mjs tests/lands.test.mjs`.
+Captures above: `?repr=hybrid&count=150000&quality=3&bake=cpu&freeze=1` (mesh hash `07AC742A`, 11 chunks, 16-frame static accumulation, hybrid cloud hash `37820F22`; `?repr=splat` keeps `F9361D07`). Visual gate: `node tests/visual/hybrid-capture.mjs --repr=hybrid --cam=shot|eye|mid --shots=overview,limgrave,erdtree,caelid --count=150000 --quality=3 --bake=cpu --out=artifacts/hybrid` (or `--repr=splat` for the A/B; the harness asserts both hashes, mesh chunk count, accumK and `pageErrors`). Tests: `node --test tests/mesh-builder.test.mjs tests/pack.test.mjs tests/lands.test.mjs`.
 
 ### Hybrid performance record (SwiftShader — not a real-GPU claim)
 

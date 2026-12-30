@@ -172,7 +172,6 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
     /* Winding: (A, B, B-down) must face (ox, oz). */
     const ux = bx - ax, uy = by - ay, uz = bz - az;
     const vx = bx - ax, vy = by - DROP - ay, vz = bz - az;
-    const nY = uz * vx - ux * vz; // y comp irrelevant; compute horizontal x,z:
     const nX = uy * vz - uz * vy, nZ = ux * vy - uy * vx;
     const flip = (nX * ox + nZ * oz) < 0;
     const tA = B.vert(ax, ay, az, ox, 0, oz, ca[0], ca[1], ca[2], la);
@@ -180,7 +179,6 @@ export function buildTerrainMesh(B, { scene, x0, z0, size, cells, lookup }) {
     const bA = B.vert(ax, ay - DROP, az, ox, 0, oz, ca[0], ca[1], ca[2], la);
     const bB = B.vert(bx, by - DROP, bz, ox, 0, oz, cb[0], cb[1], cb[2], lb);
     if (flip) B.quad(tA, bA, bB, tB); else B.quad(tA, tB, bB, bA);
-    void nY;
   };
   for (let i = 0; i < N; i++) {
     if (keep[i]) skirt(i, i + 1, 0, -1);                       // j = 0 edge, outward -z

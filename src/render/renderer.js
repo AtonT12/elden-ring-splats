@@ -359,6 +359,7 @@ export async function init(canvas, opts = {}) {
       meshShadow = null;
     }
     lastShadowSun = null;
+    lastProxies = null;
     R.mesh = null;
     R.meshScene = null;
     lastMeshData = null;
@@ -396,8 +397,11 @@ export async function init(canvas, opts = {}) {
 
   /* Splat canopy shadow proxies (main.js clusters canopy splats into coarse
      spheres): handed to the shadow map as cast-only octahedra. */
+  let lastProxies = null;
   R.setShadowProxies = (proxies) => {
     if (!meshShadow) return;
+    if (proxies === lastProxies) return; /* cache-hit apply: same cloud */
+    lastProxies = proxies;
     try {
       meshShadow.setProxies(proxies);
       lastShadowSun = null; /* force the next draw to re-render the shadow map */

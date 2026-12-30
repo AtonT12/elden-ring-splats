@@ -12,7 +12,7 @@ import {
 } from 'three/tsl';
 import {
   Scene, Mesh, BufferGeometry, BufferAttribute, NodeMaterial, Vector3, DoubleSide,
-  InstancedMesh, Matrix4, Quaternion
+  InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion
 } from 'three/webgpu';
 import { C } from '../../core/index.js';
 import { LIGHT } from '../../gen/bakeTerms.js';
@@ -21,6 +21,7 @@ import { LAYER } from '../../gen/meshBuilder.js';
 
 /* Horizontal camera distance (m) below which a chunk draws its hi geometry. */
 const LOD_HI_DIST = 60;
+const LOD_HYST = 4;
 
 function makeGeometry(meshData) {
   const geometry = new BufferGeometry();
@@ -217,11 +218,11 @@ export function createWorldMesh(payload, shadow) {
      by the same LIGHT diffuse balance (template normal is up-dominant, no
      triplanar detail or shadow-map lookup — blades are centimetre-sized and
      the full graph's world-position terms do not survive InstancedMesh). */
-  const makeGrassColorNode = (grass) => Fn(() => {
+  const makeGrassColorNode = (tintAttr) => Fn(() => {
     /* Per-instance tint via a plain instanced attribute read (InstancedMesh's
        built-in instanceColor clashes with the geometry colour attribute in
        the same NodeMaterial graph and comes out squared). */
-    const tint = instancedBufferAttribute(grass.color, 'vec3');
+    const tint = instancedBufferAttribute(tintAttr, 'vec3');
     const albedo = attribute('color', 'vec3').mul(tint).toVar('grassAlbedo');
     const N = normalize(transformNormal(normalGeometry)).toVar('grassN');
     const ndl = max(dot(N, uSunDir), float(0)).toVar('grassNdl');
@@ -231,9 +232,9 @@ export function createWorldMesh(payload, shadow) {
     const lit = albedo.mul(uSunCol.mul(kd).add(uAmbient.mul(ka))).toVar('grassLit');
     return vec4(lit, float(1));
   })();
-  const makeMaterial = (grass) => {
+  const makeMaterial = (tintAttr) => {
     const m = new NodeMaterial();
-    m.colorNode = grass ? makeGrassColorNode(grass) : makeColorNode();
+    m.colorNode = tintAttr ? makeGrassColorNode(tintAttr) : makeColorNode();
     m.side = DoubleSide; // grass blades and leaf quads are seen from both sides
     m.transparent = false;
     m.depthTest = true;
@@ -257,7 +258,11 @@ export function createWorldMesh(payload, shadow) {
   if (payload.grass && payload.grass.count > 0) {
     const g = payload.grass;
     const template = makeGrassTemplateGeometry();
-    const grassMat = makeMaterial(g);
+    /* The per-instance tint lives on the template geometry so its GPU buffer
+       is owned and disposed with the geometry. */
+    const tintAttr = new InstancedBufferAttribute(g.color, 3);
+    template.setAttribute('aTint', tintAttr);
+    const grassMat = makeMaterial(tintAttr);
     const im = new InstancedMesh(template, grassMat, g.count);
     im.frustumCulled = false;
     const m4 = new Matrix4(), q = new Quaternion(), pos = new Vector3(), scl = new Vector3();
@@ -294,12 +299,19 @@ export function createWorldMesh(payload, shadow) {
   const updateLod = (cam) => {
     if (!cam || !cam.position) return false;
     const px = cam.position.x, pz = cam.position.z;
-    const hiDistSq = LOD_HI_DIST * LOD_HI_DIST;
+    /* Four-metre hysteresis keeps a camera hovering at the boundary from
+       switching every frame (each switch also rebuilds the G-buffer mirror). */
+    const hiEnter = (LOD_HI_DIST + LOD_HYST) * (LOD_HI_DIST + LOD_HYST);
+    const loEnter = (LOD_HI_DIST - LOD_HYST) * (LOD_HI_DIST - LOD_HYST);
     let changed = false;
     for (const rec of records) {
       if (!rec.loGeo || !rec.mesh) continue;
       const dx = px - rec.cx, dz = pz - rec.cz;
-      const chosen = (dx * dx + dz * dz < hiDistSq) ? rec.hiGeo : rec.loGeo;
+      const d2 = dx * dx + dz * dz;
+      const wasHi = rec.hi !== false;
+      const wantHi = d2 < (wasHi ? hiEnter : loEnter);
+      rec.hi = wantHi;
+      const chosen = wantHi ? rec.hiGeo : rec.loGeo;
       if (rec.mesh.geometry !== chosen) { rec.mesh.geometry = chosen; changed = true; }
     }
     return changed;

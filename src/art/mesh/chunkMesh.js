@@ -142,7 +142,14 @@ export function buildLandsChunks({ scene, seed }) {
      base/yaw/scale/colour), not merged into the chunk geometry. */
   const grass = buildGrassInstances({ scene, seed, lookup });
 
-  let s = 'grass:' + grass.count + '|';
+  /* Grass content hash: a cheap FNV over every 16th instance value so a
+     placement/colour change moves the aggregate hash, not just the count. */
+  let gh = 0x811c9dc5;
+  for (const k of ['base', 'yaw', 'height', 'width', 'lean', 'color']) {
+    const a = grass[k];
+    for (let i = 0; i < a.length; i += 16) gh = Math.imul(gh ^ Math.round(a[i] * 1024), 0x01000193);
+  }
+  let s = 'grass:' + grass.count + ':' + (gh >>> 0).toString(16) + '|';
   for (const c of chunks) s += c.key + ':' + c.hi.hash + ':' + (c.lo ? c.lo.hash : '-') + '|';
   const hash = C.fnv1a(s).toString(16).toUpperCase().padStart(8, '0');
   return { hash, chunks, grass };

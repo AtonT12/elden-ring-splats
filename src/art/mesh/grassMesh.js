@@ -62,8 +62,8 @@ export function buildGrassInstances({ scene, seed, lookup }) {
     width[placed] = w0;
     lean[placed] = leanAmt / 0.34;
     /* Tint the golden terrain colour toward green/darker and scale by the
-       splat bake's mean albedo variation; the template adds the base->tip
-       gradient and the green tint. */
+       splat bake's mean albedo variation; the grey template colour adds the
+       base->tip gradient. */
     color[i3] = col[0] * GREEN_TINT[0] * ALBEDO_MEAN * vary;
     color[i3 + 1] = col[1] * GREEN_TINT[1] * ALBEDO_MEAN * vary;
     color[i3 + 2] = col[2] * GREEN_TINT[2] * ALBEDO_MEAN * vary;

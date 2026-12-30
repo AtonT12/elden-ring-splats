@@ -520,7 +520,9 @@ function cacheKey(realm, seed, count) {
   // clearing is needed beyond the mode-switch clear below.
   var sun = currentSunDir();
   var sunKey = sun ? sun.map(function (v) { return Math.round(v * 1000) / 1000; }).join(',') : '';
-  return [realm, seed, count, app.bakePref || 'gpu', sunKey].join('|');
+  /* repr is cloud content: the hybrid cloud is quota-reallocated, masked and
+     compacted, so the two representations must never share a cache entry. */
+  return [realm, seed, count, app.bakePref || 'gpu', sunKey, Q.repr].join('|');
 }
 
 function cacheCloud(req, cloud) {
@@ -801,8 +803,8 @@ function applyMeshMask(cloud, scene) {
     if (slots[s].j < minJ) minJ = slots[s].j;
     if (slots[s].j > maxJ) maxJ = slots[s].j;
   }
-  var gridH = maxJ - minJ + 1;
-  var cellGrid = new Uint8Array((maxI - minI + 1) * gridH);
+  var gridW = maxI - minI + 1, gridH = maxJ - minJ + 1;
+  var cellGrid = new Uint8Array(gridW * gridH);
   for (s = 0; s < slots.length; s++) cellGrid[(slots[s].i - minI) * gridH + (slots[s].j - minJ)] = 1;
 
   /* Slice prop volumes (slice.js, shared with grassMesh) + their union bbox. */
@@ -839,6 +841,8 @@ function applyMeshMask(cloud, scene) {
   var keepY0 = keepGy - 1.5, keepY1 = keepGy + KEEP.height;
   var cityGy = ground(CITY.x, CITY.z);
   var cityR2 = CITY.radius * CITY.radius;
+  var cityX0 = CITY.x - CITY.radius, cityX1 = CITY.x + CITY.radius;
+  var cityZ0 = CITY.z - CITY.radius, cityZ1 = CITY.z + CITY.radius;
   var cityY0 = cityGy - 1.5, cityY1 = cityGy + CITY.height;
 
   /* Landmarks3 stoneworks: lowland works + Caelid stone, ground heights once
@@ -884,64 +888,72 @@ function applyMeshMask(cloud, scene) {
   var cwZ0 = Math.min(cw.z0, cw.z1) - cw.thick / 2 - M, cwZ1 = Math.max(cw.z0, cw.z1) + cw.thick / 2 + M;
   var cwY0 = cwG - M, cwY1 = cwG + cw.height + M;
   var counts = { terrain: 0, props: 0, erd: 0, far: 0, keep: 0, city: 0, caelidTrees: 0, lowland: 0, caelidStone: 0 };
-  var perChunk = {};
+  /* Per-chunk splat budget: total splats and how many the mesh hides, kept in
+     numeric per-cell arrays and turned into cloud.meshBudget once at the end. */
+  var budgetT = new Int32Array(gridW * gridH), budgetM = new Int32Array(gridW * gridH);
   var n = cloud.count, pos = cloud.pos, nor = cloud.nor, mat = cloud.mat, alp = cloud.alp;
   for (var i = 0; i < n; i++) {
     var i3 = i * 3;
-    /* The far ridge ring mesh replaces the whole FAR / FAR_DEEP splat layer. */
-    if (farLvl[mat[i]]) { alp[i] = 0; counts.far++; continue; }
-    /* Caelid deadwood: the hero tree + dead-grove mesh replaces it all. */
-    if (deadLvl[mat[i]]) { alp[i] = 0; counts.caelidTrees++; continue; }
-    var x = pos[i3], z = pos[i3 + 2];
+    var x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
+    /* The far ridge ring mesh replaces the whole FAR / FAR_DEEP splat layer,
+       and the Caelid deadwood mesh replaces every ROT_BARK splat. */
+    if (farLvl[mat[i]] || deadLvl[mat[i]]) {
+      var fi = Math.floor((x - CHUNK.originX) / CHUNK.size), fj = Math.floor((z - CHUNK.originZ) / CHUNK.size);
+      if (fi >= minI && fi <= maxI && fj >= minJ && fj <= maxJ) {
+        var fidx = (fi - minI) * gridH + (fj - minJ);
+        if (cellGrid[fidx]) { budgetT[fidx]++; budgetM[fidx]++; }
+      }
+      alp[i] = 0;
+      if (farLvl[mat[i]]) counts.far++; else counts.caelidTrees++;
+      continue;
+    }
     var ci0 = Math.floor((x - M - CHUNK.originX) / CHUNK.size);
     var ci1 = Math.floor((x + M - CHUNK.originX) / CHUNK.size);
     var cj0 = Math.floor((z - M - CHUNK.originZ) / CHUNK.size);
     var cj1 = Math.floor((z + M - CHUNK.originZ) / CHUNK.size);
-    var inChunk = false, hitKey = '';
-    for (var ci = ci0; ci <= ci1 && !inChunk; ci++) {
+    var hitIdx = -1;
+    for (var ci = ci0; ci <= ci1 && hitIdx < 0; ci++) {
       if (ci < minI || ci > maxI) continue;
       for (var cj = cj0; cj <= cj1; cj++) {
-        if (cj >= minJ && cj <= maxJ && cellGrid[(ci - minI) * gridH + (cj - minJ)]) {
-          inChunk = true; hitKey = ci + ',' + cj; break;
+        if (cj >= minJ && cj <= maxJ) {
+          var cellIdx = (ci - minI) * gridH + (cj - minJ);
+          if (cellGrid[cellIdx]) { hitIdx = cellIdx; break; }
         }
       }
     }
-    if (!inChunk) continue;
-    /* Per-chunk budget accounting: total splats and how many this mesh hides. */
-    var pc = perChunk[hitKey] || (perChunk[hitKey] = { total: 0, masked: 0 });
-    pc.total++;
-    var y = pos[i3 + 1];
+    if (hitIdx < 0) continue;
+    budgetT[hitIdx]++;
     if (x >= erdX0 && x <= erdX1 && z >= erdZ0 && z <= erdZ1 && y >= erdY0 && y <= erdY1 && erdLvl[mat[i]]) {
       var edx = x - ERD.x, edz = z - ERD.z;
       var ed2 = edx * edx + edz * edz;
       if ((ed2 <= erdTrunkR2(y) && y <= erdY1 - M) || (ed2 <= erdRootR2 && y <= erdGy + 2.4)) {
-        alp[i] = 0; counts.erd++; pc.masked++; continue;
+        alp[i] = 0; counts.erd++; budgetM[hitIdx]++; continue;
       }
     }
     if (x >= keepX0 && x <= keepX1 && z >= keepZ0 && z <= keepZ1 && y >= keepY0 && y <= keepY1 && keepLvl[mat[i]]) {
-      alp[i] = 0; counts.keep++; pc.masked++; continue;
+      alp[i] = 0; counts.keep++; budgetM[hitIdx]++; continue;
     }
-    if (y >= cityY0 && y <= cityY1 && cityLvl[mat[i]]) {
+    if (x >= cityX0 && x <= cityX1 && z >= cityZ0 && z <= cityZ1 && y >= cityY0 && y <= cityY1 && cityLvl[mat[i]]) {
       var cidx = x - CITY.x, cidz = z - CITY.z;
-      if (cidx * cidx + cidz * cidz <= cityR2) { alp[i] = 0; counts.city++; pc.masked++; continue; }
+      if (cidx * cidx + cidz * cidz <= cityR2) { alp[i] = 0; counts.city++; budgetM[hitIdx]++; continue; }
     }
     if (x >= caelidStoneX0 && x <= caelidStoneX1 && z >= caelidStoneZ0 && z <= caelidStoneZ1 && y >= caelidStoneY0 && y <= caelidStoneY1 && stoneLvl[mat[i]]) {
       var csDx = x - CAELID_STONE.cx, csDz = z - CAELID_STONE.cz;
-      if (csDx * csDx + csDz * csDz <= caelidStoneR2) { alp[i] = 0; counts.caelidStone++; pc.masked++; continue; }
+      if (csDx * csDx + csDz * csDz <= caelidStoneR2) { alp[i] = 0; counts.caelidStone++; budgetM[hitIdx]++; continue; }
     }
     if (x >= crossX0 && x <= crossX1 && z >= crossZ0 && z <= crossZ1 && y >= crossY0 && y <= crossY1 && stoneLvl[mat[i]]) {
       var crDx = x - LOWLAND.crossroads.x, crDz = z - LOWLAND.crossroads.z;
-      if (crDx * crDx + crDz * crDz <= crossR2) { alp[i] = 0; counts.lowland++; pc.masked++; continue; }
+      if (crDx * crDx + crDz * crDz <= crossR2) { alp[i] = 0; counts.lowland++; budgetM[hitIdx]++; continue; }
     }
     if (x >= chapX0 && x <= chapX1 && z >= chapZ0 && z <= chapZ1 && y >= chapY0 && y <= chapY1 && stoneLvl[mat[i]]) {
-      alp[i] = 0; counts.lowland++; pc.masked++; continue;
+      alp[i] = 0; counts.lowland++; budgetM[hitIdx]++; continue;
     }
     if (x >= graveX0 && x <= graveX1 && z >= graveZ0 && z <= graveZ1 && y >= graveY0 && y <= graveY1 && stoneLvl[mat[i]]) {
-      alp[i] = 0; counts.lowland++; pc.masked++; continue;
+      alp[i] = 0; counts.lowland++; budgetM[hitIdx]++; continue;
     }
     if (x >= ringX0 && x <= ringX1 && z >= ringZ0 && z <= ringZ1 && y >= ringY0 && y <= ringY1 && stoneLvl[mat[i]]) {
       var rgDx = x - LOWLAND.stoneRing.x, rgDz = z - LOWLAND.stoneRing.z;
-      if (rgDx * rgDx + rgDz * rgDz <= ringR2) { alp[i] = 0; counts.lowland++; pc.masked++; continue; }
+      if (rgDx * rgDx + rgDz * rgDz <= ringR2) { alp[i] = 0; counts.lowland++; budgetM[hitIdx]++; continue; }
     }
     var inProps = false;
     if (x >= spX0 && x <= spX1 && z >= spZ0 && z <= spZ1 && y >= spY0 && y <= spY1) {
@@ -964,7 +976,7 @@ function applyMeshMask(cloud, scene) {
       }
       if (!inProps && x >= cwX0 && x <= cwX1 && z >= cwZ0 && z <= cwZ1 && y >= cwY0 && y <= cwY1) inProps = true;
     }
-    if (inProps) { alp[i] = 0; counts.props++; pc.masked++; continue; }
+    if (inProps) { alp[i] = 0; counts.props++; budgetM[hitIdx]++; continue; }
     var m = lvl[mat[i]];
     if (!m) continue;
     if (Math.abs(y - ground(x, z)) > 0.75) continue;
@@ -973,10 +985,15 @@ function applyMeshMask(cloud, scene) {
     if (Math.hypot(x, z) > scene.coastRadius(Math.atan2(z, x)) + 0.05) continue;
     alp[i] = 0;
     counts.terrain++;
-    pc.masked++;
+    budgetM[hitIdx]++;
   }
   cloud.meshMask = counts;
-  cloud.meshBudget = perChunk;
+  var budget = {};
+  for (var bs = 0; bs < slots.length; bs++) {
+    var bi = (slots[bs].i - minI) * gridH + (slots[bs].j - minJ);
+    budget[slots[bs].key] = { total: budgetT[bi], masked: budgetM[bi] };
+  }
+  cloud.meshBudget = budget;
 
   /* Splat canopy shadow proxies: bucket leaf/canopy splats in 4 m cells over
      the land-chunk footprint and drop one coarse sphere per populated cell. */
@@ -984,10 +1001,10 @@ function applyMeshMask(cloud, scene) {
   var chZ0 = CHUNK.originZ + minJ * CHUNK.size - 6, chZ1 = CHUNK.originZ + (maxJ + 1) * CHUNK.size + 6;
   var CELL = 4, buckets = new Map();
   for (var pi = 0; pi < n; pi++) {
-    if (!leafLvl[mat[pi]]) continue;
+    if (!leafLvl[mat[pi]] || !alp[pi]) continue;
     var px = pos[pi * 3], py = pos[pi * 3 + 1], pz = pos[pi * 3 + 2];
     if (px < chX0 || px > chX1 || pz < chZ0 || pz > chZ1) continue;
-    var key = Math.floor(px / CELL) + ',' + Math.floor(py / CELL) + ',' + Math.floor(pz / CELL);
+    var key = ((Math.floor(px / CELL) + 64) * 128 + (Math.floor(py / CELL) + 32)) * 128 + (Math.floor(pz / CELL) + 64);
     var b = buckets.get(key);
     if (!b) { b = { sx: 0, sy: 0, sz: 0, n: 0 }; buckets.set(key, b); }
     b.sx += px; b.sy += py; b.sz += pz; b.n++;
@@ -1025,10 +1042,12 @@ async function applyCloud(result, req, first) {
   }
   if (Q.repr === 'hybrid' && R.mesh && result.cloud) {
     if (!result.cloud.meshMask) {
+      var alpSave = result.cloud.alp.slice();
       try {
         applyMeshMask(result.cloud, scene);
       } catch (e) {
-        /* A mask failure must never fail the whole build. */
+        /* A mask failure must never fail the build — restore the cloud whole. */
+        result.cloud.alp.set(alpSave);
         try { UI.debug('mesh mask failed: ' + (e && e.message || e), true); } catch (ignore) { /* ignore */ }
       }
     }
